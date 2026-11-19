@@ -10,10 +10,13 @@ const repoRoot = path.dirname(path.dirname(path.dirname(fileURLToPath(import.met
 const read = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null);
 
 test('원본마다 받는 플러그인 수만큼 짝이 나온다', () => {
-  const got = pairs('/repo', [{ file: 'scripts/a.mjs', plugins: ['p1', 'p2'] }]);
+  // pairs 는 호스트의 path 로 잇는다 — 기대값도 같은 구분자로 만들어야 Windows 에서 같은 문자열이다.
+  const root = path.join(path.parse(repoRoot).root, 'repo');
+  const at = (...parts) => path.join(root, ...parts);
+  const got = pairs(root, [{ file: 'scripts/a.mjs', plugins: ['p1', 'p2'] }]);
   assert.deepEqual(got, [
-    { source: '/repo/shared/scripts/a.mjs', copy: '/repo/plugins/p1/scripts/a.mjs' },
-    { source: '/repo/shared/scripts/a.mjs', copy: '/repo/plugins/p2/scripts/a.mjs' },
+    { source: at('shared', 'scripts', 'a.mjs'), copy: at('plugins', 'p1', 'scripts', 'a.mjs') },
+    { source: at('shared', 'scripts', 'a.mjs'), copy: at('plugins', 'p2', 'scripts', 'a.mjs') },
   ]);
 });
 
