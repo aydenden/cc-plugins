@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, parse } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -93,7 +93,9 @@ function machine(t, { keys = [PD, BD, LR], skills = [], commands = [] } = {}) {
     writeFileSync(join(root, 'bin', name), '');
     chmodSync(join(root, 'bin', name), 0o755);
   });
-  return { home: root, cwd: root, env: { PATH: join(root, 'bin') } };
+  // Windows puts tmpdir under the real home, whose .claude/skills an ancestor walk from root would
+  // count as project skills. A cwd at the filesystem root has no such ancestor.
+  return { home: root, cwd: join(parse(root).root, 'wf-deps-no-project'), env: { PATH: join(root, 'bin') } };
 }
 
 test('the probe reads PATH, the skill folders and the install record', (t) => {
