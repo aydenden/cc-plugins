@@ -18,6 +18,21 @@ export const BD_SLOW_MS = 5_000;
 const REASON_MAX = 200;
 
 /**
+ * bd 를 부를 env. 세션은 다른 저장소의 `BEADS_DIR` 을 물려받아 뜰 수 있고, bd 는 cwd 보다 그것을 먼저
+ * 따른다 — 그대로 두면 맵 대신 남의 DB 를 읽어 가드가 «모름» 이 된다. 맵 worktree 에 DB 가 없을 때는
+ * 그 변수가 맵 DB 로 가는 길일 수 있어 건드리지 않는다.
+ *
+ * @param {Record<string, string | undefined>} env 세션의 env
+ * @param {boolean} hasLocalDb 맵 worktree 에 `.beads` 가 있는가
+ * @returns {Record<string, string | undefined>} 원본을 바꾸지 않은 새 env
+ */
+export function bdEnvFor(env, hasLocalDb) {
+  if (!hasLocalDb || !('BEADS_DIR' in env)) return env;
+  const { BEADS_DIR, ...rest } = env;
+  return rest;
+}
+
+/**
  * bd 조회 로그의 한 줄. «모름» 은 시한 초과인지 잠금인지 말해 주지 않아, 실패의 원인을 여기서만 볼 수 있다.
  *
  * @param {{at: string, args: string[], ms: number, error?: {killed?: boolean, shape?: boolean, code?: number | string, stderr?: string, message?: string}}} read
