@@ -3,7 +3,24 @@ import assert from 'node:assert/strict';
 
 import { readFileSync } from 'node:fs';
 
-import { BD_SLOW_MS, BD_TIMEOUT_MS, bdReadLine, openChildrenOf, readMap } from '../lib/read-map.mjs';
+import { BD_SLOW_MS, BD_TIMEOUT_MS, bdEnvFor, bdReadLine, openChildrenOf, readMap } from '../lib/read-map.mjs';
+
+// --- bd 가 읽을 DB ---
+
+test('맵 worktree 에 DB 가 있으면 세션 env 의 BEADS_DIR 을 벗긴다 — 남의 DB 를 읽지 않는다', () => {
+  const env = { PATH: 'p', BEADS_DIR: 'C:\\other\\.beads' };
+  assert.deepEqual(bdEnvFor(env, true), { PATH: 'p' });
+  assert.equal(env.BEADS_DIR, 'C:\\other\\.beads');
+});
+
+test('맵 worktree 에 DB 가 없으면 BEADS_DIR 을 그대로 둔다 — 그것이 맵 DB 를 찾는 유일한 길일 수 있다', () => {
+  const env = { PATH: 'p', BEADS_DIR: 'C:\\shared\\.beads' };
+  assert.deepEqual(bdEnvFor(env, false), env);
+});
+
+test('BEADS_DIR 이 없으면 env 를 그대로 쓴다', () => {
+  assert.deepEqual(bdEnvFor({ PATH: 'p' }, true), { PATH: 'p' });
+});
 
 // --- bd 조회 로그 ---
 

@@ -94,7 +94,7 @@ import {
 } from './lib/guard-core.mjs';
 import { normalizeBdOutput, schemaGaps, shapeMessage, versionOf } from './lib/bd-shape.mjs';
 import { contextFileName, readingOf, resolveContext, transcriptCandidates } from './lib/context-reading.mjs';
-import { BD_TIMEOUT_MS, bdReadLine, readMap } from './lib/read-map.mjs';
+import { BD_TIMEOUT_MS, bdEnvFor, bdReadLine, readMap } from './lib/read-map.mjs';
 import { repoKeyOf, repoRootOf, stateRoot } from './lib/state-root.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -156,6 +156,9 @@ function logBdRead(read) {
   }
 }
 
+/** bd 가 그 worktree 의 DB 를 읽도록 cwd 와 env 를 정한다(`bdEnvFor`). */
+const bdPlace = (cwd) => ({ cwd, env: bdEnvFor(process.env, existsSync(join(cwd, '.beads'))) });
+
 /**
  * bd 의 JSON 출력. 실패는 reject 하고, `readMap` 이 «모름» 으로 바꾼다. bd 는 그 worktree 에서 돌아야
  * 그 저장소의 DB 를 찾는다.
@@ -167,7 +170,7 @@ const bdRunner = (cwd) => async (args) => {
   const started = Date.now();
   try {
     const { stdout } = await execFileAsync('bd', [...args, '--json'], {
-      cwd,
+      ...bdPlace(cwd),
       encoding: 'utf8',
       timeout: BD_TIMEOUT_MS,
       maxBuffer: 64 * 1024 * 1024,
@@ -189,7 +192,7 @@ const bdRunner = (cwd) => async (args) => {
  * @returns {Promise<{version: string | null, gaps: string[] | null, schema: object | null}>} `gaps` 가 `null` 이면 대조 못 함
  */
 async function bdShapeOf(cwd) {
-  const text = async (args) => (await execFileAsync('bd', args, { cwd, encoding: 'utf8', timeout: BD_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 })).stdout;
+  const text = async (args) => (await execFileAsync('bd', args, { ...bdPlace(cwd), encoding: 'utf8', timeout: BD_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 })).stdout;
   const version = versionOf(await text(['version']).catch(() => ''));
   const schema = await text(['schema'])
     .then(JSON.parse)
@@ -284,7 +287,7 @@ const flagOf = (args, name) => {
 };
 
 /** bd 에 쓴다. 실패는 호출자에게 던진다 — 답이 안 닫혔는데 닫았다고 말하지 않는다. */
-const bdWrite = (args) => execFileAsync('bd', args, { encoding: 'utf8', timeout: BD_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 });
+const bdWrite = (args) => execFileAsync('bd', args, { ...bdPlace(process.cwd()), encoding: 'utf8', timeout: BD_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 });
 
 const showOf = async (id) => [await bdRunner(process.cwd())(['show', id])].flat()[0];
 

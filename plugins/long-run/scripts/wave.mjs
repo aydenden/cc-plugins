@@ -24,6 +24,7 @@ import { fileURLToPath } from 'node:url';
 
 import { parseArgs } from './lib/cli.mjs';
 import { createOrcaAdapter } from './lib/orca-adapter.mjs';
+import { bdEnvFor } from './lib/read-map.mjs';
 import { excludeAddition } from './lib/wave-plan.mjs';
 import { settleTicket } from './lib/wave-settle.mjs';
 import { startWave } from './lib/wave-start.mjs';
@@ -33,9 +34,11 @@ const GUARD = path.join(path.dirname(fileURLToPath(import.meta.url)), 'frontier-
 const run = (bin, args) => execFileSync(bin, args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
 const guard = (...args) => run(process.execPath, [GUARD, ...args]).trim();
 
-/** bd 는 이 worktree 의 DB(BEADS_DIR 포함)로 읽는다 — 워커가 아니라 코디네이터만 bd 를 쓴다. */
+/** bd 는 이 worktree 의 DB 로 읽는다(`bdEnvFor`) — 워커가 아니라 코디네이터만 bd 를 쓴다. */
 function readTicket(id) {
-  const ticket = [JSON.parse(run('bd', ['show', id, '--json']))].flat()[0];
+  const env = bdEnvFor(process.env, existsSync(path.join(process.cwd(), '.beads')));
+  const out = execFileSync('bd', ['show', id, '--json'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env });
+  const ticket = [JSON.parse(out)].flat()[0];
   if (!ticket?.id) throw new Error(`bd 에 ${id} 가 없다`);
   return ticket;
 }
