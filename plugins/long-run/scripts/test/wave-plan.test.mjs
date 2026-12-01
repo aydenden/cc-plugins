@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { baseBranchOf, excludeAddition, planWave, specOf, workerStartArgs, worktreeNameOf } from '../lib/wave-plan.mjs';
+import { claudeCommandOf } from '../lib/cli.mjs';
+import { CODE_MODE_LABEL } from '../lib/guard-core.mjs';
+import { baseBranchOf, excludeAddition, planWave, specOf, TERMINAL_SLOT, workerStartArgs, worktreeNameOf } from '../lib/wave-plan.mjs';
 
 const ticket = {
   id: 'map-x.14',
@@ -76,6 +78,39 @@ test('계획은 티켓마다 이름·spec·인자를 내고, 중복 티켓·빈 
 
   assert.throws(() => planWave({ epic: 'map-x', tickets: [], baseBranch: 'main', agent: 'claude' }), /티켓/);
   assert.throws(() => planWave({ epic: 'map-x', tickets: [ticket, ticket], baseBranch: 'main', agent: 'claude' }), /중복/);
+});
+
+// --- code mode 워커 ---
+//
+// orca 의 --agent 기동은 실행 명령·env 를 받지 않는다. code mode 티켓은 worktree 와 claude 터미널을 직접
+// 띄워 worker-start --terminal 로 넘긴다(orca 1.4.282 실측).
+
+test('터미널을 넘기는 worker-start 는 worktree·이름·base·agent·model 대신 --terminal 을 싣는다', () => {
+  const args = workerStartArgs({ name: 'wave-t', spec: 's', title: 't: x', baseBranch: 'main', runId: 'run_1', agent: 'claude', model: 'm1', terminal: 'term_1' });
+  assert.deepEqual(args, ['orchestration', 'worker-start', '--spec', 's', '--task-title', 't: x', '--terminal', 'term_1', '--run', 'run_1']);
+});
+
+test('🚨 code-mode 라벨 티켓은 worktree 를 만들고 code mode claude 를 띄울 계획을 낸다 — 모델은 기동 명령에 싣는다', () => {
+  const coded = { ...ticket, labels: [CODE_MODE_LABEL] };
+  const plan = planWave({ epic: 'map-x', tickets: [coded, { ...ticket, id: 'map-x.15' }], baseBranch: 'main', agent: 'claude', model: 'claude-sonnet-5-5', runId: 'run_1' });
+  const [code, plain] = plan.workers;
+
+  assert.equal(code.codeMode, true);
+  assert.deepEqual(code.launch.worktreeArgs, ['worktree', 'create', '--name', 'wave-map-x-14', '--branch', 'wave-map-x-14', '--base-branch', 'main']);
+  assert.equal(code.launch.command, claudeCommandOf({ codeMode: true, model: 'claude-sonnet-5-5' }));
+  assert.equal(code.args[code.args.indexOf('--terminal') + 1], TERMINAL_SLOT);
+  assert.ok(!code.args.includes('--model'));
+
+  assert.equal(plain.codeMode, false);
+  assert.equal(plain.launch, undefined);
+  assert.ok(plain.args.includes('new-child'));
+});
+
+test('🚨 code mode 는 claude 에만 있다 — 다른 에이전트로 code-mode 티켓을 띄우지 않는다', () => {
+  assert.throws(
+    () => planWave({ epic: 'map-x', tickets: [{ ...ticket, labels: [CODE_MODE_LABEL] }], baseBranch: 'main', agent: 'codex' }),
+    /code mode[\s\S]*claude/
+  );
 });
 
 test('🚨 닫힌 티켓은 계획에 넣지 않는다 — 끝난 일을 워커에게 다시 시킨다', () => {

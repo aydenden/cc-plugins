@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-import { capabilityGaps, envelopeResult, jsonArgsOf, REQUIRED_CAPABILITIES, runIdOf, workerReceiptOf } from '../lib/orca-adapter.mjs';
+import { capabilityGaps, envelopeResult, jsonArgsOf, REQUIRED_CAPABILITIES, requiredCapabilities, runIdOf, workerReceiptOf } from '../lib/orca-adapter.mjs';
 
 const fixture = (name) => JSON.parse(readFileSync(new URL(`./fixtures/orca/${name}.json`, import.meta.url), 'utf8'));
 
@@ -27,6 +27,17 @@ test('🚨 --full 이 없는 orca(1.4.218 실측)는 영수증을 못 읽으니 
     'orchestration worker-start --full',
     'orchestration worker-show --full',
   ]);
+});
+
+test('code mode 워커가 있는 웨이브만 worktree·터미널을 직접 띄우는 명령을 요구한다', () => {
+  const schema = fixture('agent-context-1.4.282');
+  assert.deepEqual(capabilityGaps(schema, requiredCapabilities({ codeMode: true })), []);
+
+  const withoutWait = { ...schema, commands: schema.commands.filter((c) => c.command !== 'terminal wait') };
+  assert.deepEqual(capabilityGaps(withoutWait, requiredCapabilities({ codeMode: false })), []);
+  assert.deepEqual(capabilityGaps(withoutWait, requiredCapabilities({ codeMode: true })), ['terminal wait']);
+  assert.ok(requiredCapabilities({ codeMode: true })['orchestration worker-start'].includes('terminal'));
+  assert.deepEqual(requiredCapabilities({ codeMode: false }), REQUIRED_CAPABILITIES);
 });
 
 test('🚨 쓰는 서브커맨드가 없으면 그 이름을, 플래그가 없으면 명령과 플래그를 말한다', () => {

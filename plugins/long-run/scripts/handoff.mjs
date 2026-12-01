@@ -17,6 +17,7 @@
  *   --title <문자열>         탭 제목. 생략하면 문서 파일명
  *   --bd <이슈id>            진행 정본으로 가리킬 bd 부모 이슈
  *   --permission-mode <m>   기본 auto
+ *   --code-mode             새 세션을 Code Mode(실험 기능)로 띄운다
  *   --close-self            제출 확인 뒤, 이 세션이 서 있는 탭을 지연 후 스스로 닫는다
  *   --close-delay <초>       그 지연. 기본 30, 최소 10
  *   --submit-wait <초>       orca 가 제출을 관측하는 시간. 기본 60
@@ -34,6 +35,7 @@ import { fileURLToPath } from 'node:url';
 import {
   Bail,
   bootClaudeTab,
+  claudeCommandOf,
   main,
   parseArgs,
   planSelfClose,
@@ -71,7 +73,7 @@ function moveGuardClaim(worktreePath) {
 }
 
 main(() => {
-  const { flags, positional } = parseArgs(process.argv.slice(2), { booleans: ['dry-run', 'hold', 'force-worktree', 'close-self'] });
+  const { flags, positional } = parseArgs(process.argv.slice(2), { booleans: ['dry-run', 'hold', 'force-worktree', 'close-self', 'code-mode'] });
   const [sub, arg] = positional;
 
   if (sub === 'allocate') {
@@ -118,7 +120,20 @@ main(() => {
   if (flags['dry-run']) {
     console.log(
       JSON.stringify(
-        { ok: true, dryRun: true, doc, declaredWorktree: declared, worktree: wt.selector, worktreePath: wt.path, mapEpic, waveRun, title, prompt, selfClose: closePlan },
+        {
+          ok: true,
+          dryRun: true,
+          doc,
+          declaredWorktree: declared,
+          worktree: wt.selector,
+          worktreePath: wt.path,
+          mapEpic,
+          waveRun,
+          title,
+          command: claudeCommandOf({ permissionMode: flags['permission-mode'], codeMode: !!flags['code-mode'] }),
+          prompt,
+          selfClose: closePlan,
+        },
         null,
         2
       )
@@ -131,6 +146,7 @@ main(() => {
     title,
     prompt,
     permissionMode: flags['permission-mode'],
+    codeMode: !!flags['code-mode'],
     submitWaitSeconds: flags['submit-wait'],
   });
 

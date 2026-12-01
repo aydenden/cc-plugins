@@ -120,7 +120,7 @@ export function waitTuiIdle(handle, timeoutMs) {
     const { wait } = orca(['terminal', 'wait', '--terminal', handle, '--for', 'tui-idle', '--timeout-ms', String(ms)]);
     if (wait?.satisfied) return wait;
   }
-  throw new Bail(6, `새 탭(${handle})의 TUI 가 입력을 받을 상태가 되지 않았다. 프롬프트를 보내지 않았다 — 인계는 시작되지 않았다.`);
+  throw new Bail(6, `새 탭(${handle})의 TUI 가 입력을 받을 상태가 되지 않았다. 프롬프트를 보내지 않았다 — 그 탭의 일은 시작되지 않았다.`);
 }
 
 /**
@@ -149,6 +149,22 @@ export function submissionOf(send) {
   };
 }
 
+/** code mode 를 켜는 settings 파일. 프로젝트 settings 의 그 변수는 Claude Code 가 무시하므로 `--settings` 로 넘긴다. */
+export const CODE_MODE_SETTINGS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'settings', 'code-mode.json');
+
+/**
+ * 새 탭에서 칠 claude 기동 명령. `--command` 는 탭의 기본 셸에 그대로 입력되므로 env 접두(`VAR=1`,
+ * `$env:VAR=`)처럼 셸마다 다른 문법을 쓰지 않는다.
+ *
+ * @param {{permissionMode?: string, codeMode?: boolean, model?: string}} opts
+ * @returns {string}
+ */
+export function claudeCommandOf({ permissionMode = 'auto', codeMode = false, model }) {
+  const settings = codeMode ? ` --settings "${CODE_MODE_SETTINGS.replace(/\\/g, '/')}"` : '';
+  const modelFlag = model ? ` --model ${model}` : '';
+  return `claude${settings}${modelFlag} --permission-mode ${permissionMode}`;
+}
+
 /**
  * 새 orca 탭에 claude 를 띄우고 프롬프트를 보낸다.
  *
@@ -161,7 +177,7 @@ export function submissionOf(send) {
  * (`orca terminal send --retry-request <id>` — 그 ID 는 프롬프트 payload 와 프로세스 incarnation 에
  * 묶여 있어 중복 실행이 되지 않는다).
  *
- * @param {{worktree: string, title: string, prompt: string|((handle: string) => string), permissionMode?: string, bootTimeoutMs?: number, submitWaitSeconds?: number}} opts
+ * @param {{worktree: string, title: string, prompt: string|((handle: string) => string), permissionMode?: string, codeMode?: boolean, bootTimeoutMs?: number, submitWaitSeconds?: number}} opts
  *   prompt 는 **반드시 한 줄이어야 한다** — `terminal send` 는 raw 바이트를 쓰므로 개행이 들어가면
  *   TUI 가 그 지점에서 프롬프트를 제출해 버린다. 핸들이 정해진 뒤에야 만들 수 있는 프롬프트는
  *   함수로 넘긴다.
@@ -172,6 +188,7 @@ export function bootClaudeTab({
   title,
   prompt,
   permissionMode = 'auto',
+  codeMode = false,
   bootTimeoutMs = 180000,
   submitWaitSeconds = 60,
 }) {
@@ -185,7 +202,7 @@ export function bootClaudeTab({
     'terminal', 'create',
     '--worktree', worktree,
     '--title', title,
-    '--command', `claude --permission-mode ${permissionMode}`,
+    '--command', claudeCommandOf({ permissionMode, codeMode }),
   ]);
   const handle = terminal.handle;
 
