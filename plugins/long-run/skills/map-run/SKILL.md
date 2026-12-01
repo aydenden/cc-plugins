@@ -220,6 +220,17 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/wave.mjs" start {티켓}... --dry-run
 않는다(같은 티켓에 워커 둘을 띄우면 안 된다). **워커는 bd 를 쓰지 않는다** — 하위 worktree 에는 맵 DB 가
 없어, 티켓 본문과 완료 조건이 spec 에 실려 간다. bd 는 코디네이터만 만진다.
 
+**코드만 고치는 티켓은 Code Mode 워커로 띄울 수 있다.** 티켓에 `long-run:code-mode` 라벨을 달면
+(`bd label add {티켓} long-run:code-mode`) `start` 가 그 워커만 orca `--agent` 기동 대신 worktree 와 Code
+Mode claude 터미널을 직접 띄워 넘긴다. 같은 웨이브에 일반 워커와 섞어도 되고, 정산은 똑같다. 판단 기준:
+
+- 단다 — 조사·수정·테스트를 같은 패턴으로 여러 파일에 되풀이하는 기계적인 티켓. 도구 왕복이 스크립트 하나로 묶여 빨라진다
+- 달지 않는다 — 화면 대조·브라우저 검증·증거 촬영처럼 결과를 보고 판단해야 하는 티켓, 그리고 `--agent` 를
+  claude 가 아닌 것으로 줄 웨이브(계획에서 거부된다)
+
+Code Mode 는 실험 기능이고 세션이 뜰 때만 정해진다. 맵 세션 자신이 다음 티켓을 Code Mode 로 하고 싶으면
+웨이브가 아니라 `long-run:session-handoff` 의 `--code-mode` 로 넘긴다.
+
 **대기**는 foreground sleep 이 아니라 우편함 대기다:
 
 ```bash
