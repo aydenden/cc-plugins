@@ -2,6 +2,11 @@
  * 웨이브 계획 — 티켓 목록을 하위 worktree 워커들의 worker-start 인자로 바꾼다. 파일·프로세스를 만지지
  * 않는다(`wave-start.mjs` 가 주입받은 I/O 로 실행한다).
  */
+import { claudeCommandOf } from './cli.mjs';
+import { CODE_MODE_LABEL } from './guard-core.mjs';
+
+/** code mode 워커의 worker-start 인자에서 기동한 터미널 handle 이 들어갈 자리. 실행이 채운다. */
+export const TERMINAL_SLOT = '<terminal>';
 
 /** 티켓의 하위 worktree 이름. git 브랜치·폴더 이름이 되므로 영숫자와 `-` 만 남긴다. */
 export const worktreeNameOf = (ticketId) => `wave-${String(ticketId).replace(/[^A-Za-z0-9-]+/g, '-')}`;
@@ -52,19 +57,28 @@ export function specOf({ ticket, baseBranch }) {
   ].join('\n');
 }
 
-/** 한 워커의 `orca orchestration worker-start` 인자(`--json` 은 어댑터가 붙인다). */
-export function workerStartArgs({ name, spec, title, baseBranch, runId, agent, model }) {
-  return [
-    'orchestration', 'worker-start',
-    '--spec', spec,
-    '--task-title', title,
-    '--worktree', 'new-child',
-    '--name', name,
-    '--base-branch', baseBranch,
-    '--agent', agent,
-    ...(model ? ['--model', String(model)] : []),
-    ...(runId ? ['--run', runId] : []),
-  ];
+/**
+ * 한 워커의 `orca orchestration worker-start` 인자(`--json` 은 어댑터가 붙인다).
+ *
+ * `terminal` 을 주면 이미 띄운 터미널을 워커로 넘긴다 — 그 터미널이 worktree·에이전트·모델을 정하므로
+ * 나머지는 싣지 않는다(orca 가 `--model` 과 `--terminal` 을 함께 받지 않는다).
+ */
+export function workerStartArgs({ name, spec, title, baseBranch, runId, agent, model, terminal }) {
+  const placement = terminal
+    ? ['--terminal', terminal]
+    : ['--worktree', 'new-child', '--name', name, '--base-branch', baseBranch, '--agent', agent, ...(model ? ['--model', String(model)] : [])];
+  return ['orchestration', 'worker-start', '--spec', spec, '--task-title', title, ...placement, ...(runId ? ['--run', runId] : [])];
+}
+
+/**
+ * code mode 워커의 기동 계획. orca 의 `--agent` 기동은 실행 명령·env 를 받지 않아, worktree 와 claude
+ * 터미널을 직접 띄운다. worktree 는 new-child 와 같이 base 안에 생기고, 브랜치는 접두 없이 이름과 같다.
+ */
+function codeModeLaunchOf({ name, baseBranch, model }) {
+  return {
+    worktreeArgs: ['worktree', 'create', '--name', name, '--branch', name, '--base-branch', baseBranch],
+    command: claudeCommandOf({ codeMode: true, model }),
+  };
 }
 
 /**
@@ -80,6 +94,8 @@ export function excludeAddition(existing, name) {
   return `${text && !text.endsWith('\n') ? '\n' : ''}${line}\n`;
 }
 
+const isCodeMode = (ticket) => Array.isArray(ticket.labels) && ticket.labels.includes(CODE_MODE_LABEL);
+
 /**
  * 웨이브 계획. Run id 는 아직 없을 수 있다 — 실행이 Run 을 정한 뒤 인자에 붙인다.
  *
@@ -92,6 +108,10 @@ export function planWave({ epic, tickets, baseBranch, agent, model, runId }) {
   if (dup) throw new Error(`${dup} 가 중복됐다 — 한 티켓에 워커 둘을 띄우지 않는다.`);
   const closed = tickets.filter((t) => t.status === 'closed').map((t) => t.id);
   if (closed.length) throw new Error(`닫힌 티켓이 섞였다(${closed.join(', ')}) — 끝난 일을 워커에게 다시 시키지 않는다.`);
+  const coded = tickets.filter(isCodeMode).map((t) => t.id);
+  if (coded.length && agent !== 'claude') {
+    throw new Error(`code mode 는 claude 에만 있다 — ${coded.join(', ')} 를 ${agent} 로 띄울 수 없다. --agent 를 빼거나 ${CODE_MODE_LABEL} 라벨을 뗀다.`);
+  }
   return {
     objective: `${epic} 웨이브: ${ids.join(', ')}`,
     baseBranch,
@@ -99,7 +119,18 @@ export function planWave({ epic, tickets, baseBranch, agent, model, runId }) {
       const name = worktreeNameOf(ticket.id);
       const spec = specOf({ ticket, baseBranch });
       const title = `${ticket.id}: ${ticket.title ?? ''}`.trim();
-      return { ticket: ticket.id, name, spec, args: workerStartArgs({ name, spec, title, baseBranch, runId, agent, model }) };
+      if (!isCodeMode(ticket)) {
+        return { ticket: ticket.id, name, title, spec, codeMode: false, args: workerStartArgs({ name, spec, title, baseBranch, runId, agent, model }) };
+      }
+      return {
+        ticket: ticket.id,
+        name,
+        title,
+        spec,
+        codeMode: true,
+        launch: codeModeLaunchOf({ name, baseBranch, model }),
+        args: workerStartArgs({ name, spec, title, runId, terminal: TERMINAL_SLOT }),
+      };
     }),
   };
 }

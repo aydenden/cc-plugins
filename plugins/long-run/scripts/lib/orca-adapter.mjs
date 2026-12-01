@@ -22,6 +22,29 @@ export const REQUIRED_CAPABILITIES = {
   'worktree rm': ['worktree'],
 };
 
+/** code mode 워커를 띄울 때 더 쓰는 것 — worktree 와 claude 터미널을 직접 만들어 worker-start 에 넘긴다. */
+const CODE_MODE_CAPABILITIES = {
+  'worktree create': ['name', 'branch', 'base-branch'],
+  'terminal create': ['worktree', 'title', 'command'],
+  'terminal wait': ['terminal', 'for', 'timeout-ms'],
+  'orchestration worker-start': ['terminal'],
+};
+
+/**
+ * 이 웨이브가 요구하는 orca 명령·플래그.
+ *
+ * @param {{codeMode: boolean}} opts code mode 워커가 하나라도 있는가
+ * @returns {Record<string, string[]>}
+ */
+export function requiredCapabilities({ codeMode }) {
+  if (!codeMode) return REQUIRED_CAPABILITIES;
+  const merged = { ...REQUIRED_CAPABILITIES };
+  for (const [command, flags] of Object.entries(CODE_MODE_CAPABILITIES)) {
+    merged[command] = [...new Set([...(merged[command] ?? []), ...flags])];
+  }
+  return merged;
+}
+
 /**
  * 설치된 orca 에 없는 명령·플래그. `orca agent-context --json` 의 스키마(`commands[].command`·`flags`)를 읽는다.
  *

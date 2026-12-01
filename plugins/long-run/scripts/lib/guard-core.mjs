@@ -89,6 +89,9 @@ export const QUESTION_LABEL = 'human';
 /** 위임으로 답한 질문의 표시. 위임 보고서(`delegation.mjs`)가 이 라벨로 결정을 모은다. */
 export const DELEGATED_LABEL = 'long-run:delegated';
 
+/** 이 티켓의 워커를 Code Mode(실험 기능) claude 로 띄우라는 표시. 웨이브 계획(`wave-plan.mjs`)이 읽는다. */
+export const CODE_MODE_LABEL = 'long-run:code-mode';
+
 /** 「멈춰도 되는 자리」 중 승인이 필요한 바깥 쓰기의 예시. */
 const EXTERNAL_WRITES = '이슈 트래커·문서·push·외부 시스템';
 

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
+import { CODE_MODE_LABEL } from '../lib/guard-core.mjs';
 import { envelopeResult } from '../lib/orca-adapter.mjs';
 import { startWave } from '../lib/wave-start.mjs';
 
@@ -14,7 +15,7 @@ const readyReceipt = (dispatchId, worktreeId) => {
 };
 
 /** 부른 순서를 남기는 가짜 I/O. orca 를 안 부르는 경로에서는 `orcaForbidden` 으로 부르는 순간 터진다. */
-function fakeDeps({ orcaForbidden = false, epic = 'map-x', waveRun = null, gaps = false, startFails = [] } = {}) {
+function fakeDeps({ orcaForbidden = false, epic = 'map-x', waveRun = null, gaps = false, startFails = [], codeIds = [], idleFails = false } = {}) {
   const calls = [];
   const orcaCall = (name, fn) => (...args) => {
     calls.push([name, ...args]);
@@ -25,7 +26,7 @@ function fakeDeps({ orcaForbidden = false, epic = 'map-x', waveRun = null, gaps 
   return {
     calls,
     deps: {
-      readTicket: (id) => ({ id, title: `제목 ${id}`, description: '본문', status: 'open' }),
+      readTicket: (id) => ({ id, title: `제목 ${id}`, description: '본문', status: 'open', labels: codeIds.includes(id) ? [CODE_MODE_LABEL] : [] }),
       gitHead: () => 'main',
       epic: () => epic,
       pendingWaveRun: () => waveRun,
@@ -35,11 +36,18 @@ function fakeDeps({ orcaForbidden = false, epic = 'map-x', waveRun = null, gaps 
       ),
       orca: orcaCall('orca', (args) => {
         if (args[1] === 'run-create') return runCreated;
+        if (args[0] === 'worktree') return { worktree: { id: `repo::C:/base/${args[args.indexOf('--name') + 1]}` } };
+        if (args[0] === 'terminal') return { terminal: { handle: `term_${args[args.indexOf('--worktree') + 1].split('/').pop()}` } };
         started += 1;
-        const name = args[args.indexOf('--name') + 1];
+        const terminal = args.includes('--terminal') ? args[args.indexOf('--terminal') + 1] : null;
+        const name = terminal ? terminal.replace(/^term_/, '') : args[args.indexOf('--name') + 1];
         if (startFails.includes(started)) throw new Error(`worker-start 실패 ${name}`);
         return readyReceipt(`ctx_${started}`, `repo::C:/base/${name}`);
       }),
+      waitTuiIdle: (handle) => {
+        calls.push(['waitTuiIdle', handle]);
+        if (idleFails) throw new Error(`${handle} 가 입력 대기 상태가 되지 않았다`);
+      },
       excludeWorktree: (name) => calls.push(['exclude', name]),
       beginWave: (runId, tickets) => calls.push(['beginWave', runId, tickets]),
     },
@@ -102,6 +110,56 @@ test('🚨 워커 하나가 실패하면 더 띄우지 않고, 이미 뜬 워커
   assert.deepEqual(out.notStarted, ['map-x.3']);
   const [, , tickets] = calls.find(([n]) => n === 'beginWave');
   assert.deepEqual(tickets.map((t) => t.id), ['map-x.1']);
+});
+
+test('🚨 code-mode 티켓은 worktree → code mode 터미널 → 입력 대기 → worker-start --terminal 순으로 띄운다', () => {
+  const { deps, calls } = fakeDeps({ codeIds: ['map-x.2'] });
+  const out = startWave({ ticketIds: ['map-x.1', 'map-x.2'], flags: {}, deps });
+  assert.equal(out.ok, true);
+
+  const order = calls.filter(([n]) => n !== 'version' && n !== 'schema').map(([n, a]) => (n === 'orca' ? a.slice(0, 2).join(' ') : n));
+  assert.deepEqual(order, [
+    'orchestration run-create',
+    'exclude', 'orchestration worker-start',
+    'exclude', 'worktree create', 'terminal create', 'waitTuiIdle', 'orchestration worker-start',
+    'beginWave',
+  ]);
+
+  const terminalCreate = calls.find(([n, a]) => n === 'orca' && a[0] === 'terminal')[1];
+  assert.equal(terminalCreate[terminalCreate.indexOf('--worktree') + 1], 'id:repo::C:/base/wave-map-x-2');
+  assert.match(terminalCreate[terminalCreate.indexOf('--command') + 1], /--settings .*code-mode\.json/);
+
+  const codeStart = calls.filter(([n, a]) => n === 'orca' && a[1] === 'worker-start')[1][1];
+  assert.equal(codeStart[codeStart.indexOf('--terminal') + 1], 'term_wave-map-x-2');
+  assert.equal(codeStart[codeStart.indexOf('--run') + 1], 'run_fb4934954c3b');
+
+  const [, , tickets] = calls.find(([n]) => n === 'beginWave');
+  assert.deepEqual(tickets[1], { id: 'map-x.2', dispatchId: 'ctx_2', worktreeId: 'repo::C:/base/wave-map-x-2' });
+});
+
+test('🚨 code mode 워커가 worktree 를 만든 뒤 실패하면 그 worktree 를 실패 보고에 남긴다 — 정리할 것을 잃지 않게', () => {
+  const { deps } = fakeDeps({ codeIds: ['map-x.1'], idleFails: true });
+  const out = startWave({ ticketIds: ['map-x.1'], flags: {}, deps });
+  assert.equal(out.ok, false);
+  assert.equal(out.failed.ticket, 'map-x.1');
+  assert.equal(out.failed.worktreeId, 'repo::C:/base/wave-map-x-1');
+  assert.match(out.failed.error, /입력 대기/);
+});
+
+test('code mode 워커가 있는 웨이브는 터미널 기동 명령이 없는 orca 에서 Run 을 만들기 전에 막힌다', () => {
+  const { deps, calls } = fakeDeps({ codeIds: ['map-x.1'] });
+  const bare = { ...schema, commands: schema.commands.filter((c) => c.command !== 'worktree create') };
+  deps.orcaSchema = () => bare;
+  assert.throws(() => startWave({ ticketIds: ['map-x.1'], flags: {}, deps }), /worktree create/);
+  assert.ok(!calls.some(([name]) => name === 'orca'));
+});
+
+test('--dry-run 은 code mode 워커의 기동 명령을 보여 준다', () => {
+  const { deps } = fakeDeps({ orcaForbidden: true, codeIds: ['map-x.1'] });
+  const out = startWave({ ticketIds: ['map-x.1'], flags: { 'dry-run': true }, deps });
+  const [worker] = out.plan.workers;
+  assert.equal(worker.codeMode, true);
+  assert.match(worker.launch.command, /code-mode\.json/);
 });
 
 test('첫 워커부터 실패하면 웨이브를 열지 않는다 — 기다릴 워커가 없다', () => {

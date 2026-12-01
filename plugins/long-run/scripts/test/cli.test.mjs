@@ -1,6 +1,29 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Bail, parseArgs, planSelfClose, submissionOf } from '../lib/cli.mjs';
+import { existsSync, readFileSync } from 'node:fs';
+import { Bail, CODE_MODE_SETTINGS, claudeCommandOf, parseArgs, planSelfClose, submissionOf } from '../lib/cli.mjs';
+
+// --- claudeCommandOf ---
+
+test('기본 기동 명령은 권한 모드만 싣는다', () => {
+  assert.equal(claudeCommandOf({}), 'claude --permission-mode auto');
+  assert.equal(claudeCommandOf({ permissionMode: 'acceptEdits' }), 'claude --permission-mode acceptEdits');
+});
+
+test('🚨 code mode 는 env 접두 대신 --settings 파일로 켠다 — 탭의 셸이 무엇이든 같은 문자열이 통한다', () => {
+  const command = claudeCommandOf({ codeMode: true });
+  assert.equal(command, `claude --settings "${CODE_MODE_SETTINGS.replace(/\\/g, '/')}" --permission-mode auto`);
+  assert.doesNotMatch(command, /\$env:|CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=/);
+});
+
+test('모델을 주면 기동 명령에 싣는다', () => {
+  assert.equal(claudeCommandOf({ model: 'claude-sonnet-5-5' }), 'claude --model claude-sonnet-5-5 --permission-mode auto');
+});
+
+test('code mode settings 파일은 플러그인에 실려 있고 그 변수 하나만 켠다', () => {
+  assert.ok(existsSync(CODE_MODE_SETTINGS), CODE_MODE_SETTINGS);
+  assert.deepEqual(JSON.parse(readFileSync(CODE_MODE_SETTINGS, 'utf8')), { env: { CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: '1' } });
+});
 
 // --- submissionOf ---
 //

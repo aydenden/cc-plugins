@@ -6,7 +6,7 @@
  *   node wave.mjs settle <티켓> [--apply] [--park] [--message <병합 메시지>]
  *
  * start: 티켓마다 base 안에 하위 worktree(`wave-<티켓>`)를 orca 로 만들어 워커를 띄우고, 이 worktree 의
- * 가드 마커에 웨이브를 적는다. 웨이브 폭·티켓 목록은 부르기 전에 사용자 승인을 받는다 — `--dry-run` 이
+ * 가드 마커에 웨이브를 적는다. `long-run:code-mode` 라벨이 붙은 티켓의 워커는 Code Mode claude 로 뜬다. 웨이브 폭·티켓 목록은 부르기 전에 사용자 승인을 받는다 — `--dry-run` 이
  * 그 승인에 보일 계획(JSON)을 orca 를 부르지 않고 낸다.
  *
  * settle: 워커 하나의 판정(merge·park·wait·refuse)을 낸다. 코디네이터는 판정이 merge 면 그 `worktreePath`
@@ -22,7 +22,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { parseArgs } from './lib/cli.mjs';
+import { parseArgs, waitTuiIdle } from './lib/cli.mjs';
 import { createOrcaAdapter } from './lib/orca-adapter.mjs';
 import { bdEnvFor } from './lib/read-map.mjs';
 import { excludeAddition } from './lib/wave-plan.mjs';
@@ -125,6 +125,7 @@ try {
       epic: () => guard('epic') || null,
       pendingWaveRun: () => guard('wave') || null,
       ...createOrcaAdapter(),
+      waitTuiIdle: (handle) => waitTuiIdle(handle, 180_000),
       excludeWorktree,
       beginWave: (runId, tickets) =>
         guard('wave-begin', runId, ...tickets.map((t) => [t.id, t.dispatchId, t.worktreeId].filter(Boolean).join('='))),
