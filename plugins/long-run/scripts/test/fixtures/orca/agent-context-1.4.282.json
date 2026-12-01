@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "commandCount": 10,
+  "commands": [
+    { "command": "orchestration worker-show", "path": ["orchestration", "worker-show"], "flags": ["help", "json", "pairing-code", "environment", "dispatch", "full"] },
+    { "command": "orchestration worker-list", "path": ["orchestration", "worker-list"], "flags": ["help", "json", "pairing-code", "environment", "run", "terminal-state", "include-remote", "on", "cursor", "limit", "full"] },
+    { "command": "orchestration check", "path": ["orchestration", "check"], "flags": ["help", "json", "pairing-code", "environment", "terminal", "run", "ack", "unread", "peek", "all", "types", "format", "wait", "timeout-ms", "retry-request", "full"] },
+    { "command": "orchestration run-create", "path": ["orchestration", "run-create"], "flags": ["help", "json", "pairing-code", "environment", "objective", "from", "retry-request", "full"] },
+    { "command": "orchestration worker-release", "path": ["orchestration", "worker-release"], "flags": ["help", "json", "pairing-code", "environment", "dispatch", "retry-request", "full"] },
+    { "command": "orchestration worker-start", "path": ["orchestration", "worker-start"], "flags": ["help", "json", "pairing-code", "environment", "task", "spec", "spec-file", "keep-open", "task-title", "deps", "parent", "on", "worktree", "name", "repo", "base-branch", "display-name", "comment", "setup", "agent", "model", "effort", "terminal", "retry-of", "timeout-ms", "run", "from", "retry-request", "item", "for", "full"] },
+    { "command": "terminal create", "path": ["terminal", "create"], "flags": ["help", "json", "pairing-code", "environment", "worktree", "command", "shell", "title", "focus", "keep-open"] },
+    { "command": "worktree list", "path": ["worktree", "list"], "flags": ["help", "json", "pairing-code", "environment", "repo", "limit"] },
+    { "command": "worktree rm", "path": ["worktree", "rm"], "flags": ["help", "json", "pairing-code", "environment", "worktree", "force", "delete-branch", "run-hooks", "allow-failed-archive-hook"] },
+    { "command": "worktree show", "path": ["worktree", "show"], "flags": ["help", "json", "pairing-code", "environment", "worktree"] }
+  ]
+}

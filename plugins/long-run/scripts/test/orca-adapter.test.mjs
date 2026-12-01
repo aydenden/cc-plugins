@@ -2,16 +2,35 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-import { capabilityGaps, envelopeResult, REQUIRED_CAPABILITIES, runIdOf, workerReceiptOf } from '../lib/orca-adapter.mjs';
+import { capabilityGaps, envelopeResult, jsonArgsOf, REQUIRED_CAPABILITIES, runIdOf, workerReceiptOf } from '../lib/orca-adapter.mjs';
 
 const fixture = (name) => JSON.parse(readFileSync(new URL(`./fixtures/orca/${name}.json`, import.meta.url), 'utf8'));
 
-test('실측 orca 1.4.218 의 명령 스키마에는 웨이브가 쓰는 서브커맨드·플래그가 전부 있다', () => {
-  assert.deepEqual(capabilityGaps(fixture('agent-context')), []);
+test('🚨 영수증을 읽는 명령은 전체 기록(--full)을 받는다 — 1.4.274 부터 기본 출력은 run.id·state·effects 가 빠진 요약이다', () => {
+  for (const command of [['orchestration', 'run-create'], ['orchestration', 'worker-start'], ['orchestration', 'worker-show']]) {
+    assert.deepEqual(jsonArgsOf([...command, '--x', 'y']), [...command, '--x', 'y', '--json', '--full']);
+  }
+});
+
+test('영수증을 읽지 않는 명령은 --json 만 붙인다', () => {
+  assert.deepEqual(jsonArgsOf(['orchestration', 'check', '--wait']), ['orchestration', 'check', '--wait', '--json']);
+  assert.deepEqual(jsonArgsOf(['worktree', 'rm', '--worktree', 'w']), ['worktree', 'rm', '--worktree', 'w', '--json']);
+});
+
+test('실측 orca 1.4.282 의 명령 스키마에는 웨이브가 쓰는 서브커맨드·플래그가 전부 있다', () => {
+  assert.deepEqual(capabilityGaps(fixture('agent-context-1.4.282')), []);
+});
+
+test('🚨 --full 이 없는 orca(1.4.218 실측)는 영수증을 못 읽으니 웨이브를 열기 전에 막힌다', () => {
+  assert.deepEqual(capabilityGaps(fixture('agent-context-1.4.218')), [
+    'orchestration run-create --full',
+    'orchestration worker-start --full',
+    'orchestration worker-show --full',
+  ]);
 });
 
 test('🚨 쓰는 서브커맨드가 없으면 그 이름을, 플래그가 없으면 명령과 플래그를 말한다', () => {
-  const schema = fixture('agent-context');
+  const schema = fixture('agent-context-1.4.282');
   const withoutRelease = { ...schema, commands: schema.commands.filter((c) => c.command !== 'orchestration worker-release') };
   assert.deepEqual(capabilityGaps(withoutRelease), ['orchestration worker-release']);
 

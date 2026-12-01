@@ -12,10 +12,10 @@ import { execFileSync } from 'node:child_process';
  * 대조한다 — 없는 것을 부르면 웨이브가 반쯤 열린 채(Run·worktree 만 남고) 죽는다.
  */
 export const REQUIRED_CAPABILITIES = {
-  'orchestration run-create': ['objective'],
-  'orchestration worker-start': ['spec', 'task-title', 'worktree', 'name', 'base-branch', 'agent', 'model', 'run'],
+  'orchestration run-create': ['objective', 'full'],
+  'orchestration worker-start': ['spec', 'task-title', 'worktree', 'name', 'base-branch', 'agent', 'model', 'run', 'full'],
   'orchestration check': ['wait', 'types', 'timeout-ms', 'ack'],
-  'orchestration worker-show': ['dispatch'],
+  'orchestration worker-show': ['dispatch', 'full'],
   'orchestration worker-release': ['dispatch'],
   'orchestration worker-list': ['run', 'terminal-state'],
   'worktree show': ['worktree'],
@@ -69,6 +69,20 @@ export function workerReceiptOf(result) {
   };
 }
 
+/** 영수증(Run id·state·effects)을 읽는 명령. */
+const FULL_RECEIPT = new Set(['orchestration run-create', 'orchestration worker-start', 'orchestration worker-show']);
+
+/**
+ * orca 호출 인자에 JSON 출력 플래그를 붙인다. 1.4.274 부터 `--json` 기본 출력이 요약이라 영수증을 읽는
+ * 명령은 `--full` 로 전체 기록을 받는다.
+ *
+ * @param {string[]} args
+ * @returns {string[]}
+ */
+export function jsonArgsOf(args) {
+  return [...args, '--json', ...(FULL_RECEIPT.has(`${args[0]} ${args[1]}`) ? ['--full'] : [])];
+}
+
 const runOrca = (args) => {
   try {
     return execFileSync('orca', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
@@ -86,7 +100,7 @@ const runOrca = (args) => {
  */
 export function createOrcaAdapter() {
   return {
-    orca: (args) => envelopeResult(JSON.parse(runOrca([...args, '--json']))),
+    orca: (args) => envelopeResult(JSON.parse(runOrca(jsonArgsOf(args)))),
     // agent-context 는 봉투 없이 스키마를 그대로 낸다(1.4.218 실측). 봉투가 오면 벗긴다.
     orcaSchema: () => {
       const out = JSON.parse(runOrca(['agent-context', '--json']));
