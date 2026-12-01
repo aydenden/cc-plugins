@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import test from 'node:test';
 
 import { contextFileName, readingOf, resolveContext, transcriptCandidates } from '../lib/context-reading.mjs';
@@ -52,6 +53,10 @@ test('contextFileName 은 세션 id 를 파일 이름으로만 쓴다', () => {
 });
 
 test('transcriptCandidates 는 프로젝트 폴더마다 <세션>.jsonl 을 본다', () => {
-  assert.deepEqual(transcriptCandidates('/h/.claude', ['-a', '-b'], 'abc-1'), ['/h/.claude/projects/-a/abc-1.jsonl', '/h/.claude/projects/-b/abc-1.jsonl']);
+  // 판정은 호스트 구분자로 잇는다 — 기대값도 path.join 으로 만들어야 Windows 에서 같다.
+  assert.deepEqual(transcriptCandidates('/h/.claude', ['-a', '-b'], 'abc-1'), [
+    path.join('/h/.claude', 'projects', '-a', 'abc-1.jsonl'),
+    path.join('/h/.claude', 'projects', '-b', 'abc-1.jsonl'),
+  ]);
   assert.deepEqual(transcriptCandidates('/h/.claude', ['-a'], '../x'), []);
 });
