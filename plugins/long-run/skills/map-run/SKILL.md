@@ -1,7 +1,7 @@
 ---
 name: map-run
 allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/resolve-skill.mjs" *)
-description: "여러 세션에 걸쳐야 끝나는 목표 하나를 실행 맵(bd epic)으로 세우고 완료조건까지 밀어붙인다 — 헌장·프론티어를 깔고, 멈춤을 되미는 가드(mod, 안 뜨는 환경에서는 Stop hook)와 답 없는 질문의 진행을 거부하는 게이트(PreToolUse)를 걸고, 이 세션이 티켓 2건을 닫았거나 컨텍스트 50% 에서 session-handoff 로 넘기며(코디네이터 맵은 claim --no-ticket-limit 으로 티켓 수 축을 끈다), 서로 다른 파일을 건드리는 티켓이 여럿이면 승인받아 병렬 웨이브(wave.mjs)로 워커에게 나눠 맡기고, 사람이 위임하면 헌장 목표를 근거로 질문에 대신 답해 표시를 남기고 맵을 닫기 전 위임 보고서로 모으며, 완료 조건을 검증해 맵을 닫을 때까지 반복한다. 트리거: '이거 오래 걸릴 것 같은데 맵으로 세워줘', '목표 잡고 끝까지 밀어줘', '맵 하나 만들자', '여러 세션 걸릴 것 같아', '이 맵 이어서 밀어줘', '/map-run'. 무엇을 만들지가 아직 결정에 걸려 있으면(완료 조건을 관측 가능한 문장으로 못 쓰면) 먼저 /wayfinder 로 그 결정을 풀고, 닫힌 그 맵을 이 맵이 물려받는다 — 두 맵을 한 맵으로 합치지 않는다. 한 번의 소유권 이전은 long-run:session-handoff 쪽이고, 티켓 하나로 끝나는 작업은 맵이 아니다."
+description: "여러 세션에 걸쳐야 끝나는 목표 하나를 실행 맵(bd epic)으로 세우고, 멈춤을 되미는 가드와 답 없는 질문을 막는 게이트를 건 채 세션을 갈아끼우며(티켓이 여럿이면 승인받아 병렬 웨이브로) 완료 조건을 검증해 맵을 닫을 때까지 민다. 트리거: '이거 오래 걸릴 것 같은데 맵으로 세워줘', '목표 잡고 끝까지 밀어줘', '맵 하나 만들자', '여러 세션 걸릴 것 같아', '이 맵 이어서 밀어줘', '/map-run'. 무엇을 만들지가 아직 결정에 걸려 있으면(완료 조건을 관측 가능한 문장으로 못 쓰면) 먼저 /wayfinder 로 그 결정을 풀고, 닫힌 그 맵을 이 맵이 물려받는다 — 두 맵을 한 맵으로 합치지 않는다. 한 번의 소유권 이전은 long-run:session-handoff 쪽이고, 티켓 하나로 끝나는 작업은 맵이 아니다."
 ---
 
 # Map Run — 목표 하나를 세션 여러 개로 민다
@@ -54,6 +54,15 @@ description: "여러 세션에 걸쳐야 끝나는 목표 하나를 실행 맵(b
 ## 전제
 
 `bd`(beads) 와 `orca` 가 PATH 에 있어야 한다. 없으면 그 사실을 보고하고 멈춘다 — 폴백은 없다.
+
+이 플러그인의 루트는 `${CLAUDE_PLUGIN_ROOT}` 다. 아래 참조 파일의 명령은 `{루트}/scripts/…` 로 적혀 있으니
+이 경로를 넣어 부른다 — Bash 환경에는 이 변수가 없다. 참조 파일은 그 자리에 닿았을 때만 읽는다:
+
+| 파일 | 읽는 때 |
+|---|---|
+| `${CLAUDE_PLUGIN_ROOT}/skills/map-run/references/wave.md` | 4a — 병렬 웨이브를 쓰기로 했을 때 (코디네이터 절차) |
+| `${CLAUDE_PLUGIN_ROOT}/skills/map-run/references/close.md` | 6 — 프론티어가 비어 가드가 닫기 전 검증을 지시할 때 |
+| `${CLAUDE_PLUGIN_ROOT}/skills/map-run/references/troubleshooting.md` | `status` 가 이상하거나, 가드가 안 되밀거나, `claim` 이 거부될 때 |
 
 ## 절차
 
@@ -116,13 +125,8 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/frontier-guard.mjs" claim {맵id}
 node "${CLAUDE_PLUGIN_ROOT}/scripts/frontier-guard.mjs" status
 ```
 
-인자 없이 불러도 이 세션의 컨텍스트를 잰다 — 세션 id 는 Claude Code 가 Bash 에 싣는 `CLAUDE_CODE_SESSION_ID` 로
-알고, 값은 mod 가 남긴 측정(없으면 트랜스크립트)이다. 출력의 `source` 가 `session`·`transcript` 면 잰 값이고,
-`measured: false`(`source: none`)일 때만 «계측 불가» 다 — 그때만 헌장의 대체 규칙으로 스스로 판정한다.
-
-마커는 **지금 위치의 worktree 별로** 갈린다(`$HOME/.claude/long-run/frontier-guard/<키>.json`,
-`LONG_RUN_STATE_ROOT` 로 옮긴다). 그래서 병렬 worktree 의 세션들은 서로를 건드리지 않고, 같은
-worktree 에서는 주인 세션 하나만 판정된다.
+출력이 `measured: false` 일 때만 «계측 불가» 다 — 그때만 헌장의 대체 규칙으로 스스로 판정한다. 그 밖의
+칸 읽는 법과 마커가 worktree 별로 갈리는 방식은 `troubleshooting.md` 에 있다.
 
 **코디네이터가 워커의 티켓을 웨이브마다 여러 건 닫는 맵**은 `claim {맵id} --no-ticket-limit` 으로
 선언한다. 코디네이터는 판정만 하므로 「티켓 하나 = 세션의 40~50%」 산수가 성립하지 않는다 — 그 맵에서만
@@ -207,72 +211,9 @@ bd create -t task --parent {맵id} --deps discovered-from:{현재id} --title "{�
 `--no-ticket-limit` 으로 선언한다.
 
 🚨 **웨이브 폭·티켓 목록은 계획을 사용자에게 보이고 승인받은 뒤에 실행한다.** 팬아웃은 명시 승인 사항이다.
-`--dry-run` 은 orca 를 부르지 않고 승인에 보일 계획(JSON)만 낸다:
-
-```bash
-node "${CLAUDE_PLUGIN_ROOT}/scripts/wave.mjs" start {티켓}... --dry-run
-```
-
-승인받으면 같은 명령에서 `--dry-run` 만 뺀다. `start` 는 티켓마다 ① base 안에 하위 worktree
-`wave-{티켓}` 를 orca 로 만들고(`.git/info/exclude` 에 그 폴더를 적어 base 의 git 이 가린다) ② 워커를
-띄우며 ③ 이 worktree 의 가드 마커에 `wave-begin` 으로 웨이브를 적는다. 정산 안 된 웨이브가 있으면
-가드가 보고를 기다리라고 되민다. 워커 일부만 떴으면 결과 JSON 의 `started`·`failed` 를 본다 — 재시도하지
-않는다(같은 티켓에 워커 둘을 띄우면 안 된다). **워커는 bd 를 쓰지 않는다** — 하위 worktree 에는 맵 DB 가
-없어, 티켓 본문과 완료 조건이 spec 에 실려 간다. bd 는 코디네이터만 만진다.
-
-**코드만 고치는 티켓은 Code Mode 워커로 띄울 수 있다.** 티켓에 `long-run:code-mode` 라벨을 달면
-(`bd label add {티켓} long-run:code-mode`) `start` 가 그 워커만 orca `--agent` 기동 대신 worktree 와 Code
-Mode claude 터미널을 직접 띄워 넘긴다. 같은 웨이브에 일반 워커와 섞어도 되고, 정산은 똑같다. 판단 기준:
-
-- 단다 — 조사·수정·테스트를 같은 패턴으로 여러 파일에 되풀이하는 기계적인 티켓. 도구 왕복이 스크립트 하나로 묶여 빨라진다
-- 달지 않는다 — 화면 대조·브라우저 검증·증거 촬영처럼 결과를 보고 판단해야 하는 티켓, 그리고 `--agent` 를
-  claude 가 아닌 것으로 줄 웨이브(계획에서 거부된다)
-
-Code Mode 는 실험 기능이고 세션이 뜰 때만 정해진다. 맵 세션 자신이 다음 티켓을 Code Mode 로 하고 싶으면
-웨이브가 아니라 `long-run:session-handoff` 의 `--code-mode` 로 넘긴다.
-
-**대기**는 foreground sleep 이 아니라 우편함 대기다:
-
-```bash
-orca orchestration check --run {runId} --wait --types "worker_done,escalation,question" --timeout-ms 540000 --json
-```
-
-🚨 Bash 도구는 foreground 호출을 최대 600000ms 에 죽인다 — 이 호출의 Bash `timeout` 을 600000 으로 준다(기본
-120000 이면 대기가 2분에 끊긴다). 워커의 `worker_done`·질문·에스컬레이션이 여기로 온다. `runId` 는 `start`
-결과에 있다. 받아 간 배치는 그 자리에서 처리됨으로 표시되어 다음 대기는 새 메시지를 받는다(orca 1.4.261 `check --help` —
-`--ack` 는 표시하지 않는 구 orca 용이다). 그래서 받은 배치는 버리지 말고 그 턴에 처리한다. `--types` 에 없는
-이름(예: `ask`)은 `invalid_argument` 로 거부된다. 타임아웃이면 다시 부른다.
-
-**정산**은 티켓 하나씩이다. 먼저 판정만 받는다:
-
-```bash
-node "${CLAUDE_PLUGIN_ROOT}/scripts/wave.mjs" settle {티켓}
-```
-
-| 판정 | 뜻 | 다음 |
-|---|---|---|
-| `merge` | 워커 커밋이 base 에 깨끗이 합쳐진다 | 결과의 `worktreePath` 에서 테스트 등 검증을 돌린다. 통과면 `--apply`, 떨어지면 `--apply --park` |
-| `park` | 워커 실패·커밋 없음·시험 병합 충돌 | `--apply` 로 release 하고 마커에서 뺀다(worktree·브랜치는 남는다). 아래 충돌 주차 |
-| `wait` | 워커가 아직 `worker_done` 을 안 보냈다 | 대기로 돌아간다 |
-| `refuse` | dispatch 불일치, 브랜치·worktree 를 못 읽음 등 | 손으로 확인한다. `--apply` 해도 아무것도 안 한다 |
-
-`merge` 의 `--apply` 는 base 병합 → release → worktree rm → 병합된 브랜치 삭제 → `wave-settle` 까지 한다
-(`--message` 로 병합 메시지를 줄 수 있다). 병합 뒤 정리 단계가 실패해도 웨이브에서는 빼고, 실패한 단계를
-결과의 `cleanupFailed` 에 적어 exit 1 로 끝난다 — 그 단계만 손으로 마무리한다(정산을 다시 부르지 않는다). base 에 커밋 안 된 추적 파일 변경이 있으면 정산이 죽으므로 먼저
-커밋하거나 치운다. 스크립트는 우편함을 소비하지 않는다 — **그 뒤는 코디네이터 몫이다**: 해당 워커의 우편함
-메시지를 ack 하고, `bd close {티켓} --reason "{검증 수치}"` 로 닫는다(워커의 보고가 아니라 코디네이터가
-돌린 검증의 관측을 적는다).
-
-**충돌 난 티켓**은 4단계와 같은 방식으로 주차한다 — 워커 브랜치를 남기고 질문을 티켓으로 세운 뒤, 그 답을
-기다리는 티켓에 `bd dep` 을 건다:
-
-```bash
-bd create -t task --parent {맵id} --labels human --title "{티켓} 워커 브랜치가 base 와 충돌 — {어느 쪽을 살릴지와 각 선택이 완료 조건에 무엇을 바꾸는지}"
-bd dep add {그 답을 기다리는 티켓} {질문id}
-```
-
-웨이브 도중 컨텍스트가 차면 **웨이브를 정산하지 않고 넘긴다** — `long-run:session-handoff` 의 run-use 절
-(정산 안 된 웨이브가 있을 때 새 세션의 첫 단계)을 따른다. 여기에 옮겨 적지 않는다.
+웨이브를 쓰기로 했으면 계획을 내기 전에 `references/wave.md` 를 읽는다 — 계획·기동·우편함 대기·정산·충돌
+주차·웨이브 도중 인계가 거기 있다. 이 세션은 **코디네이터**다: bd 는 코디네이터만 만지고, 티켓은 워커의
+보고가 아니라 코디네이터가 돌린 검증의 관측으로 닫는다. 워커가 받는 지시는 `wave.mjs` 가 spec 으로 만들어 싣는다.
 
 ### 5. 경계에서 넘긴다
 
@@ -300,45 +241,9 @@ reason 이 이력이다. §0 의 나머지 규칙은 `session-handoff` 의 `refe
 
 ### 6. 끝난다
 
-프론티어가 비어도 가드는 놓아주지 않는다 — 열린 자식이 0 이라는 것은 「다 했다」일 수도, 「티켓을 안
-만들었다」일 수도 있다. 가드가 되밀며 닫기 전 검증을 지시한다:
-
-1. **새 컨텍스트의 서브에이전트 하나**에게 헌장(Destination·완료 조건·확정된 결정)과 이 맵의 변경 범위를
-   주고, **완료 조건 각 줄을 실제로 돌려 참/거짓과 출력**을 받는다. 일한 세션이 자기 일을 참이라고 읽는
-   것은 자기 보고라서 판정하는 쪽을 갈아 끼운다. 서브에이전트는 하나다 — 팬아웃하지 않는다
-2. 헌장의 **「아직 규정 못 한 것」이 비었는지** 본다
-3. 거짓인 줄과 남은 안개는 **티켓으로 만든다** — 프론티어가 다시 차고 가드가 평소대로 민다
-4. **「확정된 결정」을 뒤집는 지적은 반영하지 않는다.** 리뷰어는 의도를 모른 채 방향을 바꿀 수 있다.
-   4단계처럼 `--labels human` 질문으로 주차한다
-
-두 경우에는 남의 스킬을 쓴다. 어디 설치돼 있는지는 이 스킬이 로드될 때 스크립트가 찾아 싣는다 — 블록에 결과
-대신 명령이 그대로 보이면 그 명령을 먼저 실행해 출력을 쓴다:
-
-<close-check-skills>
-!`node "${CLAUDE_PLUGIN_ROOT}/scripts/resolve-skill.mjs" pstack:benchmark-checklist --install "claude plugin marketplace add cursor/plugins 후 claude plugin install pstack@cursor-plugins"`
-!`node "${CLAUDE_PLUGIN_ROOT}/scripts/resolve-skill.mjs" pstack:correct --install "claude plugin marketplace add cursor/plugins 후 claude plugin install pstack@cursor-plugins"`
-</close-check-skills>
-
-- **완료 조건에 성능 수치가 있으면**(시간·처리량·메모리·크기) 그 줄은 숫자가 나온 것만으로 참이 되지 않는다 —
-  한 번 잰 숫자, 한쪽만 튜닝한 비교, 일이 실제로는 돌지 않은 측정이 그대로 통과한다. 1번 서브에이전트의
-  브리프에 `benchmark-checklist` 를 싣는다: `use: Read` 면 「`path:` 의 파일을 읽고 그 질문들에 답한 뒤
-  판정하라」고 적는다. `MISSING` 이면 그 줄의 관측에 「측정 검증 없이 읽은 숫자」라고 적고 `install:` 을 알린다
-- **같은 원인의 재작업이 두 번 이상 있었으면**(같은 종류의 실수로 티켓을 다시 열었거나 같은 이유로 되밀렸다)
-  맵을 닫으며 사용자에게 `pstack:correct` 를 권한다. 그 실수를 저장소의 구조·타입·검사로 못 하게 만드는
-  일이고, 이 맵의 완료 조건이 아니다 — 맵 안에서 직접 하지 않는다. 사용자가 이어서 하자고 하면 `use:` 줄대로 한다
-
-**위임으로 답한 질문이 있으면 먼저 보고서를 만든다.** 게이트는 그 전부를 담은 보고서가 없거나 close 명령에
-경로가 없으면 맵을 닫지 못하게 한다. 맵을 닫고 나면 보고서 경로를 사용자에게 알린다:
-
-```bash
-node "${CLAUDE_PLUGIN_ROOT}/scripts/frontier-guard.mjs" delegation-report
-```
-
-전부 참이면 맵을 닫는다. 가드는 **맵이 닫힌 것을 보고서야** 마커를 지운다:
-
-```bash
-bd close {맵id} --reason "{완료 조건 줄마다의 관측. 다음 맵의 출발점이 될 표·경로, 위임 보고서 경로를 여기 남긴다}"
-```
+프론티어가 비어도 가드는 놓아주지 않고 닫기 전 검증을 지시한다. 그때 `references/close.md` 를 읽고 따른다 —
+완료 조건을 **새 컨텍스트의 서브에이전트 하나**가 돌려 판정하고, 거짓인 줄과 남은 안개는 티켓으로 되돌리며,
+위임으로 답한 질문이 있으면 보고서를 만든 뒤에야 맵을 닫는다. 일한 세션이 자기 일을 참이라고 읽고 닫지 않는다.
 
 도착하지 않고 맵을 접을 때는 `frontier-guard.mjs clear` 로 선언을 직접 지운다.
 
@@ -351,22 +256,8 @@ bd close {맵id} --reason "{완료 조건 줄마다의 관측. 다음 맵의 출
 - **의존을 안 건 주차는 맵을 세운다.** 질문 티켓만 만들고 `bd dep add` 를 빼먹으면 게이트가 맵 전체의 claim·쓰기를
   거부한다. 뒤로 밀어도 되는 질문이면 범위를 적는다
 - **게이트는 샌드박스가 아니다.** 셸 스크립트나 `sed -i` 로 고치는 것은 잡지 못한다. 막혔다고 그쪽으로 돌아가지 않는다
-- **bd 를 못 읽으면 가드는 되밀지 않고 사람에게 토스트로 알리며 선언은 남긴다.** `status` 의 `frontier` 가 `null` 이면 그 상태다
-  (상태줄에는 `밀기 ? · 막힘 ? · 질문 ?`). 실패 사유와 소요 시간은 상태 루트의 `logs/bd-read.log` 에 쌓인다. 이때 게이트는 거부하지 못한다. bd 가 돌아오면 다음 멈춤부터 다시 판정한다. 동시 조회 셋 중
-  하나만 시한에 걸려도 `null` 이 되므로, bd 가 그 worktree 에서 단독으로 답하는데 `status` 만 `null` 이면
-  환경을 고치기 전에 `status` 를 한 번 더 돌린다 — 첫 회만 `null` 이고 다음 회에 서는 경우가 있다
-- **bd 를 바꾸면 claim 이 먼저 본다.** `claim` 이 설치된 bd 의 `bd schema` 에 가드가 읽는 칸이 없다며 거부하면 그 bd 로는
-  가드가 틀리게 민다 — 메시지의 빠진 칸을 사용자에게 알리고 멈춘다. 손으로 판정을 흉내 내며 밀지 않는다. `bd-read.log` 에
-  `shape` 줄이 쌓이는 것도 같은 고장이다(schema 에는 있지만 그 명령의 출력에 칸이 없다)
-- 🚨 **닫은 티켓 수도 bd 가 답해야 센다.** `status` 의 `closedSinceSession` 이 `null` 이면 가드는 인계
-  시점을 되밀지 못하므로 **세션이 스스로 센다** — 되미는 문구도 그렇게 말한다
-- **판정되는 것은 주인 세션뿐이다.** 맵을 미는 세션이 갑자기 안 막히면 `status --session <id>` 의
-  `owner` 와 `marker.session.id` 를 본다 — 다른 세션이 claim 해 주인이 넘어갔거나, 인계 뒤 claim 을
-  건너뛴 것이다. 그 세션에서 `claim` 을 다시 하면 된다. 상태줄에는 `다른 세션이 주인` 으로 나온다
-- **cwd 가 git 저장소 밖이면 키가 cwd 로 떨어진다.** 그 상태로 폴더를 옮겨 다니면 선언을 못 찾아
-  가드가 **아무것도 안 하는 쪽**으로 고장난다(막는 쪽이 아니다). `status` 의 `markerPath` 로 확인한다
-- **훅은 세션이 뜰 때 읽힌다.** `hooks/hooks.json` 을 고쳤으면 새 세션부터 적용된다(`--plugin-dir` 로
-  띄운 세션의 mod 는 저장하면 다시 읽힌다)
+- **가드가 판정을 못 하면 손으로 흉내 내며 밀지 않는다.** bd 를 못 읽거나, `claim` 이 거부되거나, 주인이
+  바뀌었으면 `references/troubleshooting.md` 를 읽는다. 닫은 티켓 수를 bd 가 못 세면 세션이 스스로 센다
 - **가드는 못 멈추게 하는 장치가 아니다.** 되민 뒤 도구를 썼을 때만 다시 민다 — 도구 없이 또 멈추면 놓아준다.
   그 선을 넘는 설계는 만들지 않는다 — 넘기면 사용자가 Ctrl+C 로만 빠져나오게 된다
 - **맵 본문은 절차서가 아니다.** 어느 스킬을 부를지만 적고 절차는 스킬에 남긴다. 요약해 옮기면 새
@@ -374,6 +265,7 @@ bd close {맵id} --reason "{완료 조건 줄마다의 관측. 다음 맵의 출
 
 ## Improvement rule
 
-맵을 밀며 발견한 마찰은 소유한 곳에 그 자리에서 반영한다 — 헌장 형식은 `assets/map-charter.md`,
+맵을 밀며 발견한 마찰은 소유한 곳에 그 자리에서 반영한다 — 웨이브 절차는 `references/wave.md`, 닫기 전
+검증은 `references/close.md`, 가드 진단은 `references/troubleshooting.md`, 헌장 형식은 `assets/map-charter.md`,
 판정 축과 되미는 문구는 `scripts/lib/guard-core.mjs`, 게이트 규칙은 `scripts/lib/gate.mjs`, bd 출력 꼴은 `scripts/lib/bd-shape.mjs`, 위임 규칙은 `scripts/lib/delegation.mjs`, 인계 문서 형식은 `long-run:session-handoff` 의
 `references/handoff-doc.md`. 절차 자체가 바뀌면 사용자와 합의한 뒤 이 SKILL.md 를 고친다.
