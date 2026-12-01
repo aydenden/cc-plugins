@@ -6,7 +6,7 @@ import { envelopeResult } from '../lib/orca-adapter.mjs';
 import { startWave } from '../lib/wave-start.mjs';
 
 const fixture = (name) => JSON.parse(readFileSync(new URL(`./fixtures/orca/${name}.json`, import.meta.url), 'utf8'));
-const schema = fixture('agent-context');
+const schema = fixture('agent-context-1.4.282');
 const runCreated = envelopeResult(fixture('run-create'));
 const readyReceipt = (dispatchId, worktreeId) => {
   const base = envelopeResult(fixture('worker-start-ready'));
@@ -29,7 +29,7 @@ function fakeDeps({ orcaForbidden = false, epic = 'map-x', waveRun = null, gaps 
       gitHead: () => 'main',
       epic: () => epic,
       pendingWaveRun: () => waveRun,
-      orcaVersion: orcaCall('version', () => '1.4.218'),
+      orcaVersion: orcaCall('version', () => '1.4.282'),
       orcaSchema: orcaCall('schema', () =>
         gaps ? { ...schema, commands: schema.commands.filter((c) => c.command !== 'worktree rm') } : schema
       ),
@@ -62,7 +62,7 @@ test('선언된 맵이 없거나 정산 안 된 웨이브가 있으면 시작하
 
 test('🚨 쓰는 orca 서브커맨드가 없으면 설치 버전과 그 이름을 말하며 Run 을 만들기 전에 실패한다', () => {
   const { deps, calls } = fakeDeps({ gaps: true });
-  assert.throws(() => startWave({ ticketIds: ['map-x.1'], flags: {}, deps }), /1\.4\.218[\s\S]*worktree rm/);
+  assert.throws(() => startWave({ ticketIds: ['map-x.1'], flags: {}, deps }), /1\.4\.282[\s\S]*worktree rm/);
   assert.ok(!calls.some(([name]) => name === 'orca'));
 });
 
