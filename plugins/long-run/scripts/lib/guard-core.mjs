@@ -534,7 +534,7 @@ function backgroundNoticeDue(notice, ids, toolUses) {
 
 /**
  * 웨이브 보고 대기 한 번의 시한(ms). 🚨 Bash 도구는 foreground 호출을 최대 600000ms 에 죽이므로 그 안에 둔다 —
- * 넘으면 대기가 끝나기 전에 끊긴다. map-run SKILL.md 의 대기 명령이 같은 값을 쓴다.
+ * 넘으면 대기가 끝나기 전에 끊긴다. map-run 의 references/wave.md 대기 명령이 같은 값을 쓴다.
  */
 export const WAVE_WAIT_MS = 540000;
 
