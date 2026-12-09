@@ -35,6 +35,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { commit, format } from '../scripts/vault-git.mjs';
+import { vaultFromEnv, vaultRelative } from './vault-path.mjs';
 
 const LINT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'lint.mjs');
 const LINT_TIMEOUT_MS = 60_000;
@@ -45,16 +46,6 @@ function readStdin() {
     return fs.readFileSync(0, 'utf8');
   } catch {
     return '';
-  }
-}
-
-/** Absolute, symlink-resolved path for comparison; falls back to the plain resolve. */
-function canonical(p) {
-  const abs = path.resolve(p);
-  try {
-    return fs.realpathSync.native(abs);
-  } catch {
-    return abs;
   }
 }
 
@@ -77,10 +68,10 @@ function main() {
   const filePath = payload?.tool_input?.file_path;
   if (typeof filePath !== 'string' || !filePath) return;
 
-  const vault = process.env.WIKI_PATH || process.env.OBSIDIAN_VAULT_PATH;
-  if (!vault || !fs.existsSync(vault)) return;
+  const vault = vaultFromEnv();
+  if (!vault) return;
 
-  if (canonical(filePath) !== canonical(path.join(vault, 'log.md'))) return;
+  if (vaultRelative(vault, filePath) !== 'log.md') return;
 
   let summary;
   try {

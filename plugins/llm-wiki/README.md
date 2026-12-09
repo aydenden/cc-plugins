@@ -109,6 +109,7 @@ Lint 커맨드는 없다. 정비도 커밋도 아래 훅이 log 기록 직후 �
 | 훅 | 설명 |
 |----|------|
 | SessionStart | 볼트 도달·초기화 검증(경로, `SCHEMA.md`) 후 원격과 동기화한다. fetch하고 워킹트리가 깨끗하면 fast-forward, 더럽거나 갈라졌으면 경고만 한다. 세션을 막지 않는다 |
+| PreToolUse (`Read`) | 볼트 루트의 `log.md`·`log-YYYY*.md`를 `offset`도 `limit`도 없이 Read하면 거부하고, 헤더 grep·꼬리 Read 대안을 사유로 돌려준다. log는 계속 커지므로 통째로 읽으면 상한 아래에선 전량이 컨텍스트에 들어오고 상한 위에선 에러만 온다. 범위를 지정한 Read와 다른 파일은 통과한다 |
 | PostToolUse (`Write\|Edit`) | 대상이 볼트 `log.md`일 때만 동작한다. `--write-index`로 index 재생성 → 점검 → 커밋·푸시. 커밋 메시지는 log.md 마지막 엔트리 헤더에서 뽑는다(`{action}(vault): {제목}`). lint error가 있으면 **커밋을 보류**하고 exit 2로 즉시 조치를 강제한다. review 그룹(`contested`·`confidence: low`)은 커밋을 막지 않고 건수와 드릴다운 명령만 알린다. 그 외 파일 쓰기에서는 아무것도 하지 않고 즉시 종료한다 |
 
 ## 검색: Claude Code 내장 Grep 전수검색
@@ -209,7 +210,7 @@ plugins/llm-wiki/
 ├── docs/
 │   ├── research-channels.md     #   채널 레지스트리 (정본)
 │   └── browser-fallback.md      #   WebFetch가 막혔을 때의 승급 사다리
-├── hooks/                        # SessionStart(볼트 검증·pull) + PostToolUse(log.md → 정비·커밋)
+├── hooks/                        # SessionStart(볼트 검증·pull) + PreToolUse(log 전체 Read 거부) + PostToolUse(log.md → 정비·커밋)
 └── scripts/                      # 의존성 0 Node .mjs, 전부 `node` 하나로 돈다
     ├── lint.mjs                  #   볼트 점검 + index 생성
     ├── vault-git.mjs             #   볼트 원격 동기화 (sync/commit), 두 훅이 공유
