@@ -21,7 +21,7 @@ WIKI="${WIKI_PATH:-$OBSIDIAN_VAULT_PATH}"
 
 ① `Read $WIKI/SCHEMA.md` — 도메인, 컨벤션, frontmatter 정의, 태그 택소노미, 페이지 생성 기준(Page Thresholds), Update Policy를 파악한다.
 ② `Read $WIKI/index.md` — **전체를 읽는다.** 루트 index는 전수 카탈로그가 아니라 주제군 지도(작게 유지)이므로 항상 전량 읽어 볼트가 쓰는 어휘와 카테고리 구성을 잡는다.
-③ `Bash: tail -40 "$WIKI/log.md"` — 최근 활동을 파악해 중복 작업을 방지한다.
+③ `Bash: grep "^## \[" "$WIKI/log.md" | tail -15` — 최근 엔트리 헤더만 보고 중복 작업을 방지한다. 엔트리 본문은 읽지 않는다.
 
 볼트를 원격과 맞추는 일은 `scripts/vault-git.mjs sync`가 한다 — 세션 시작 훅(`hooks/session-start.sh`)이 부르고, 세션이 길어지는 `/llm-wiki:research`는 시작과 적재 직전에 한 번씩 더 부른다. 깨끗한 브랜치는 fast-forward되고, 로컬 커밋이 있으면 원격 위로 rebase된다(`log.md`·`index.md` 충돌은 스스로 푼다). `GIT dirty` / `GIT rebase-conflict` / `GIT pull-failed` 경고를 봤다면 **볼트에 쓰기 전에 그것부터 해소한다** — 낡은 사본 위에 쓰면 규칙 3의 중복 검사가 원격에 이미 있는 페이지를 못 본다.
 
@@ -87,14 +87,24 @@ frontmatter는 SCHEMA.md의 `raw/ Frontmatter` 절을 그대로 따른다(`sourc
 
 ```markdown
 ## [YYYY-MM-DD] action | 제목
-- Raw: `raw/articles/{파일}.md` (또는 "raw 생략 — 대화 지식")
-- Created/Updated: {파일 목록}
-- 역링크: [[노트1]], [[노트2]]
+- Raw: `raw/articles/{파일}.md` (raw를 새로 넣은 사이클만)
+- Created/Updated: {경로 목록}
 ```
+
+엔트리는 **최대 3줄**이다. 제목은 한 문장으로 짧게 쓴다 — 훅이 그대로 커밋 제목으로 옮긴다(규칙 7). 경로 목록에 설명을 괄호로 덧붙이지 않는다.
+
+그 밖의 내용은 log에 쓰지 않는다. 이미 다른 곳이 소유하기 때문이다:
+
+| 쓰고 싶어지는 것 | 있어야 할 곳 |
+|---|---|
+| 역링크 | Created/Updated 목록과 페이지 자체 |
+| 미해결·도달 불가 질문 | 페이지 본문의 열린 질문 |
+| raw-unabsorbed | lint가 매번 계산한다 |
+| 라운드 수·종료 사유·조사 제외 채널 | 사용자 보고 |
 
 action은 log.md 헤더에 정의된 것(ingest, update, query, lint, create, archive, delete 등)을 사용한다.
 
-**log.md를 통째로 Read하지 않는다.** append는 꼬리만 있으면 된다 — `Read(log.md, offset=<끝 근처>, limit=5)`로 마지막 줄을 앵커로 잡고 Edit한다(줄 수는 규칙 1의 `tail -40`이나 `wc -l`로 안다). 파일이 커져도 append 비용이 일정해야 이 로그가 유지 가능하다.
+**log.md를 통째로 Read하지 않는다**(PreToolUse 훅이 거부한다). append는 꼬리만 있으면 된다 — `wc -l`로 줄 수를 알고 `Read(log.md, offset=<끝-5>, limit=5)`로 마지막 줄을 앵커로 잡아 Edit한다. 파일이 커져도 append 비용이 일정해야 이 로그가 유지 가능하다.
 
 회전은 손으로 옮기지 말고 명령으로 한다 — lint가 `log-rotation`을 error로 올리면(**150KB 또는 500엔트리 중 먼저 오는 쪽**):
 
