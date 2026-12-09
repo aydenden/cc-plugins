@@ -19,7 +19,7 @@ WIKI="${WIKI_PATH:-$OBSIDIAN_VAULT_PATH}"
 
 ## 1. 오리엔테이션 (wiki-schema 규칙 1)
 
-이 세션에서 아직 안 했다면: `SCHEMA.md` Read → 루트 `index.md` 전체 Read → `tail -40 log.md`.
+이 세션에서 아직 안 했다면: `SCHEMA.md` Read → 루트 `index.md` 전체 Read → `grep "^## \[" log.md | tail -15`.
 
 ## 2. 소스 확보
 

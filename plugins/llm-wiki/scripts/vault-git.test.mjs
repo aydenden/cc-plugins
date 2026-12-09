@@ -106,6 +106,14 @@ test('commit subject comes from the last log.md entry header', () => {
   assert.equal(subjectFromLog(a), 'ingest(vault): React 서버 컴포넌트 렌더링 모델');
 });
 
+test('a research entry with raw and created/updated lines names the commit by its header', () => {
+  const { a } = makeWorld();
+  writeLog(a, '## [2026-12-09] research | LLM 에이전트 사용성 평가 기법\n'
+    + '- Raw: `raw/papers/llmux-r1-*.md` 10개\n'
+    + '- Created/Updated: `concepts/llm-agent-usability-evaluation-methods-and-reliability.md`, `concepts/llm-exploratory-web-testing.md`');
+  assert.equal(subjectFromLog(a), 'research(vault): LLM 에이전트 사용성 평가 기법');
+});
+
 test('the last entry wins when the log holds several', () => {
   const { a } = makeWorld();
   writeLog(a, '## [2026-09-01] ingest | 이전 작업');

@@ -765,7 +765,7 @@ const DEFAULT_LOG_HEADER = [
   '# Wiki Log',
   '',
   '> Chronological record of all wiki actions. Append-only.',
-  '> Format: `## [YYYY-MM-DD] action | subject`',
+  '> Format: `## [YYYY-MM-DD] action | subject` + at most `- Raw:` and `- Created/Updated:` lines',
 ].join('\n');
 
 /**

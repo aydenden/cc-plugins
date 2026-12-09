@@ -27,7 +27,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/vault-git.mjs" sync --vault "$WIKI"
 
 `GIT dirty` / `GIT rebase-conflict` / `GIT pull-failed`가 나오면 **조사에 들어가기 전에** 사용자에게 알리고 해소한다(wiki-schema 규칙 1). `offline`은 로컬 사본으로 진행하되 보고에 남긴다.
 
-그다음, 이 세션에서 아직 안 했다면: `SCHEMA.md` Read → 루트 `index.md` 전체 Read → `tail -40 log.md`.
+그다음, 이 세션에서 아직 안 했다면: `SCHEMA.md` Read → 루트 `index.md` 전체 Read → `grep "^## \[" log.md | tail -15`.
 
 ## 2. 기존 페이지 먼저 확인 (wiki-schema 규칙 3)
 
@@ -150,5 +150,7 @@ wiki-schema 규칙 9의 보고에 다음을 한 줄씩 반드시 옮긴다. 축�
 - **라운드 수와 종료 사유**
 - **`도달 불가`·`미해결` 질문**과 범위 밖으로 뺀 질문
 - **조사 제외 채널** (모든 라운드 합산)
+
+이 항목들은 보고에만 쓰고 `log.md` 엔트리에는 옮기지 않는다 — log 엔트리는 규칙 6의 3줄 형식이 전부다.
 
 인자: $ARGUMENTS
