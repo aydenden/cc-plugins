@@ -88,7 +88,10 @@ export function basename(path) {
 }
 
 /**
- * 홈 아래 경로를 `~` 로 줄인다.
+ * 홈 아래 경로를 `~` 로 줄인다. 남는 부분은 들어온 구분자 그대로 둔다.
+ *
+ * Windows 는 같은 폴더가 `C:\…`·`c:\…`·`C:/…` 로 섞여 들어오므로, 드라이브 문자로
+ * 시작하는 경로는 구분자와 대소문자를 가리지 않고 비교한다.
  *
  * @param {string} path
  * @param {string | undefined} home
@@ -96,8 +99,38 @@ export function basename(path) {
  */
 export function tildePath(path, home) {
   if (!home) return path;
-  if (path === home) return '~';
-  return path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
+  const key = (p) => {
+    const slashed = p.replace(/\\/g, '/').replace(/\/+$/, '');
+    return /^[A-Za-z]:/.test(slashed) ? slashed.toLowerCase() : slashed;
+  };
+  const target = key(path);
+  const base = key(home);
+  if (target === base) return '~';
+  return target.startsWith(`${base}/`) ? `~${path.slice(home.replace(/[\\/]+$/, '').length)}` : path;
+}
+
+/**
+ * 경로를 `max` 칸 안으로 줄이되 뒤쪽을 남긴다 (`…/plugins/statusline`).
+ *
+ * 경로는 마지막 폴더가 가장 중요하므로 앞쪽 폴더를 통째로 뺀다. 마지막 폴더 하나로도
+ * 넘치면 그 폴더의 앞을 자른다. 구분자는 경로에 쓰인 것(`/` 또는 `\`)을 따른다.
+ *
+ * @param {string} path
+ * @param {number | undefined} max
+ * @returns {string}
+ */
+export function shortenPath(path, max) {
+  if (!max || max < 1) return path;
+  const width = (text) => Array.from(text).length;
+  if (width(path) <= max) return path;
+  const sep = path.includes('\\') && !path.includes('/') ? '\\' : '/';
+  const parts = path.split(/[\\/]/).filter(Boolean);
+  for (let start = 1; start < parts.length; start++) {
+    const candidate = `…${sep}${parts.slice(start).join(sep)}`;
+    if (width(candidate) <= max) return candidate;
+  }
+  const last = Array.from(parts[parts.length - 1] ?? path);
+  return max === 1 ? '…' : `…${last.slice(-(max - 1)).join('')}`;
 }
 
 /**

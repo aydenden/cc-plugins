@@ -11,7 +11,8 @@ export const ENV_WIDGETS = {
   'current-working-dir': {
     category: 'env',
     needs: ['session'],
-    render: (snap) => (snap.session?.cwd ? { label: 'cwd: ', value: tildePath(snap.session.cwd, snap.home) } : null),
+    // 경로는 끝 폴더가 중요해 maxWidth 를 앞에서부터 줄인다 (layout.mjs).
+    render: (snap) => (snap.session?.cwd ? { label: 'cwd: ', value: tildePath(snap.session.cwd, snap.home), shorten: 'path' } : null),
   },
   'terminal-width': {
     category: 'env',

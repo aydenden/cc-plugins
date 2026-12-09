@@ -104,3 +104,14 @@ test('maxWidth 는 구간 글자를 자른다', () => {
   const config = configOf({ powerline: { enabled: false }, lines: [{ items: [{ type: 'claude-session-id', maxWidth: 3 }] }] });
   assert.deepEqual(texts(buildRows(config, { session: { id: 'abcdefgh' } })[0]), ['ab…']);
 });
+
+test('cwd 의 maxWidth 는 라벨을 남기고 경로 앞쪽을 폴더 단위로 줄인다', () => {
+  const labeled = normalizeConfig({
+    theme: null, minimal: false, powerline: { enabled: false },
+    lines: [{ items: [{ type: 'current-working-dir', maxWidth: 25 }] }],
+  }).config;
+  const posix = { session: { cwd: '/Users/u/dev/cc-plugins/plugins/statusline' }, home: '/Users/u' };
+  assert.deepEqual(texts(buildRows(labeled, posix)[0]), ['cwd: …/plugins/statusline']);
+  const windows = { session: { cwd: 'C:\\dev\\cc-plugins\\plugins\\statusline' }, home: 'C:\\Users\\me' };
+  assert.deepEqual(texts(buildRows(labeled, windows)[0]), ['cwd: …\\plugins\\statusline']);
+});

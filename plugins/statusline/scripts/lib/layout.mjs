@@ -7,7 +7,7 @@
  * @typedef {TextCell | {flex: true}} Cell
  */
 
-import { truncate } from './format.mjs';
+import { shortenPath, truncate } from './format.mjs';
 import { FALLBACK_COLORS, THEMES } from './themes.mjs';
 import { WIDGETS } from './widgets/index.mjs';
 
@@ -79,7 +79,9 @@ export function buildRows(config, snap) {
 function styleSegment(config, theme, groupIndex, item, rendered) {
   // 항목에 적은 label 은 minimal·raw 에서도 보인다 — 일부러 적은 것이다.
   const label = item.label ?? (item.raw || config.minimal ? '' : rendered.label);
-  const text = truncate(`${label}${rendered.value}`, item.maxWidth);
+  const text = rendered.shorten === 'path' && item.maxWidth
+    ? `${label}${shortenPath(rendered.value, Math.max(1, item.maxWidth - Array.from(label).length))}`
+    : truncate(`${label}${rendered.value}`, item.maxWidth);
   const themed = theme ? { color: theme.fg[groupIndex % theme.fg.length], bg: theme.bg[groupIndex % theme.bg.length] } : {};
   const segment = {
     text,
