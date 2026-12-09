@@ -68,7 +68,7 @@ mod 로 그리는 상태줄. 외부 도구 없이 프롬프트 아래에 모델�
 | `bold`, `dim` | 굵게·흐리게 |
 | `merge` | 다음 항목과 한 구간으로 묶는다 (화살표·구분자 없이, 같은 테마 색) |
 | `raw`, `label` | 라벨을 떼거나 바꾼다. `label` 은 `minimal` 에서도 보인다 |
-| `maxWidth` | 넘으면 `…` 로 자른다 |
+| `maxWidth` | 넘으면 `…` 로 자른다. `current-working-dir` 는 라벨을 남기고 경로 앞쪽 폴더를 빼서 끝 폴더를 지킨다(`cwd: …/plugins/statusline`) |
 | `showZero` | 0 이어서 숨는 값을 보이게 한다 |
 | `text`, `symbol`, `url` | `custom-text`, `custom-symbol`, `link` 의 내용 |
 | `id`, `command` | `custom-command` 의 이름과 argv 배열 (셸 없이 실행, 첫 줄만 쓴다) |

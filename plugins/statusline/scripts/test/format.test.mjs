@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { bar, basename, formatDuration, formatMoney, formatPercent, formatTokens, prettyModel, tildePath, truncate } from '../lib/format.mjs';
+import { bar, basename, formatDuration, formatMoney, formatPercent, formatTokens, prettyModel, shortenPath, tildePath, truncate } from '../lib/format.mjs';
 
 test('토큰 수는 단위가 바뀌는 경계에서 꼴이 바뀐다', () => {
   assert.equal(formatTokens(999), '999');
@@ -48,6 +48,27 @@ test('경로를 줄인다', () => {
   assert.equal(tildePath('/Users/u', '/Users/u'), '~');
   assert.equal(tildePath('/Users/uu/dev', '/Users/u'), '/Users/uu/dev');
   assert.equal(tildePath('/x', undefined), '/x');
+});
+
+test('Windows 경로도 홈을 ~ 로 줄이고, 드라이브 대소문자와 구분자 표기는 가리지 않는다', () => {
+  assert.equal(tildePath('C:\\Users\\me\\dev\\repo', 'C:\\Users\\me'), '~\\dev\\repo');
+  assert.equal(tildePath('c:\\Users\\me\\dev', 'C:\\Users\\me'), '~\\dev');
+  assert.equal(tildePath('C:/Users/me/dev', 'C:\\Users\\me'), '~/dev');
+  assert.equal(tildePath('C:\\Users\\me', 'C:\\Users\\me'), '~');
+  assert.equal(tildePath('C:\\Users\\meme\\dev', 'C:\\Users\\me'), 'C:\\Users\\meme\\dev');
+});
+
+test('경로는 앞쪽 폴더를 통째로 빼고 …/ 로 줄인다', () => {
+  assert.equal(shortenPath('~/dev/cc-plugins/plugins/statusline', 22), '…/plugins/statusline');
+  assert.equal(shortenPath('~/dev/repo', 30), '~/dev/repo');
+  assert.equal(shortenPath('~/dev/repo', undefined), '~/dev/repo');
+  assert.equal(shortenPath('C:\\dev\\cc-plugins\\plugins\\statusline', 22), '…\\plugins\\statusline');
+});
+
+test('마지막 폴더만으로도 넘치면 그 폴더의 앞을 자른다', () => {
+  assert.equal(shortenPath('/a/very-long-folder-name', 8), '…er-name');
+  assert.equal(shortenPath('/a/나윤호의-작업-폴더', 6), '…작업-폴더');
+  assert.equal(shortenPath('/a/b', 1), '…');
 });
 
 test('자르기는 한도가 없으면 그대로 둔다', () => {
