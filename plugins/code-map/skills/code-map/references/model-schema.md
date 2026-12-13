@@ -1,0 +1,50 @@
+# model.json — 의미 층 스키마
+
+`code-map.mjs extract` 가 알려 주는 경로(`<cache>/<repo-key>/model.json`)에 쓴다. 검증은 `lib/model.mjs` 의 `validateModel` 이 한다. 문제가 있으면 map 이 목록 전체를 보여 주고 종료코드 2 로 멈춘다.
+
+```jsonc
+{
+  "name": "Shelf",                          // 가장 바깥 상자(시스템) 이름
+  "exclude": ["**/test/**", "**/*.test.ts", "scripts/**"],  // 맵에서 뺄 파일(글롭)
+  "groups": [                                // 레벨 2: 컨테이너 — 사람이 부를 이름
+    { "id": "web", "name": "Website", "summary": "What members see", "paths": ["app/**"] },
+    { "id": "server", "name": "Server", "children": [        // 레벨 3: 의미 그룹(3~8개)
+        { "id": "api", "name": "API", "paths": ["server/api/**"] },
+        { "id": "rules", "name": "Loan rules", "summary": "Who can borrow what", "paths": ["server/rules/**", "lib/loan*.ts"] }
+      ], "paths": ["server/**"] },          // 부모의 paths 는 자식에 안 걸린 파일을 받는 그물
+    { "id": "shared", "name": "Shared", "quiet": true, "paths": ["lib/**"] }  // 모두가 쓰는 허브: 상자만, 화살표 없음
+  ],
+  "outside": [                               // 바깥 서비스: extract 의 topExternals 이름에 글롭으로 매칭
+    { "id": "stripe", "name": "Stripe", "packages": ["stripe", "@stripe/*"] },
+    { "id": "pg", "name": "Postgres", "packages": ["pg", "drizzle-orm*"] }
+  ],
+  "actors": [{ "id": "members", "name": "Members" }],
+  "links": [                                 // 코드가 못 보여 주는 화살표
+    { "from": "members", "to": "web", "label": "HTTPS" },
+    { "from": "stripe", "to": "api", "label": "webhook" }
+  ]
+}
+```
+
+## 규칙
+
+- **id** 는 groups·outside·actors 전체에서 겹치면 안 된다. 링크의 양 끝은 이 id 중 하나여야 한다.
+- 그룹마다 `paths` 나 `children` 중 하나는 있어야 한다.
+- **파일 배정:** 자식을 부모보다 먼저 본다. 형제끼리는 트리 순서에서 처음 맞는 그룹이 가진다. 한 파일은 한 그룹에만 속한다.
+- **글롭:** `**` 는 폴더를 넘고, `*`·`?` 는 한 폴더 안이다. 경로는 저장소 루트 기준이며 `/` 로 구분한다.
+- **열기(`--open`):** 연 그룹은 subgraph 가 되고 그 안의 자식이 보인다. 자식이 없는 그룹을 열면 그 파일들이 보인다.
+- **quiet:** 그 그룹의 파일이 낀 import 엣지는 그리지 않는다(상자는 회색으로 남는다).
+- **outside 매칭 이름:** JS 는 패키지 이름(`@scope/pkg`, `node` 는 node 내장), Python 은 최상위 모듈, Go 는 `host/org/repo`, Java 는 앞 두 마디(`org.springframework`), Rust 는 crate 이름이다.
+
+## 사실 층이 읽는 것과 못 읽는 것
+
+정규식 추출이다(atlas 와 같은 선택). 아래 표에서 "못 읽음"에 해당하는 것은 화살표가 빠질 수 있다. 중요하면 `links` 로 보탠다.
+
+| 언어 | 읽음 | 못 읽음 |
+|---|---|---|
+| JS/TS | `import … from`, `export … from`, `import '…'`, `require()`, `import()` (상대경로 + 확장자·index·`.js→.ts`) | tsconfig `paths` 별칭, 템플릿 문자열 경로 |
+| Python | `from x import y`, `import x` (루트·`src/`·같은 폴더 기준) | `importlib` 동적 로드, 네임스페이스 패키지 일부 |
+| Go | `go.mod` 모듈 안 import → 그 패키지의 모든 비테스트 파일 | build tag 로 갈리는 파일 |
+| Java/Kotlin | `import a.b.C`, `a.b.*`, `import static` | 같은 패키지 안 암묵 참조 |
+| C/C++ | `#include "…"`(옆 → include 루트), `<…>`(루트) | 시스템·생성 헤더(무시) |
+| Rust | `mod x;`, `use crate::…`, `use super::…` | `#[path]`, 매크로가 만든 모듈 |

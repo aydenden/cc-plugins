@@ -1,0 +1,17 @@
+{
+  "name": "code-map",
+  "version": "0.1.0",
+  "description": "코드 분석 스킬 하나 — 결정적으로 뽑은 import 그래프 위에 Claude 가 의미 단위 그룹을 붙이고, 질문에 맞는 렌즈 하나(구조도·변경 겹쳐 보기·영향 범위·상태 흐름 검사)를 Mermaid 로 그린다. 상태 흐름은 Java 없이 node 내장 BFS 로 불변식을 검사해 최단 반례와 statechart 를 낸다. PR 변경은 git 또는 gh(REST, 최대 3000파일)로 읽는다. 캐시는 ~/.claude/code-map/cache 에 두고 기본 2G(CODE_MAP_CACHE_MAX)를 넘으면 오래 안 쓴 저장소부터 지운다. 런타임 의존성 0.",
+  "author": {
+    "name": "aydenden"
+  },
+  "repository": "https://github.com/aydenden/cc-plugins",
+  "keywords": [
+    "code-analysis",
+    "architecture",
+    "mermaid",
+    "statechart",
+    "model-checking",
+    "gh"
+  ]
+}

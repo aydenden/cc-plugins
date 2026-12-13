@@ -33,6 +33,12 @@
       "source": "./plugins/wf",
       "description": "워크플로우 생성기 — 작업 흐름을 설명하면 그에 맞는 워크플로우 플러그인을 설계한다. 단계 분해·이음매 판정, 필요한 스킬 조사와 협의, 정의 단계의 검토 축과 구현 전 프리뷰, 단계별 증거 검사를 설계하고 plugin-dev:create-plugin에 인계한다. 생성된 플러그인은 hook 둘로 검사를 건다 — 문서를 쓴 직후 인용·부정, bd close 직전 커버리지·프리뷰·불변식. 검사 런타임은 node 만 요구한다. 세션 이관과 여러 세션에 걸친 실행은 long-run 플러그인에 위임한다(필수 의존). 회고로 축이 자라 워크플로우가 시간이 지나며 좋아진다.",
       "version": "0.10.2"
+    },
+    {
+      "name": "code-map",
+      "source": "./plugins/code-map",
+      "description": "코드 분석 스킬 하나 — 결정적으로 뽑은 import 그래프 위에 Claude 가 의미 단위 그룹을 붙이고, 질문에 맞는 렌즈 하나(구조도·변경 겹쳐 보기·영향 범위·상태 흐름 검사)를 Mermaid 로 그린다. 상태 흐름은 Java 없이 node 내장 BFS 로 불변식을 검사해 최단 반례와 statechart 를 낸다. PR 변경은 git 또는 gh(REST, 최대 3000파일)로 읽는다. 캐시는 ~/.claude/code-map/cache 에 두고 기본 2G(CODE_MAP_CACHE_MAX)를 넘으면 오래 안 쓴 저장소부터 지운다. 런타임 의존성 0.",
+      "version": "0.1.0"
     }
   ]
 }

@@ -1,0 +1,105 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { buildGraph, langOf, makeContext, resolve, specsOf } from '../lib/graph.mjs';
+
+const ctxOf = (files, manifests) => makeContext(files, manifests);
+
+// --- langOf / specsOf ---
+
+test('languages are picked by extension, unknown files are skipped', () => {
+  assert.equal(langOf('a/b.tsx'), 'js');
+  assert.equal(langOf('x.kt'), 'java');
+  assert.equal(langOf('README.md'), null);
+});
+
+test('JS specifiers: import/export from, bare import, require and dynamic import; type-only imports are skipped', () => {
+  const text = [
+    "import a from './a';",
+    "export { b } from '../b.js';",
+    "import './side';",
+    "const c = require('c-lib');",
+    "const d = await import('./d');",
+    "import type { T } from './types';",
+  ].join('\n');
+  assert.deepEqual(specsOf('js', text).sort(), ['../b.js', './a', './d', './side', 'c-lib'].sort());
+});
+
+test('Python specifiers include the package and each named submodule candidate', () => {
+  const specs = specsOf('py', 'from .models import User, Group\nimport os, json\nfrom pkg import (a,\n b)');
+  for (const s of ['.models', '.models.User', 'os', 'json', 'pkg', 'pkg.a', 'pkg.b']) assert.ok(specs.includes(s), s);
+});
+
+test('Go, Java, C and Rust specifiers', () => {
+  assert.deepEqual(specsOf('go', 'import (\n  "fmt"\n  x "example.com/m/pkg/util"\n)').sort(), ['example.com/m/pkg/util', 'fmt']);
+  assert.deepEqual(specsOf('java', 'import com.acme.billing.Invoice;\nimport static com.acme.Util.max;\nimport com.acme.model.*;'),
+    ['com.acme.billing.Invoice', 'com.acme.Util.max', 'com.acme.model.*']);
+  assert.deepEqual(specsOf('c', '#include "util.h"\n#include <stdio.h>'), ['"util.h', '<stdio.h']);
+  assert.deepEqual(specsOf('rust', 'mod net;\npub mod db;\nuse crate::db::pool;\nuse serde::Serialize;'),
+    ['mod:net', 'mod:db', 'crate::db::pool', 'serde::Serialize']);
+});
+
+// --- resolve ---
+
+test('JS relative specifiers resolve through extensions, .js→.ts and index files; bare ones are packages', () => {
+  const ctx = ctxOf(['src/a.ts', 'src/b/index.tsx', 'src/c.ts', 'src/main.ts']);
+  assert.deepEqual(resolve('js', 'src/main.ts', './a', ctx), { files: ['src/a.ts'] });
+  assert.deepEqual(resolve('js', 'src/main.ts', './b', ctx), { files: ['src/b/index.tsx'] });
+  assert.deepEqual(resolve('js', 'src/main.ts', './c.js', ctx), { files: ['src/c.ts'] });
+  assert.deepEqual(resolve('js', 'src/main.ts', '@scope/pkg/deep', ctx), { external: '@scope/pkg' });
+  assert.deepEqual(resolve('js', 'src/main.ts', 'node:fs', ctx), { external: 'node' });
+  assert.equal(resolve('js', 'src/main.ts', './missing', ctx), null);
+});
+
+test('🚨 Python "from pkg import Name" on a local package is not reported as an outside package', () => {
+  const ctx = ctxOf(['app/__init__.py', 'app/models.py', 'app/views.py']);
+  assert.deepEqual(resolve('py', 'app/views.py', 'app.models', ctx), { files: ['app/models.py'] });
+  assert.equal(resolve('py', 'app/views.py', 'app.models.User', ctx), null);
+  assert.deepEqual(resolve('py', 'app/views.py', '.models', ctx), { files: ['app/models.py'] });
+  assert.deepEqual(resolve('py', 'app/views.py', 'requests', ctx), { external: 'requests' });
+});
+
+test('Go imports inside the module link to every non-test file of the package; the standard library is dropped', () => {
+  const ctx = ctxOf(['go.mod', 'pkg/util/a.go', 'pkg/util/b.go', 'pkg/util/a_test.go', 'cmd/main.go'], { 'go.mod': 'module example.com/m\n' });
+  assert.deepEqual(resolve('go', 'cmd/main.go', 'example.com/m/pkg/util', ctx), { files: ['pkg/util/a.go', 'pkg/util/b.go'] });
+  assert.equal(resolve('go', 'cmd/main.go', 'fmt', ctx), null);
+  assert.deepEqual(resolve('go', 'cmd/main.go', 'github.com/x/y/z', ctx), { external: 'github.com/x/y' });
+});
+
+test('Java imports resolve by package path, including wildcards and static members', () => {
+  const ctx = ctxOf(['src/main/java/com/acme/billing/Invoice.java', 'src/main/java/com/acme/Util.java', 'src/main/java/com/acme/model/A.kt']);
+  assert.deepEqual(resolve('java', 'x.java', 'com.acme.billing.Invoice', ctx), { files: ['src/main/java/com/acme/billing/Invoice.java'] });
+  assert.deepEqual(resolve('java', 'x.java', 'com.acme.Util.max', ctx), { files: ['src/main/java/com/acme/Util.java'] });
+  assert.deepEqual(resolve('java', 'x.java', 'com.acme.model.*', ctx), { files: ['src/main/java/com/acme/model/A.kt'] });
+  assert.equal(resolve('java', 'x.java', 'java.util.List', ctx), null);
+  assert.deepEqual(resolve('java', 'x.java', 'org.springframework.Bean', ctx), { external: 'org.springframework' });
+});
+
+test('C includes look beside the file then at the include roots; unresolved headers are dropped', () => {
+  const ctx = ctxOf(['src/net/sock.c', 'src/net/sock.h', 'include/proj/api.h']);
+  assert.deepEqual(resolve('c', 'src/net/sock.c', '"sock.h', ctx), { files: ['src/net/sock.h'] });
+  assert.deepEqual(resolve('c', 'src/net/sock.c', '<proj/api.h', ctx), { files: ['include/proj/api.h'] });
+  assert.equal(resolve('c', 'src/net/sock.c', '<stdio.h', ctx), null);
+});
+
+test('Rust mod lines and crate paths resolve to module files; outside crates are packages', () => {
+  const ctx = ctxOf(['Cargo.toml', 'src/main.rs', 'src/db/mod.rs', 'src/db/pool.rs', 'src/net.rs']);
+  assert.deepEqual(resolve('rust', 'src/main.rs', 'mod:net', ctx), { files: ['src/net.rs'] });
+  assert.deepEqual(resolve('rust', 'src/main.rs', 'crate::db::pool::Pool', ctx), { files: ['src/db/pool.rs'] });
+  assert.deepEqual(resolve('rust', 'src/db/pool.rs', 'super::Thing', ctx), null);
+  assert.deepEqual(resolve('rust', 'src/main.rs', 'serde::Serialize', ctx), { external: 'serde' });
+  assert.equal(resolve('rust', 'src/main.rs', 'std::fs', ctx), null);
+});
+
+// --- buildGraph ---
+
+test('the graph has unique file edges, no self edges, and outside packages with their users', () => {
+  const sources = [
+    { path: 'a.ts', text: "import b from './b';\nimport b2 from './b';\nimport x from 'lodash';" },
+    { path: 'b.ts', text: "import a from './a';\nimport self from './b';" },
+  ];
+  const g = buildGraph(sources, ctxOf(['a.ts', 'b.ts']));
+  assert.deepEqual(g.edges, [{ from: 'a.ts', to: 'b.ts' }, { from: 'b.ts', to: 'a.ts' }]);
+  assert.deepEqual(g.externals, { lodash: ['a.ts'] });
+  assert.deepEqual(g.langs, { js: 2 });
+});

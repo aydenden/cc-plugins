@@ -1,6 +1,6 @@
 # cc-plugins
 
-[Claude Code](https://code.claude.com/docs)(Anthropic의 AI 코딩 CLI)에 붙이는 플러그인 5종을 모은 개인 마켓플레이스.
+[Claude Code](https://code.claude.com/docs)(Anthropic의 AI 코딩 CLI)에 붙이는 플러그인 6종을 모은 개인 마켓플레이스.
 npm 등 서드파티 패키지를 하나도 받지 않는다. 실행에는 `node`면 되고, long-run과 wf만 별도 CLI가 더 필요하다.
 
 ## 한눈에
@@ -12,6 +12,7 @@ npm 등 서드파티 패키지를 하나도 받지 않는다. 실행에는 `node
 | [llm-wiki](./plugins/llm-wiki) | 조사한 내용을 [Obsidian](https://obsidian.md) 노트 폴더(볼트)에 쌓고 다시 찾는다 | 조사한 것을 다음 작업에서 다시 쓰고 싶을 때 | Obsidian 볼트 |
 | [long-run](./plugins/long-run) | 며칠 걸리는 작업을 세션이 바뀌어도, 여러 워커로 나눠서도 끝까지 민다 | 세션이 «다음으로 갈까요?»에서 멈출 때 | [bd](https://github.com/steveyegge/beads)(CLI 이슈 트래커), [orca](https://www.onorca.dev/)(Claude 세션을 worktree·터미널 탭으로 띄우는 도구) |
 | [wf](./plugins/wf) | 작업 흐름을 설명하면 그에 맞는 워크플로우 플러그인을 설계한다 | 같은 진행 방식을 매번 처음부터 설명할 때 | `bd`, 플러그인 [long-run](./plugins/long-run)·[plugin-dev](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/plugin-dev)·[beads](https://github.com/steveyegge/beads) |
+| [code-map](./plugins/code-map) | 저장소 구조·변경·영향 범위·상태 흐름을 Mermaid 그림 한 장으로 보여 준다 | 처음 보는 코드, 큰 PR, 상태 버그를 글이 아니라 그림으로 보고 싶을 때 | 없음(`git`·`gh` 있으면 변경도 읽음) |
 
 설정 없이 바로 붙는 것은 위의 둘(statusline, memory-guard)이다.
 
@@ -39,7 +40,7 @@ statusline이 그린 상태줄. 1줄은 모델·노력 수준·버전, 2줄은 �
 | 확장점 | 무엇인가 | 쓰는 플러그인 |
 |---|---|---|
 | 커맨드 | 사용자가 `/이름`으로 부른다 | llm-wiki |
-| 스킬 | 작업 맥락이 맞으면 Claude가 읽는 지시문(`SKILL.md`) | llm-wiki · long-run · wf |
+| 스킬 | 작업 맥락이 맞으면 Claude가 읽는 지시문(`SKILL.md`) | llm-wiki · long-run · wf · code-map |
 | 설정 훅 | 세션 이벤트(시작, 도구 호출 전후, 멈춤 등)에 셸 명령을 실행한다 | llm-wiki · memory-guard · long-run |
 | [mod](https://code.claude.com/docs/en/plugins/mods/overview) | Claude Code 프로세스 안에서 도는 JavaScript 이벤트 핸들러. 화면에 직접 그리고 이벤트를 바꿀 수 있다 | statusline · long-run |
 
@@ -129,6 +130,16 @@ wf는 세션 안에 끼어들지 않는다. wf가 설계해 만든 플러그인�
 - 정의 단계에서 빠진 항목은 결과물이 나온 뒤에야 드러난다. 그래서 정의 단계에 「무엇을 정의해야 하는가」의 목록(축)을 두고, 답하지 않은 축이 있으면 티켓을 닫지 못하게 한다
 - 검사는 훅으로 건다. 생성된 플러그인은 문서를 쓴 직후 인용한 경로가 실재하는지 확인하고, `bd close` 직전에 축 누락을 막는다
 - 축은 스킬 본문이 아니라 스펙 파일의 데이터라서, 회고가 축을 늘리면 플러그인을 다시 만들지 않아도 다음 실행부터 반영된다
+
+### [code-map](./plugins/code-map) · v0.1.0
+**코드 분석 스킬 하나.** 결정적으로 뽑은 import 그래프 위에 Claude 가 의미 단위 그룹을 붙이고, 질문에 맞는 렌즈 하나(구조도·변경 겹쳐 보기·영향 범위·상태 흐름 검사)를 Mermaid 로 그린다.
+
+LLM 에게 코드 설명을 받으면 긴 글을 읽느라 지친다. 그림이 낫지만, 모델이 그림까지 지어내면 매번 다르게 나오고
+맞는지도 모른다. 그래서 import 엣지·변경 파일·상태 공간은 스크립트가 뽑고, 무엇을 한 상자로 묶을지만 모델이 정한다.
+
+- 상태 흐름은 `/pstack:statechart` 의 TLC(Java) 대신 node 내장 BFS 로 검사한다. 규칙마다 최단 반례를 내는 보장은 같고, 표현력과 규모(기본 5만 상태)는 좁다. 더 크면 FizzBee(Go)로 옮긴다
+- PR 변경은 `gh pr view --json files` 가 아니라 REST `pulls/N/files` 로 읽는다. 앞의 것은 100개에서 잘린다
+- 캐시는 대상 저장소가 아니라 `~/.claude/code-map/cache` 에 둔다. 기본 2G(`CODE_MAP_CACHE_MAX`)를 넘으면 오래 안 쓴 저장소부터 지운다
 
 ## 설치
 

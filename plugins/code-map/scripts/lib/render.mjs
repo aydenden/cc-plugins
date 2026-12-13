@@ -1,0 +1,144 @@
+/**
+ * Mermaid text for the structure map and the state chart. Pure: views in, strings out.
+ * Mermaid text is the output on purpose — GitHub, Claude artifacts and most chat surfaces render it,
+ * so nothing has to be installed to see it.
+ */
+
+const safeId = (prefix, id) => `${prefix}_${String(id).replace(/[^A-Za-z0-9_]/g, '_')}`;
+const label = (s) => String(s).replace(/"/g, '#quot;').replace(/[<>]/g, (c) => (c === '<' ? '#lt;' : '#gt;'));
+
+const CHANGE_CLASSES = [
+  'classDef changed fill:#fff3bf,stroke:#f08c00,stroke-width:2px',
+  'classDef added fill:#d3f9d8,stroke:#2f9e44,stroke-width:2px',
+  'classDef quiet fill:#f1f3f5,stroke:#adb5bd,color:#868e96',
+];
+
+/**
+ * Structure map as a Mermaid flowchart.
+ * @param {ReturnType<import('./model.mjs').buildView>} view
+ * @param {{changes?: ReturnType<import('./model.mjs').foldChanges>, summaries?: boolean, direction?: string}} [opts]
+ * @returns {string}
+ */
+export function renderStructure(view, { changes, summaries = false, direction = 'LR' } = {}) {
+  const { model, byId, opened } = view;
+  const visible = new Set(view.nodes);
+  if (changes) for (const n of changes.byNode.keys()) visible.add(n);
+  const idOf = (n) => (n.startsWith('file:') ? safeId('f', n.slice(5)) : byId.has(n) ? safeId('g', n) : safeId('x', n));
+  const lines = [`flowchart ${direction}`];
+  const classes = [];
+
+  /** Escaped box text; the only markup it carries is the <br/> and <i> added here. */
+  const boxText = (n) => {
+    if (n.startsWith('file:')) return label(n.slice(5).split('/').pop());
+    const g = byId.get(n)?.group;
+    let text = label(g.name);
+    const count = view.fileCount.get(n);
+    if (count) text += ` (${count})`;
+    if (summaries && g.summary) text += `<br/><i>${label(g.summary)}</i>`;
+    return text;
+  };
+  const decorate = (n) => {
+    const c = changes?.byNode.get(n);
+    if (!c) return '';
+    return `<br/>+${c.add} −${c.del}${c.files > 1 ? ` · ${c.files} files` : ''}`;
+  };
+  const emitNode = (n, pad) => {
+    lines.push(`${pad}${idOf(n)}["${boxText(n)}${decorate(n)}"]`);
+    const c = changes?.byNode.get(n);
+    if (c) classes.push(`class ${idOf(n)} ${c.added === c.files ? 'added' : 'changed'}`);
+    else if (byId.get(n)?.group.quiet) classes.push(`class ${idOf(n)} quiet`);
+  };
+
+  const emitGroup = (g, pad) => {
+    if (opened.has(g.id)) {
+      lines.push(`${pad}subgraph ${safeId('g', g.id)}["${label(g.name)}"]`);
+      for (const child of g.children ?? []) emitGroup(child, `${pad}  `);
+      for (const n of visible) {
+        if (n.startsWith('file:') && view.byId.has(g.id)) {
+          const f = n.slice(5);
+          const chain = view.owner.get(f) ?? [];
+          if (chain[chain.length - 1] === g.id && chain.every((id) => opened.has(id))) emitNode(n, `${pad}  `);
+        }
+      }
+      lines.push(`${pad}end`);
+    } else if (visible.has(g.id)) {
+      emitNode(g.id, pad);
+    }
+  };
+
+  lines.push(`  subgraph ${safeId('sys', 'root')}["${label(model.name ?? 'System')}"]`);
+  for (const g of model.groups) emitGroup(g, '    ');
+  lines.push('  end');
+  for (const a of model.actors ?? []) if (visible.has(a.id)) lines.push(`  ${idOf(a.id)}(["${label(a.name)}"])`);
+  for (const o of model.outside ?? []) if (visible.has(o.id)) lines.push(`  ${idOf(o.id)}{{"${label(o.name)}"}}`);
+
+  for (const e of view.edges) {
+    const arrow = e.label ? `-->|${label(e.label)}|` : '-->';
+    lines.push(`  ${idOf(e.from)} ${arrow} ${idOf(e.to)}`);
+  }
+  if (classes.length || [...visible].some((n) => byId.get(n)?.group.quiet)) {
+    lines.push(...CHANGE_CLASSES.map((c) => `  ${c}`), ...classes.map((c) => `  ${c}`));
+  }
+  return lines.join('\n');
+}
+
+/**
+ * A focus graph of files, boxed by the group that owns them.
+ * @param {{nodes: Array<{file: string, role: 'focus'|'user'|'dependency'|'definition'}>, edges: Array<{from: string, to: string, label?: string}>}} focus
+ * @param {(file: string) => string|null} groupName name of the group a file belongs to, or null
+ * @param {{title?: string, maxFiles?: number}} [opts]
+ * @returns {{text: string, dropped: number}}
+ */
+export function renderFocus(focus, groupName, { title, maxFiles = 40 } = {}) {
+  const kept = focus.nodes.slice(0, maxFiles);
+  const keep = new Set(kept.map((n) => n.file));
+  const lines = ['flowchart LR'];
+  if (title) lines.unshift('---', `title: ${title.replace(/\n/g, ' ')}`, '---');
+  const byGroup = new Map();
+  for (const n of kept) {
+    const g = groupName(n.file) ?? 'Unplaced';
+    (byGroup.get(g) ?? byGroup.set(g, []).get(g)).push(n);
+  }
+  let gi = 0;
+  for (const [g, nodes] of byGroup) {
+    lines.push(`  subgraph grp${gi++}["${label(g)}"]`);
+    for (const n of nodes) lines.push(`    ${safeId('f', n.file)}["${label(n.file)}"]`);
+    lines.push('  end');
+  }
+  for (const e of focus.edges) {
+    if (keep.has(e.from) && keep.has(e.to)) lines.push(`  ${safeId('f', e.from)} -->${e.label ? `|${label(e.label)}|` : ''} ${safeId('f', e.to)}`);
+  }
+  lines.push('  classDef focus fill:#d0ebff,stroke:#1c7ed6,stroke-width:2.5px');
+  for (const n of kept) if (n.role === 'focus' || n.role === 'definition') lines.push(`  class ${safeId('f', n.file)} focus`);
+  return { text: lines.join('\n'), dropped: focus.nodes.length - kept.length };
+}
+
+const STATE_CLASSES = [
+  'classDef breaks fill:#ffecee,stroke:#e72e3b,stroke-width:2.5px,color:#cd2834',
+  'classDef mayBreak fill:#fff3e6,stroke:#e8730c,stroke-width:2.5px,color:#b85a06',
+  'classDef bugPath stroke:#1680f3,stroke-width:2.5px',
+];
+
+/**
+ * State chart as Mermaid stateDiagram-v2.
+ * @param {{title?: string, states: Array<{id: string, label: string, mark?: 'breaks'|'mayBreak', bugPath?: boolean}>,
+ *          starts: string[], arrows: Array<{from: string, to: string, label: string}>}} chart
+ * @returns {string}
+ */
+export function renderStates(chart) {
+  const lines = [];
+  if (chart.title) lines.push('---', `title: ${chart.title.replace(/\n/g, ' ')}`, '---');
+  lines.push('stateDiagram-v2');
+  for (const s of chart.states) lines.push(`  state "${label(s.label)}" as ${s.id}`);
+  for (const s of chart.starts) lines.push(`  [*] --> ${s}`);
+  for (const a of chart.arrows) lines.push(`  ${a.from} --> ${a.to}${a.label ? ` : ${a.label.replace(/[:;]/g, ' ')}` : ''}`);
+  const marks = chart.states.filter((s) => s.mark || s.bugPath);
+  if (marks.length) {
+    lines.push(...STATE_CLASSES.map((c) => `  ${c}`));
+    for (const s of marks) {
+      if (s.mark) lines.push(`  class ${s.id} ${s.mark}`);
+      else lines.push(`  class ${s.id} bugPath`);
+    }
+  }
+  return lines.join('\n');
+}

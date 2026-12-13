@@ -1,0 +1,337 @@
+#!/usr/bin/env node
+/**
+ * code-map CLI — the I/O side of the skill. Every decision lives in lib/ as a pure function; this
+ * file reads the repo, runs git/gh, and reads and writes the cache.
+ *
+ * Usage (run from anywhere; --repo defaults to the current directory):
+ *   code-map.mjs detect                         tools on PATH and the cache settings
+ *   code-map.mjs extract [--repo DIR]           fact layer → <cache>/graph.json (reused while HEAD and the tree are unchanged)
+ *   code-map.mjs map [--open a,b] [--changes] [--open-changes] [--summaries] [--max-edges N] [--model FILE]
+ *   code-map.mjs changes (--pr N | --range A..B | --working)
+ *   code-map.mjs focus (--file PATH | --symbol NAME) [--depth N]
+ *   code-map.mjs check MODEL.mjs [--name NAME] [--max-states N]
+ *   code-map.mjs cache                          where the cache is, how big, and evict now
+ *
+ * stdout carries the result (Mermaid text or JSON); stderr carries warnings for the reader.
+ * Exit codes: 0 ok · 1 a check found a broken rule · 2 usage or input error · 3 a tool or file failed.
+ */
+
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+import { evict, openRepoCache, readJson, touch, writeAtomic } from './lib/cache.mjs';
+import { chartOf, explore, report } from './lib/check.mjs';
+import { ghChanges, gitChanges } from './lib/changes.mjs';
+import { fileFocus, symbolFocus } from './lib/focus.mjs';
+import { buildGraph, langOf, makeContext } from './lib/graph.mjs';
+import { assignFiles, buildView, foldChanges, groupsWithChanges, validateModel, viewWarnings } from './lib/model.mjs';
+import { renderFocus, renderStates, renderStructure } from './lib/render.mjs';
+
+const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', 'build', 'target', 'vendor', '.venv', 'venv', '__pycache__', '.next', 'out', 'coverage']);
+const MAX_FILE_BYTES = 1024 * 1024;
+const TOOLS = ['git', 'gh', 'rg', 'codegraph', 'depcruise', 'fizz'];
+
+class UsageError extends Error {}
+
+// --- arguments ---
+
+function parseArgs(argv) {
+  const args = { _: [] };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (!a.startsWith('--')) { args._.push(a); continue; }
+    const key = a.slice(2);
+    const next = argv[i + 1];
+    if (next === undefined || next.startsWith('--')) args[key] = true;
+    else { args[key] = next; i++; }
+  }
+  return args;
+}
+
+const intArg = (v, name) => {
+  if (v === undefined) return undefined;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n <= 0) throw new UsageError(`--${name} needs a positive integer, got "${v}"`);
+  return n;
+};
+
+// --- process helpers ---
+
+function run(cmd, argv, cwd, { allowFail = false } = {}) {
+  const r = spawnSync(cmd, argv, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+  if (r.error) throw new Error(`${cmd} could not start: ${r.error.message}`);
+  if (r.status !== 0 && !allowFail) throw new Error(`${cmd} ${argv.join(' ')} failed (${r.status}): ${r.stderr.trim()}`);
+  return r.status === 0 ? r.stdout : null;
+}
+
+function onPath(name, env = process.env) {
+  const exts = process.platform === 'win32' ? (env.PATHEXT ?? '.EXE;.CMD;.BAT').split(';') : [''];
+  for (const dir of (env.PATH ?? '').split(path.delimiter)) {
+    for (const ext of exts) {
+      const p = path.join(dir, name + ext);
+      if (fs.existsSync(p) && fs.statSync(p).isFile()) return p;
+    }
+  }
+  return null;
+}
+
+// --- repo reading ---
+
+function repoRootOf(dir) {
+  const top = run('git', ['rev-parse', '--show-toplevel'], dir, { allowFail: true });
+  return { root: top ? top.trim() : path.resolve(dir), git: Boolean(top) };
+}
+
+function listFiles(root, git) {
+  if (git) {
+    const out = run('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], root);
+    return [...new Set(out.split('\0').filter(Boolean))].filter((f) => fs.existsSync(path.join(root, f)));
+  }
+  const files = [];
+  const walk = (rel) => {
+    for (const ent of fs.readdirSync(path.join(root, rel), { withFileTypes: true })) {
+      const p = rel ? `${rel}/${ent.name}` : ent.name;
+      if (ent.isDirectory()) { if (!SKIP_DIRS.has(ent.name)) walk(p); } else if (ent.isFile()) files.push(p);
+    }
+  };
+  walk('');
+  return files;
+}
+
+function readSources(root, files) {
+  const sources = [];
+  for (const f of files) {
+    if (!langOf(f)) continue;
+    const abs = path.join(root, f);
+    if (fs.statSync(abs).size > MAX_FILE_BYTES) continue;
+    sources.push({ path: f, text: fs.readFileSync(abs, 'utf8') });
+  }
+  return sources;
+}
+
+function treeStamp(root, git) {
+  if (!git) return null;
+  const head = run('git', ['rev-parse', 'HEAD'], root, { allowFail: true })?.trim() ?? 'no-head';
+  const status = run('git', ['status', '--porcelain'], root);
+  return { head, dirty: status.length > 0, status };
+}
+
+// --- commands ---
+
+function cmdDetect() {
+  const tools = Object.fromEntries(TOOLS.map((t) => [t, onPath(t)]));
+  const cache = openRepoCache(process.cwd());
+  return { tools, cache: { root: cache.root, maxBytes: cache.maxBytes } };
+}
+
+function extract(repoDir) {
+  const { root, git } = repoRootOf(repoDir);
+  const cache = openRepoCache(root);
+  const stamp = treeStamp(root, git);
+  const graphFile = path.join(cache.dir, 'graph.json');
+  const prev = readJson(graphFile);
+  let graph = prev;
+  let reused = false;
+  if (prev && stamp && !stamp.dirty && prev.stamp?.head === stamp.head && !prev.stamp?.dirty) reused = true;
+  else {
+    const files = listFiles(root, git);
+    const manifests = Object.fromEntries(files.filter((f) => path.posix.basename(f) === 'go.mod').map((f) => [f, fs.readFileSync(path.join(root, f), 'utf8')]));
+    const g = buildGraph(readSources(root, files), makeContext(files, manifests));
+    graph = { repo: root, stamp: stamp && { head: stamp.head, dirty: stamp.dirty }, builtAt: new Date().toISOString(), ...g, allFiles: files };
+    writeAtomic(graphFile, JSON.stringify(graph));
+  }
+  touch(cache);
+  const eviction = evict(cache);
+  return { root, git, cache, graph, reused, eviction };
+}
+
+function cmdExtract(args) {
+  const { root, cache, graph, reused, eviction } = extract(args.repo ?? process.cwd());
+  const modelFile = path.join(cache.dir, 'model.json');
+  const externals = Object.entries(graph.externals).sort((a, b) => b[1].length - a[1].length).slice(0, 20).map(([k, v]) => `${k} (${v.length})`);
+  const folders = {};
+  for (const f of graph.files) {
+    const top = f.includes('/') ? f.split('/').slice(0, 2).join('/') : '.';
+    folders[top] = (folders[top] ?? 0) + 1;
+  }
+  return {
+    repo: root,
+    reused,
+    sourceFiles: graph.files.length,
+    langs: graph.langs,
+    edges: graph.edges.length,
+    folders: Object.fromEntries(Object.entries(folders).sort((a, b) => b[1] - a[1]).slice(0, 30)),
+    topExternals: externals,
+    model: fs.existsSync(modelFile) ? modelFile : `${modelFile} (not written yet)`,
+    cache: { dir: cache.dir, evicted: eviction.evicted.length, totalBytes: eviction.totalBytes, overCap: eviction.overCap ?? false, note: eviction.skipped },
+  };
+}
+
+function loadModel(cache, args) {
+  const file = args.model ? path.resolve(args.model) : path.join(cache.dir, 'model.json');
+  const model = readJson(file);
+  if (!model) throw new UsageError(`no model at ${file} — write it first (references/model-schema.md)`);
+  const problems = validateModel(model);
+  if (problems.length) throw new UsageError(`model problems in ${file}:\n- ${problems.join('\n- ')}`);
+  return { model, file };
+}
+
+function cmdMap(args) {
+  const { cache, graph } = extract(args.repo ?? process.cwd());
+  const { model } = loadModel(cache, args);
+  const changes = args.changes || args['open-changes'] ? readJson(path.join(cache.dir, 'changes.json')) : null;
+  if ((args.changes || args['open-changes']) && !changes) throw new UsageError('no changes recorded — run `changes` first');
+  let open = typeof args.open === 'string' ? args.open.split(',').map((s) => s.trim()).filter(Boolean) : [];
+  if (args['open-changes']) open = [...new Set([...open, ...groupsWithChanges(model, graph.files, changes.files.map((c) => c.path))])];
+  const view = buildView(model, graph, { open });
+  const folded = changes ? foldChanges(view, changes.files) : undefined;
+  const text = renderStructure(view, { changes: folded, summaries: Boolean(args.summaries) });
+  writeAtomic(path.join(cache.dir, 'map.mmd'), text);
+  const notes = viewWarnings(view, { maxEdges: intArg(args['max-edges'], 'max-edges') });
+  if (view.unplaced.length) notes.push(`unplaced: ${view.unplaced.slice(0, 15).join(', ')}${view.unplaced.length > 15 ? ' …' : ''}`);
+  const unmatched = Object.entries(view.unmatchedExternals).sort((a, b) => b[1] - a[1]).slice(0, 10);
+  if (unmatched.length) notes.push(`outside packages not in the model: ${unmatched.map(([k, n]) => `${k}(${n})`).join(', ')}`);
+  if (folded?.outside.length) notes.push(`changed files off the map (excluded or unplaced): ${folded.outside.slice(0, 20).join(', ')}${folded.outside.length > 20 ? ' …' : ''}`);
+  if (changes) notes.push(`changes from ${changes.source}: ${changes.files.length} file(s)`);
+  return { text, notes };
+}
+
+function cmdChanges(args) {
+  const { root, git, cache } = extract(args.repo ?? process.cwd());
+  let files;
+  let source;
+  if (args.pr) {
+    const n = intArg(args.pr, 'pr');
+    if (!onPath('gh')) throw new UsageError('--pr needs the gh CLI; use --range BASE..HEAD on a local clone instead');
+    // pulls/{n}/files pages to 3000 files; `gh pr view --json files` stops at 100
+    const tsv = run('gh', ['api', '--paginate', `repos/{owner}/{repo}/pulls/${n}/files`, '--jq', '.[] | [.status, .filename, .additions, .deletions, (.previous_filename // "")] | @tsv'], root);
+    files = ghChanges(tsv);
+    source = `PR #${n} (gh)`;
+    if (files.length >= 3000) process.stderr.write('warning: GitHub returns at most 3000 files for a pull request; the list may be cut\n');
+  } else if (args.range) {
+    if (!git) throw new UsageError('--range needs a git repository');
+    files = gitChanges(run('git', ['diff', '--name-status', '-M', args.range], root), run('git', ['diff', '--numstat', '-M', args.range], root));
+    source = `git ${args.range}`;
+  } else if (args.working) {
+    if (!git) throw new UsageError('--working needs a git repository');
+    const untracked = run('git', ['ls-files', '--others', '--exclude-standard'], root).split('\n').filter(Boolean);
+    files = gitChanges(run('git', ['diff', '--name-status', '-M', 'HEAD'], root), run('git', ['diff', '--numstat', '-M', 'HEAD'], root), untracked);
+    // git diff cannot count lines of a file it does not track; count them here so new files weigh in
+    for (const f of files) {
+      const abs = path.join(root, f.path);
+      if (untracked.includes(f.path) && fs.statSync(abs).size <= MAX_FILE_BYTES) f.add = fs.readFileSync(abs, 'utf8').split('\n').length;
+    }
+    source = 'working tree vs HEAD';
+  } else {
+    throw new UsageError('changes needs --pr N, --range BASE..HEAD or --working');
+  }
+  writeAtomic(path.join(cache.dir, 'changes.json'), JSON.stringify({ source, files }, null, 2));
+  return { source, files: files.length, added: files.filter((f) => f.status === 'A').length, deleted: files.filter((f) => f.status === 'D').length, list: files.slice(0, 50).map((f) => `${f.status} ${f.path} +${f.add} −${f.del}`) };
+}
+
+function cmdFocus(args) {
+  const { root, cache, graph } = extract(args.repo ?? process.cwd());
+  const modelFile = path.join(cache.dir, 'model.json');
+  const model = readJson(modelFile);
+  const assigned = model && !validateModel(model).length ? assignFiles(model, graph.files) : { owner: new Map(), excluded: [] };
+  const { owner } = assigned;
+  const excluded = new Set(assigned.excluded);
+  const nameOf = new Map();
+  const index = (groups, chainNames = []) => {
+    for (const g of groups ?? []) { nameOf.set(g.id, [...chainNames, g.name].join(' / ')); index(g.children, [...chainNames, g.name]); }
+  };
+  index(model?.groups);
+  const groupName = (f) => {
+    const chain = owner.get(f);
+    if (chain) return nameOf.get(chain[chain.length - 1]);
+    return excluded.has(f) ? 'Off the map (excluded, e.g. tests)' : null;
+  };
+  const notes = [];
+  if (onPath('codegraph')) notes.push('codegraph is installed — for call-level answers run `codegraph callers|impact <symbol> --json` (after `codegraph init`)');
+  if (args.file) {
+    if (!graph.files.includes(args.file)) throw new UsageError(`${args.file} is not a source file in the graph (paths are repo-relative)`);
+    const { nodes, edges } = fileFocus(graph, args.file, intArg(args.depth, 'depth') ?? 2);
+    const list = [...nodes].sort((a, b) => a[1] - b[1]).map(([file, hop]) => ({ file, role: hop === 0 ? 'focus' : hop < 0 ? 'dependency' : 'user' }));
+    const { text, dropped } = renderFocus({ nodes: list, edges }, groupName, { title: `Who depends on ${args.file}` });
+    if (dropped) notes.push(`${dropped} file(s) left off the chart`);
+    notes.push(`importers by hop: ${[...nodes].filter(([, h]) => h > 0).length}, imported by it: ${[...nodes].filter(([, h]) => h < 0).length}`);
+    return { text, notes };
+  }
+  if (args.symbol) {
+    const { defs, users } = symbolFocus(readSources(root, graph.allFiles ?? graph.files), args.symbol);
+    if (!defs.length) notes.push(`no declaration of "${args.symbol}" found — results are text matches only`);
+    const edges = users.flatMap((u) => defs.map((d) => ({ from: u.file, to: d, label: `${u.count}×` })));
+    const nodes = [...defs.map((file) => ({ file, role: 'definition' })), ...users.map((u) => ({ file: u.file, role: 'user' }))];
+    const { text, dropped } = renderFocus({ nodes, edges }, groupName, { title: `Who mentions ${args.symbol} (text match, approximate)` });
+    if (dropped) notes.push(`${dropped} file(s) left off the chart`);
+    notes.push(`declared in: ${defs.join(', ') || 'none'}; mentioned in ${users.length} file(s)`);
+    return { text, notes };
+  }
+  throw new UsageError('focus needs --file PATH or --symbol NAME');
+}
+
+async function cmdCheck(args) {
+  const file = args._[1];
+  if (!file) throw new UsageError('check needs a model file: check path/to/flow.model.mjs');
+  const abs = path.resolve(file);
+  const mod = await import(`${pathToFileURL(abs).href}?t=${Date.now()}`);
+  const model = mod.default ?? mod;
+  const result = explore(model, { maxStates: intArg(args['max-states'], 'max-states') });
+  const chart = chartOf(model, result);
+  const text = renderStates(chart);
+  const summary = report(model, result);
+  const name = args.name ?? path.basename(abs).replace(/\.model\.mjs$|\.mjs$/, '');
+  const cache = openRepoCache(repoRootOf(args.repo ?? process.cwd()).root);
+  const outDir = path.join(cache.dir, 'states', name);
+  writeAtomic(path.join(outDir, 'chart.mmd'), text);
+  writeAtomic(path.join(outDir, 'report.txt'), summary);
+  touch(cache);
+  evict(cache);
+  const notes = [summary, `chart and report: ${outDir}`];
+  if (chart.onlyBugPaths) notes.push(`more than 500 states — the chart draws only the paths to broken rules`);
+  if (chart.arrows.length > 20) notes.push(`${chart.arrows.length} arrows (> 20) — coarsen view.state or return null from view.step for steps the reader does not need`);
+  if (result.limitReached && onPath('fizz')) notes.push('state limit reached and FizzBee is installed — consider moving this model to a FizzBee spec');
+  return { text, notes, broken: result.broken.size > 0 };
+}
+
+function cmdCache() {
+  const cache = openRepoCache(process.cwd());
+  touch(cache);
+  const e = evict(cache);
+  return { root: cache.root, maxBytes: cache.maxBytes, totalBytes: e.totalBytes, evicted: e.evicted, overCap: e.overCap ?? false, note: e.skipped };
+}
+
+// --- main ---
+
+async function main(argv) {
+  const args = parseArgs(argv);
+  const cmd = args._[0];
+  const print = (out) => {
+    if (out.text !== undefined) {
+      process.stdout.write(`${out.text}\n`);
+      for (const n of out.notes ?? []) process.stderr.write(`${n}\n`);
+    } else {
+      process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
+    }
+  };
+  switch (cmd) {
+    case 'detect': print(cmdDetect()); return 0;
+    case 'extract': print(cmdExtract(args)); return 0;
+    case 'map': print(cmdMap(args)); return 0;
+    case 'changes': print(cmdChanges(args)); return 0;
+    case 'focus': print(cmdFocus(args)); return 0;
+    case 'check': { const out = await cmdCheck(args); print(out); return out.broken ? 1 : 0; }
+    case 'cache': print(cmdCache()); return 0;
+    default: throw new UsageError(`unknown command "${cmd ?? ''}" — detect | extract | map | changes | focus | check | cache`);
+  }
+}
+
+main(process.argv.slice(2)).then(
+  (code) => process.exit(code),
+  (err) => {
+    process.stderr.write(`code-map: ${err.message}\n`);
+    process.exit(err instanceof UsageError || err instanceof RangeError ? 2 : 3);
+  },
+);

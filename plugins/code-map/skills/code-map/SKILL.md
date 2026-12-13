@@ -1,0 +1,102 @@
+---
+name: code-map
+description: 코드 분석 — 저장소를 결정적으로 뽑은 import 그래프 위에 의미 단위 그룹을 붙이고, 질문에 맞는 렌즈 하나로 Mermaid 그림을 낸다. 렌즈는 구조도(C4 식 축척, 그룹을 열어 들어감), 변경 겹쳐 보기(PR·커밋 범위·작업 트리, git 또는 gh), 영향 범위(파일 의존자·심볼 사용처), 상태 흐름 검사(불변식·최단 반례·statechart, Java 없이 node BFS). "이 저장소 구조 보여줘", "아키텍처 그려줘", "이 PR 이 어디를 건드려?", "이 파일 바꾸면 어디가 영향받아?", "이 함수 누가 써?", "결제 흐름에 막다른 상태 있어?", "상태 머신 검사해줘", "statechart 그려줘", "/code-map" 에 사용한다.
+argument-hint: "[경로] [--pr N | --range A..B | --working | --focus 파일·심볼 | --states 대상]"
+---
+
+# code-map
+
+사람은 코드를 **보고** 싶어 한다. 그래서 이 스킬의 결과물은 설명 글이 아니라 그림 한 장이다. 일은 두 층으로 나뉜다.
+
+- **사실 층(스크립트):** import 엣지, 외부 패키지, 변경 파일, 상태 공간 탐색. 결정적이며, 매번 같은 답을 낸다.
+- **의미 층(너):** 무엇을 한 상자로 묶을지, 상자 이름, 상태 이름, 화살표 문구.
+
+CLI 는 `${CLAUDE_PLUGIN_ROOT}/scripts/code-map.mjs` 하나다. 아래에서는 `CM` 이라 쓴다. Bash 에는 이 변수가 없으므로, 실행할 때 경로를 펼쳐 쓴다. 명령은 대상 저장소 안에서 돌린다(`--repo DIR` 로 바꿀 수 있다).
+
+## 0. 렌즈를 하나만 고른다
+
+| 질문 | 렌즈 | 명령 |
+|---|---|---|
+| 전체 모양, 처음 보는 저장소 | structure | `CM map` |
+| PR·커밋·지금 고친 것이 어디에 닿나 | change | `CM changes …` → `CM map --changes --open-changes` |
+| 이 파일·함수를 바꾸면 어디가 흔들리나 | focus | `CM focus --file P` / `--symbol N` |
+| 흐름이 규칙을 깨는 경로가 있나 | states | `CM check flow.model.mjs` |
+
+**한 번에 렌즈 하나만 쓴다.** 그림은 "어디를 봐야 하나"를 줄일 때 값을 한다. 여러 그림을 한꺼번에 붙이거나 그래프를 통째로 넘기면 독자와 에이전트 모두 더 헤맨다. 근거는 볼트의 `code-graph-context-effect-on-coding-agents`에 있다.
+
+## 1. 사실 층 — extract
+
+```bash
+node "$CM" detect     # git·gh·rg·codegraph·depcruise·fizz 유무, 캐시 위치·상한
+node "$CM" extract    # → <cache>/graph.json, 요약 JSON 출력
+```
+
+extract 는 HEAD 가 같고 작업 트리가 깨끗하면 캐시를 재사용한다. 출력의 `folders`·`langs`·`topExternals`·`model` 경로가 다음 단계의 재료다. map·changes·focus 는 extract 를 스스로 부르므로 따로 돌릴 필요가 없다.
+
+캐시는 `~/.claude/code-map/cache/<repo-key>/` 에 둔다. 상한은 기본 2G 이고 넘으면 오래 안 쓴 저장소부터 지운다. 이 정리로 model.json 이 지워졌으면 2단계를 다시 한다. 자세한 내용은 `references/cache.md`.
+
+## 2. 의미 층 — model.json (structure·change·focus 의 전제)
+
+extract 가 알려 준 경로에 `model.json` 이 없으면 쓴다. 스키마와 예시는 `references/model-schema.md` 에 있다. 처음 쓰기 전에 읽는다.
+
+- **훑기:** 폴더별 파일 수, 의존성 매니페스트, 진입점, 라우트, 잡을 본다. 큰 저장소는 표본만 봐도 된다. 필요한 것은 모양이지 모든 줄이 아니다.
+- **폴더가 아니라 의미로 묶는다.** "대출 규칙: 누가 무엇을 빌리나"가 "lib/"보다 낫다.
+- **수준:** 컨테이너(사람이 부를 이름: Web, Server, DB)마다 그룹 3~8개. 파일이 15개 이상이고 부분이 뚜렷할 때만 `children` 으로 중첩한다.
+- **이름은 1~3단어, summary 는 10단어 이하.**
+- **잡음:** 모두가 import 하는 유틸 허브는 `"quiet": true`. 테스트·생성물은 `exclude`.
+- **바깥:** `topExternals` 중 의미 있는 서비스(DB 클라이언트, 결제, LLM API)만 `outside` 에 `packages` 로 둔다. 코드가 보여 주지 못하는 화살표(사람→화면, 스케줄러→잡, 웹훅)는 `links` 에 둔다.
+
+그다음 `node "$CM" map` 을 돌리고, 아래가 맞을 때까지 model.json 을 고친다.
+
+- `unplaced` 가 0 이다.
+- 화살표가 의도한 이야기(web → server → db)를 말한다.
+- 모든 상자와 연결된 상자는 쪼개거나 quiet 로 둔다. 아무것과도 연결되지 않은 상자는 합치거나 link 를 단다.
+- 화살표가 25개를 넘으면(경고가 뜬다) 접는다.
+
+## 3. 렌즈 실행
+
+**structure**: `node "$CM" map [--open server,api] [--summaries]`
+레벨 2(컨테이너)가 기본 그림이다. 질문이 한 영역에 있으면 그 그룹만 `--open` 한다. 그림 결과는 `<cache>/map.mmd` 에도 남는다.
+
+**change**
+```bash
+node "$CM" changes --range main...HEAD     # 로컬 clone: 한도 없음, 이것을 먼저
+node "$CM" changes --pr 123                # gh: REST pulls/N/files, 최대 3000파일
+node "$CM" changes --working               # 커밋 전 작업 트리
+node "$CM" map --changes --open-changes    # 바뀐 그룹만 열고 +추가 −삭제 표시
+```
+`gh pr view --json files` 는 쓰지 않는다. GraphQL 이 100개에서 잘라 버리기 때문이다(`references/change-sources.md`). 맵 밖(exclude·unplaced)에 떨어진 변경 파일은 stderr 에 따로 나오니, 빠뜨리지 말고 답에 적는다.
+
+**focus**
+```bash
+node "$CM" focus --file src/billing/charge.ts [--depth 2]   # 의존자(역 import) + 이 파일이 쓰는 것
+node "$CM" focus --symbol chargeCard                        # 선언 파일 + 단어 일치 사용처(근사)
+```
+`--symbol` 은 텍스트 일치라서, 이름이 같은 다른 심볼도 잡히고 별칭을 통한 호출은 놓친다. 답에 "근사"라고 적는다. `detect` 에서 codegraph 가 보이면 호출 수준 답은 `codegraph callers|impact <심볼> --json` 으로 받는다. 첫 사용이면 `codegraph init` 이 필요하다.
+
+**states**: `references/states-model.md` 를 읽고 모델을 쓴다.
+
+1. 대상 흐름을 정하고, 독자(그 흐름의 동작이 맞는지 판단하는 사람)가 동의하는 규칙을 문장으로 받는다.
+2. 전이가 코드에 명시돼 있으면(enum+switch, reducer, XState 정의) 그것을 그대로 옮긴다. 아니면 코드를 읽고 쓴다. **네가 추론한 전이는 검사 전에 독자에게 보여 확인받는다.** LLM 추출은 시작 상태 누락과 지어낸 전이가 보고돼 있다.
+3. 모델은 캐시의 `states/` 나 스크래치 폴더에 `<이름>.model.mjs` 로 쓴다. 대상 저장소에는 쓰지 않는다.
+4. `node "$CM" check <이름>.model.mjs` 를 돌린다. 종료코드 1 은 규칙이 깨졌다는 뜻이다.
+5. **버그 경로는 실제 코드에 재생한다.** 테스트나 재현으로, 액션 하나에 한 단계씩 따라간다. 재현되지 않으면 모델이 틀렸다고 보고 고친다.
+
+상태가 상한(기본 50,000)에 닿으면 상수를 줄이거나 `maxStates` 를 올린다. `detect` 에 `fizz` 가 있으면 FizzBee 스펙으로 옮기는 것을 제안한다. FizzBee 는 자체 스킬을 `fizz install-skills` 로 설치한다. Java 를 써도 되고 정식 TLA+ 가 필요하면 사용자에게 `/pstack:statechart` 를 안내한다. 그 스킬은 위임 호출이 막혀 있어서 대신 부를 수 없다.
+
+## 4. 답하기
+
+- Mermaid 를 ` ```mermaid ` 블록으로 보여 준다. GitHub·아티팩트가 그대로 렌더한다. 상자가 많아 채팅에서 읽기 어려우면 아티팩트로 게시할 수 있다(사용자에게 한 줄로 제안).
+- 그림 아래 **3줄 이하**로 쓴다: 최상위 구조 한 문장, 질문에 대한 답, 확신 없는 것(unplaced, 맵 밖 변경, 근사 결과, 상한 도달).
+- states 는 깨진 규칙마다 한 줄을 쓴다: 규칙, 독자의 문장, report 의 번호 경로. 그리고 모델이 빼놓은 것도 적는다.
+
+## 넘길 곳
+
+| 상황 | 스킬 |
+|---|---|
+| 지도로 이음매·깊은 모듈 후보를 찾는다 | `mattpocock-skills:codebase-design`, `improve-codebase-architecture` |
+| 그룹 간 결합도 불균형을 따진다 | `modularity:review` |
+| 반례를 재현하고 원인을 좁힌다 | `mattpocock-skills:diagnosing-bugs` |
+| 상자를 열고 닫는 대화형 지도가 필요하다 | atlas 플러그인(`papapitufo/atlas`) 설치를 안내 |
+
+설치돼 있지 않은 스킬은 건너뛰고, 그 사실을 한 줄로 알린다.

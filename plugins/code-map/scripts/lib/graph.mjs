@@ -1,0 +1,250 @@
+/**
+ * Import graph extraction. Pure: callers pass file paths and texts; this module never reads disk.
+ *
+ * Extraction is regex per language, the same trade atlas makes: no parser to install, module-level
+ * edges are right for the common cases, and what regex cannot see (dynamic imports, macro-made
+ * modules, path aliases) is missed rather than guessed. Callers report that limit to the reader.
+ */
+
+import path from 'node:path';
+
+/** @typedef {'js'|'py'|'go'|'java'|'c'|'rust'} Lang */
+
+const EXT_LANG = {
+  '.js': 'js', '.jsx': 'js', '.mjs': 'js', '.cjs': 'js', '.ts': 'js', '.tsx': 'js', '.mts': 'js', '.cts': 'js',
+  '.vue': 'js', '.svelte': 'js',
+  '.py': 'py',
+  '.go': 'go',
+  '.java': 'java', '.kt': 'java', '.kts': 'java',
+  '.c': 'c', '.h': 'c', '.cc': 'c', '.cpp': 'c', '.cxx': 'c', '.hpp': 'c', '.hh': 'c',
+  '.rs': 'rust',
+};
+
+const JS_EXTS = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts', '.vue', '.svelte'];
+const C_ROOTS = ['', 'include', 'src'];
+const RUST_ROOTS = new Set(['crate', 'self', 'super', 'std', 'core', 'alloc']);
+
+/**
+ * Language of a file by extension, or null when code-map does not read it.
+ * @param {string} file
+ * @returns {Lang|null}
+ */
+export function langOf(file) {
+  return EXT_LANG[path.extname(file).toLowerCase()] ?? null;
+}
+
+/**
+ * Import specifiers written in one file.
+ * @param {Lang} lang
+ * @param {string} text
+ * @returns {string[]}
+ */
+export function specsOf(lang, text) {
+  const all = (re, group = 1) => [...text.matchAll(re)].map((m) => m[group]);
+  switch (lang) {
+    case 'js':
+      return [
+        ...all(/(?:^|\n)\s*(?:import|export)(?!\s+type\b)[^'"`;]*?from\s*['"]([^'"]+)['"]/g),
+        ...all(/(?:^|\n)\s*import\s+['"]([^'"]+)['"]/g),
+        ...all(/(?:\bimport|\brequire)\(\s*['"]([^'"]+)['"]\s*\)/g),
+      ];
+    case 'py':
+      return [
+        ...[...text.matchAll(/^\s*from\s+(\.*[\w.]*)\s+import\s+(?:\(([^)]*)\)|([\w \t,*]+))/gm)].flatMap((m) => {
+          const names = (m[2] ?? m[3]).split(',').map((s) => s.trim().split(/\s+/)[0]).filter((s) => s && s !== '*');
+          // "from pkg import mod" may name a submodule; resolve() falls back to the package when it is not one
+          return [m[1], ...names.map((n) => `${m[1]}${m[1].endsWith('.') ? '' : '.'}${n}`)];
+        }),
+        ...all(/^\s*import\s+([\w., ]+)$/gm).flatMap((s) => s.split(',').map((x) => x.trim().split(/\s+/)[0])),
+      ];
+    case 'go': {
+      const block = all(/^import\s*\(([^)]*)\)/gm).flatMap((b) => [...b.matchAll(/"([^"]+)"/g)].map((m) => m[1]));
+      return [...block, ...all(/^import\s+(?:[\w.]+\s+)?"([^"]+)"/gm)];
+    }
+    case 'java':
+      return all(/^\s*import\s+(?:static\s+)?([\w.]+(?:\.\*)?)\s*;?\s*$/gm);
+    case 'c':
+      return [...text.matchAll(/^[ \t]*#[ \t]*include[ \t]*(?:"([^"]+)"|<([^>]+)>)/gm)].map((m) => (m[1] ? `"${m[1]}` : `<${m[2]}`));
+    case 'rust':
+      return [
+        ...all(/^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;/gm).map((m) => `mod:${m}`),
+        ...all(/\buse\s+([\w:]+)/g),
+      ];
+    default:
+      return [];
+  }
+}
+
+/**
+ * Per-repo lookup tables that resolution needs. Built once from the file list.
+ * @param {string[]} files repo-relative, '/'-separated
+ * @param {Record<string, string>} [manifests] repo-relative path → text, for go.mod files
+ */
+export function makeContext(files, manifests = {}) {
+  const goModules = Object.entries(manifests)
+    .filter(([p]) => path.posix.basename(p) === 'go.mod')
+    .map(([p, text]) => ({ dir: path.posix.dirname(p) === '.' ? '' : path.posix.dirname(p), module: /^module\s+(\S+)/m.exec(text)?.[1] }))
+    .filter((m) => m.module)
+    .sort((a, b) => b.module.length - a.module.length);
+  const byDir = new Map();
+  for (const f of files) {
+    const d = path.posix.dirname(f);
+    if (!byDir.has(d)) byDir.set(d, []);
+    byDir.get(d).push(f);
+  }
+  const cargoDirs = files.filter((f) => path.posix.basename(f) === 'Cargo.toml').map((f) => path.posix.dirname(f));
+  return { set: new Set(files), files, byDir, goModules, cargoDirs };
+}
+
+const norm = (p) => path.posix.normalize(p).replace(/^\.\//, '');
+
+function firstExisting(ctx, candidates) {
+  return candidates.map(norm).find((c) => ctx.set.has(c)) ?? null;
+}
+
+function jsTargets(from, spec, ctx) {
+  if (!spec.startsWith('.')) {
+    if (spec.startsWith('node:')) return { external: 'node' };
+    const parts = spec.split('/');
+    return { external: spec.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0] };
+  }
+  const base = path.posix.join(path.posix.dirname(from), spec);
+  const stem = base.replace(/\.(m|c)?js$/, '');
+  const hit = firstExisting(ctx, [
+    base,
+    ...JS_EXTS.map((e) => base + e),
+    ...JS_EXTS.map((e) => stem + e),
+    ...JS_EXTS.map((e) => `${base}/index${e}`),
+  ]);
+  return hit ? { files: [hit] } : null;
+}
+
+function pyTargets(from, spec, ctx) {
+  const dots = /^\.*/.exec(spec)[0].length;
+  const mod = spec.slice(dots).split('.').filter(Boolean);
+  const bases = dots
+    ? [path.posix.join(path.posix.dirname(from), ...Array(dots - 1).fill('..'))]
+    : ['', 'src', path.posix.dirname(from)];
+  for (const b of bases) {
+    const p = path.posix.join(b, ...mod);
+    const hit = firstExisting(ctx, mod.length ? [`${p}.py`, `${p}/__init__.py`] : [`${p}/__init__.py`]);
+    if (hit) return { files: [hit] };
+  }
+  if (dots || !mod.length) return null;
+  // "from pkg import Name" also yields the candidate "pkg.Name"; a local pkg must not turn into an outside package
+  const local = bases.some((b) => {
+    const top = norm(path.posix.join(b, mod[0]));
+    return ctx.set.has(`${top}.py`) || ctx.byDir.has(top);
+  });
+  return local ? null : { external: mod[0] };
+}
+
+function goTargets(_from, spec, ctx) {
+  const m = ctx.goModules.find((g) => spec === g.module || spec.startsWith(`${g.module}/`));
+  if (m) {
+    const dir = norm(path.posix.join(m.dir, spec.slice(m.module.length).replace(/^\//, ''))) || '.';
+    const files = (ctx.byDir.get(dir) ?? []).filter((f) => f.endsWith('.go') && !f.endsWith('_test.go'));
+    return files.length ? { files } : null;
+  }
+  const first = spec.split('/')[0];
+  if (!first.includes('.')) return null; // standard library
+  return { external: spec.split('/').slice(0, 3).join('/') };
+}
+
+function javaTargets(_from, spec, ctx) {
+  const wildcard = spec.endsWith('.*');
+  const parts = spec.replace(/\.\*$/, '').split('.');
+  if (wildcard) {
+    const suffix = `/${parts.join('/')}`;
+    const files = ctx.files.filter((f) => /\.(java|kt)$/.test(f) && `/${path.posix.dirname(f)}`.endsWith(suffix));
+    if (files.length) return { files };
+  } else {
+    // a static import names a member: try the class, then its parent
+    for (const n of [parts.length, parts.length - 1]) {
+      const suffix = `/${parts.slice(0, n).join('/')}`;
+      const hit = ctx.files.find((f) => /\.(java|kt)$/.test(f) && `/${f.replace(/\.(java|kt)$/, '')}`.endsWith(suffix));
+      if (hit) return { files: [hit] };
+    }
+  }
+  return parts[0] === 'java' || parts[0] === 'javax' || parts[0] === 'kotlin' ? null : { external: parts.slice(0, 2).join('.') };
+}
+
+function cTargets(from, spec, ctx) {
+  const quoted = spec[0] === '"';
+  const inc = spec.slice(1);
+  const roots = (quoted ? [path.posix.dirname(from)] : []).concat(C_ROOTS);
+  const hit = firstExisting(ctx, roots.map((r) => path.posix.join(r, inc)));
+  return hit ? { files: [hit] } : null; // unresolved includes are system or generated headers
+}
+
+function rustModuleDir(from) {
+  const base = path.posix.basename(from);
+  const dir = path.posix.dirname(from);
+  return base === 'mod.rs' || base === 'lib.rs' || base === 'main.rs' ? dir : path.posix.join(dir, base.replace(/\.rs$/, ''));
+}
+
+function rustTargets(from, spec, ctx) {
+  if (spec.startsWith('mod:')) {
+    const dir = rustModuleDir(from);
+    const name = spec.slice(4);
+    const hit = firstExisting(ctx, [path.posix.join(dir, `${name}.rs`), path.posix.join(dir, name, 'mod.rs')]);
+    return hit ? { files: [hit] } : null;
+  }
+  const segs = spec.split('::').filter(Boolean);
+  if (!RUST_ROOTS.has(segs[0])) return { external: segs[0] };
+  if (segs[0] === 'std' || segs[0] === 'core' || segs[0] === 'alloc') return null;
+  const crate = ctx.cargoDirs.filter((d) => d === '.' || from.startsWith(`${d}/`)).sort((a, b) => b.length - a.length)[0];
+  let dir;
+  if (segs[0] === 'crate') dir = path.posix.join(crate ?? '.', 'src');
+  else dir = rustModuleDir(from);
+  let i = 1;
+  if (segs[0] === 'super') {
+    dir = path.posix.dirname(dir);
+    while (segs[i] === 'super') { dir = path.posix.dirname(dir); i++; }
+  }
+  let best = null;
+  for (; i < segs.length; i++) {
+    const hit = firstExisting(ctx, [path.posix.join(dir, `${segs[i]}.rs`), path.posix.join(dir, segs[i], 'mod.rs')]);
+    if (!hit) break;
+    best = hit;
+    dir = path.posix.join(dir, segs[i]);
+  }
+  return best ? { files: [best] } : null;
+}
+
+const RESOLVERS = { js: jsTargets, py: pyTargets, go: goTargets, java: javaTargets, c: cTargets, rust: rustTargets };
+
+/**
+ * Resolve one specifier to repo files or an outside package.
+ * @returns {{files: string[]}|{external: string}|null} null when it is the standard library or unresolvable
+ */
+export function resolve(lang, from, spec, ctx) {
+  return RESOLVERS[lang]?.(from, spec, ctx) ?? null;
+}
+
+/**
+ * Build the file-level import graph.
+ * @param {Array<{path: string, text: string}>} sources repo-relative paths
+ * @param {ReturnType<typeof makeContext>} ctx
+ * @returns {{files: string[], edges: Array<{from: string, to: string}>, externals: Record<string, string[]>, langs: Record<string, number>}}
+ */
+export function buildGraph(sources, ctx) {
+  const edges = new Map();
+  const externals = {};
+  const langs = {};
+  for (const { path: from, text } of sources) {
+    const lang = langOf(from);
+    if (!lang) continue;
+    langs[lang] = (langs[lang] ?? 0) + 1;
+    for (const spec of new Set(specsOf(lang, text))) {
+      const r = resolve(lang, from, spec, ctx);
+      if (!r) continue;
+      if (r.external) {
+        (externals[r.external] ??= []).includes(from) || externals[r.external].push(from);
+        continue;
+      }
+      for (const to of r.files) if (to !== from) edges.set(`${from}\0${to}`, { from, to });
+    }
+  }
+  return { files: sources.map((s) => s.path), edges: [...edges.values()], externals, langs };
+}
