@@ -68,7 +68,8 @@ const intArg = (v, name) => {
 // --- process helpers ---
 
 function run(cmd, argv, cwd, { allowFail = false } = {}) {
-  const r = spawnSync(cmd, argv, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+  // windowsHide: without it every git call flashes a console window when the host has none
+  const r = spawnSync(cmd, argv, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, windowsHide: true });
   if (r.error) throw new Error(`${cmd} could not start: ${r.error.message}`);
   if (r.status !== 0 && !allowFail) throw new Error(`${cmd} ${argv.join(' ')} failed (${r.status}): ${r.stderr.trim()}`);
   return r.status === 0 ? r.stdout : null;
