@@ -26,7 +26,7 @@
 | structure | 시스템 → 컨테이너 → 의미 그룹. 그룹 하나를 열어 그 안만 다시 그린다 |
 | change | `--range`·`--working`·`--pr` 의 변경 파일을 그룹 위에 +추가 −삭제로 겹친다 |
 | focus | 파일의 의존자(역 import), 심볼의 선언·사용처(텍스트 일치, 근사) |
-| states | JS 모듈로 쓴 상태 모델을 BFS 로 끝까지 돌려 규칙별 최단 반례와 stateDiagram 을 낸다 |
+| states | XState v5 머신 설정으로 쓴 모델을 BFS 로 끝까지 돌려 규칙별 최단 반례와 stateDiagram 을 낸다 |
 
 CLI 는 직접 돌릴 수도 있다: `node scripts/code-map.mjs detect|extract|map|changes|focus|check|cache` (사용법은 파일 머리말).
 
@@ -35,7 +35,7 @@ CLI 는 직접 돌릴 수도 있다: `node scripts/code-map.mjs detect|extract|m
 - **사실은 스크립트, 의미는 모델.** import 엣지·변경 파일·상태 공간은 매번 같은 답이 나와야 하므로 스크립트가 뽑는다. 무엇을 한 상자로 묶을지와 이름은 Claude 가 `model.json` 에 쓴다. [atlas](https://github.com/papapitufo/atlas) 와 같은 분리다.
 - **파서 없이 정규식.** tree-sitter 같은 파서를 설치하지 않는다. 모듈 수준 화살표는 대부분 맞고, 동적 import·경로 별칭·매크로 모듈은 놓친다. 놓친 것은 추측하지 않고 `references/model-schema.md` 의 표로 밝힌다.
 - **한 번에 렌즈 하나.** 코드 그래프를 에이전트에 줬을 때의 이득은 위치 찾기와 토큰 절감에 몰려 있고, 그래프를 통째로 붙이거나 그림만 주면 오히려 나빠졌다(RepoGraph 2-hop 평탄화, SeeRepo 이미지 단독). 그래서 그림을 작게(화살표 25개 이하 경고) 질문 하나에 맞춘다.
-- **TLC 대신 node BFS.** `/pstack:statechart` 는 TLA+ 를 TLC(Java)로 검사한다. 여기서는 JS 모듈 모델을 canonical JSON 해시와 부모 맵으로 BFS 탐색해 같은 보장(규칙별 최단 반례)을 낸다. 표현력(집합·시간 논리)은 TLA+ 보다 좁고, 기본 50,000 상태에서 멈춘다. 그보다 큰 모델은 FizzBee(Go, Java 불필요)로 옮긴다.
+- **TLC 대신 node BFS, 의미론은 XState.** `/pstack:statechart` 는 TLA+ 를 TLC(Java)로 검사한다. 여기서는 이벤트 하나가 하는 일(중첩·병렬·`always`·`raise`·가드)을 XState v5 의 순수 전이 함수에 맡기고, 상태 `{value, context}` 를 canonical JSON 해시와 부모 맵으로 BFS 탐색해 같은 보장(규칙별 최단 반례)을 낸다. `xstate/graph` 는 불변식 검사가 없어 쓰지 않는다. 표현력(집합·시간 논리)은 TLA+ 보다 좁고, 기본 50,000 상태에서 멈춘다. 그보다 큰 모델은 FizzBee(Go, Java 불필요)로 옮긴다.
 - **`gh pr view --json files` 를 쓰지 않는다.** GraphQL `files(first: 100)` 고정이라 100개에서 잘린다. REST `pulls/N/files` 를 페이지로 받는다(최대 3000). 로컬 clone 이면 `git diff` 가 한도가 없어 먼저 쓴다.
 - **캐시는 대상 저장소 밖.** 저장소를 더럽히지 않도록 `~/.claude/code-map/cache/<repo-key>/` 에 둔다. `CLAUDE_PLUGIN_DATA` 는 스킬이 부르는 Bash 에도 주어진다는 보장이 없어서 쓰지 않는다. 상한(기본 2G)을 넘으면 LRU 로 저장소 폴더째 지우고, 지금 쓰는 저장소는 남긴다.
 

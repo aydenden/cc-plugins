@@ -74,7 +74,7 @@ node "$CM" focus --symbol chargeCard                        # 선언 파일 + �
 ```
 `--symbol` 은 텍스트 일치라서, 이름이 같은 다른 심볼도 잡히고 별칭을 통한 호출은 놓친다. 답에 "근사"라고 적는다. `detect` 에서 codegraph 가 보이면 호출 수준 답은 `codegraph callers|impact <심볼> --json` 으로 받는다. 첫 사용이면 `codegraph init` 이 필요하다.
 
-**states**: `references/states-model.md` 를 읽고 모델을 쓴다.
+**states**: `references/states-model.md` 를 읽고 모델을 XState v5 머신 설정으로 쓴다.
 
 1. 대상 흐름을 정하고, 독자(그 흐름의 동작이 맞는지 판단하는 사람)가 동의하는 규칙을 문장으로 받는다.
 2. 전이가 코드에 명시돼 있으면(enum+switch, reducer, XState 정의) 그것을 그대로 옮긴다. 아니면 코드를 읽고 쓴다. **네가 추론한 전이는 검사 전에 독자에게 보여 확인받는다.** LLM 추출은 시작 상태 누락과 지어낸 전이가 보고돼 있다.

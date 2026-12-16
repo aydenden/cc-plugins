@@ -6,9 +6,9 @@
  * so each rule's path is a shortest counterexample — the same guarantee TLC and FizzBee's BFS give.
  * The search goes past a broken state, so one run reports every rule.
  *
- * Model shape (see references/states-model.md):
+ * Model shape — machine.mjs builds it from a statechart (references/states-model.md):
  *   { init: State|State[], actions: {name: (s) => State|State[]|null}, invariants?: {name: (s) => boolean},
- *     terminal?: (s) => boolean, view?: {title?, state?(s), step?(action, from, to), group?(s)}, maxStates? }
+ *     terminal?: (s) => boolean, view?: {title?, state?(s), step?(action, from, to)}, maxStates?, checkDeadlock? }
  */
 
 export const DEFAULT_MAX_STATES = 50_000;

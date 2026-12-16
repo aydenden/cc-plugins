@@ -102,6 +102,50 @@ test('extract ends cleanly after reading a grammar whose wasm breaks a forced ex
   extractIn(repo, path.join(tmp, 'cache'));
 });
 
+test('check explores a statechart model, saves its chart and report, and exits 1 when a rule breaks', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  writeTree(tmp, {
+    'pay.model.mjs': `export default ({ assign }) => ({
+  machine: {
+    initial: 'cart',
+    context: { charges: 0 },
+    states: {
+      cart: { on: { PAY: { target: 'paying', actions: assign({ charges: ({ context }) => context.charges + 1 }) } } },
+      paying: { on: { RETRY: { guard: ({ context }) => context.charges < 2, actions: assign({ charges: ({ context }) => context.charges + 1 }) }, OK: 'paid' } },
+      paid: { type: 'final' },
+    },
+  },
+  invariants: { ChargedOnce: (s) => s.context.charges <= 1 },
+  view: { title: 'Checkout', state: (s) => (s.matches('paid') ? 'Paid' : s.matches('paying') ? 'Paying' : 'Cart') },
+});
+`,
+  });
+  const r = spawnSync(process.execPath, [CLI, 'check', path.join(tmp, 'pay.model.mjs'), '--repo', tmp], {
+    encoding: 'utf8',
+    env: { ...process.env, CODE_MAP_CACHE_DIR: path.join(tmp, 'cache') },
+  });
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stdout, /^stateDiagram-v2/m);
+  assert.match(r.stdout, /Paying/);
+  assert.match(r.stderr, /- ChargedOnce: BREAKS in 2 step\(s\)\n {2}0\. start[^\n]*\n {2}1\. PAY[^\n]*\n {2}2\. RETRY/);
+  const saved = fs.readdirSync(path.join(tmp, 'cache'), { recursive: true }).map((p) => p.replaceAll('\\', '/'));
+  assert.ok(saved.some((p) => p.endsWith('states/pay/report.txt')), saved.join(', '));
+});
+
+test('🚨 check rejects a model without a machine and names the shape it wants', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  writeTree(tmp, { 'old.model.mjs': 'export default { init: { n: 0 }, actions: { inc: (s) => ({ n: s.n + 1 }) } };\n' });
+  const r = spawnSync(process.execPath, [CLI, 'check', path.join(tmp, 'old.model.mjs'), '--repo', tmp], {
+    encoding: 'utf8',
+    env: { ...process.env, CODE_MAP_CACHE_DIR: path.join(tmp, 'cache') },
+  });
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /machine/);
+  assert.match(r.stderr, /states-model\.md/);
+});
+
 test('outside git, an unchanged file is recognised by its content', (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
