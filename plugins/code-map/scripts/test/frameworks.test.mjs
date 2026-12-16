@@ -106,7 +106,8 @@ test('a single-file component is defined by its file name', needsInstall, async 
 
 // --- template edges: a used tag reaches the file that defines it ---
 
-const fact = (path, lang, { imports = [], uses = [], tags = [] } = {}) => ({ path, lang, extractor: 'tree-sitter', imports, modules: [], uses, tags });
+const fact = (path, lang, { imports, uses = [], tags = [], binds = {} } = {}) =>
+  ({ path, lang, extractor: 'tree-sitter', imports: imports ?? Object.values(binds), modules: [], uses, tags, binds });
 const graphOf = (facts) => buildGraph({ facts, extractors: {} }, makeContext(facts.map((f) => f.path)));
 
 test('an Angular template reaches the component whose selector it uses', () => {
@@ -144,6 +145,25 @@ test('of same-named components, the file imports one; otherwise the nearest by f
   assert.deepEqual(g.edges.map((e) => `${e.from} → ${e.to} ${e.kind}`), [
     'src/forms/Form.svelte → src/ui/Button.svelte import',
     'src/forms/Other.svelte → src/forms/Button.svelte template',
+  ]);
+});
+
+test('a tag bound to an import follows that import: a resolved one adds nothing, an outside one only reaches a file under its subpath', () => {
+  const g = graphOf([
+    fact('src/Form.svelte', 'js', { uses: ['Button', 'Card'], binds: { Button: 'bits-ui', Card: './Card.svelte' } }),
+    fact('src/Card.svelte', 'js', { tags: ['Card'], uses: ['ActionIcon', 'Badge'], binds: { ActionIcon: '@org/ui/app/actions' } }),
+    fact('src/ui/Button.svelte', 'js', { tags: ['Button'] }),
+    fact('lib/ui/src/components/app/actions/ActionIcon.svelte', 'js', { tags: ['ActionIcon'] }),
+    fact('src/legacy/ActionIcon.svelte', 'js', { tags: ['ActionIcon'] }),
+    fact('src/App.vue', 'js', { uses: ['McpAppContainer'], binds: { McpAppContainer: '@mcp-apps/components/mcp-app-container.vue' } }),
+    fact('apps/mcp/src/components/mcp-app-container.vue', 'js', { tags: ['mcp-app-container'] }),
+    fact('src/Badge.svelte', 'js', { tags: ['Badge'] }),
+  ]);
+  assert.deepEqual(g.edges.map((e) => `${e.from} → ${e.to} ${e.kind}`), [
+    'src/Form.svelte → src/Card.svelte import',
+    'src/Card.svelte → lib/ui/src/components/app/actions/ActionIcon.svelte template',
+    'src/Card.svelte → src/Badge.svelte template',
+    'src/App.vue → apps/mcp/src/components/mcp-app-container.vue template',
   ]);
 });
 

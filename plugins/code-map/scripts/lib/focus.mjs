@@ -38,6 +38,55 @@ export function fileFocus(graph, file, depth = 2) {
   return { nodes, edges };
 }
 
+/**
+ * The shortest chain of edges from one file to another, following edge direction.
+ * @param {{edges: Array<{from: string, to: string}>}} graph
+ * @param {string} from
+ * @param {string} to
+ * @returns {Array<{from: string, to: string}>|null} [] when from is to, null when no chain exists
+ */
+export function pathBetween(graph, from, to) {
+  if (from === to) return [];
+  const out = new Map();
+  for (const e of graph.edges) {
+    if (!out.has(e.from)) out.set(e.from, []);
+    out.get(e.from).push(e);
+  }
+  const via = new Map([[from, null]]);
+  let frontier = [from];
+  while (frontier.length && !via.has(to)) {
+    const next = [];
+    for (const node of frontier) {
+      for (const e of out.get(node) ?? []) {
+        if (via.has(e.to)) continue;
+        via.set(e.to, e);
+        next.push(e.to);
+      }
+    }
+    frontier = next;
+  }
+  if (!via.has(to)) return null;
+  const steps = [];
+  for (let e = via.get(to); e; e = via.get(e.from)) steps.unshift(e);
+  return steps;
+}
+
+/**
+ * The files with the most incoming edges (depended on) and the most outgoing ones (depend on most).
+ * @param {{edges: Array<{from: string, to: string}>}} graph
+ * @param {number} [top]
+ * @returns {{in: Array<{file: string, count: number}>, out: Array<{file: string, count: number}>}}
+ */
+export function hubs(graph, top = 10) {
+  const count = (key) => {
+    const n = new Map();
+    for (const e of graph.edges) n.set(e[key], (n.get(e[key]) ?? 0) + 1);
+    return [...n].map(([file, c]) => ({ file, count: c }))
+      .sort((a, b) => b.count - a.count || a.file.localeCompare(b.file)).slice(0, top);
+  };
+  return { in: count('to'), out: count('from') };
+}
+
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** Declaration patterns per language; `N` is replaced with the escaped symbol name. */
@@ -62,14 +111,38 @@ export function declares(file, text, name) {
   return patterns.some((p) => new RegExp(p.replace(/N/g, escapeRe(name)), 'm').test(text));
 }
 
+const checkName = (name) => {
+  if (!/^[A-Za-z_$][\w$]*$/.test(name)) throw new Error(`not a symbol name: "${name}"`);
+};
+
 /**
- * Files that declare the symbol and files that mention it by whole word.
+ * Files that declare the symbol and files whose code mentions it, from extracted facts.
+ * A user with no edge to any declaring file may mean a different symbol of the same name, so it is
+ * marked suspect rather than dropped.
+ * @param {import('./facts.mjs').Fact[]} facts
+ * @param {string} name
+ * @param {{edges: Array<{from: string, to: string}>}} graph
+ * @returns {{defs: string[], users: Array<{file: string, suspect: boolean}>}} users reached by an edge first
+ */
+export function symbolFocus(facts, name, graph) {
+  checkName(name);
+  const defs = facts.filter((f) => f.defs.some((d) => d.name === name)).map((f) => f.path);
+  const defSet = new Set(defs);
+  const reaches = new Set(graph.edges.filter((e) => defSet.has(e.to)).map((e) => e.from));
+  const users = facts.filter((f) => !defSet.has(f.path) && f.refs.includes(name))
+    .map((f) => ({ file: f.path, suspect: !reaches.has(f.path) }));
+  return { defs, users: [...users.filter((u) => !u.suspect), ...users.filter((u) => u.suspect)] };
+}
+
+/**
+ * Files that declare the symbol and files that mention it by whole word — the fallback when no
+ * grammar is installed.
  * @param {Array<{path: string, text: string}>} sources
  * @param {string} name
  * @returns {{defs: string[], users: Array<{file: string, count: number}>}}
  */
-export function symbolFocus(sources, name) {
-  if (!/^[A-Za-z_$][\w$]*$/.test(name)) throw new Error(`not a symbol name: "${name}"`);
+export function textSymbolFocus(sources, name) {
+  checkName(name);
   const word = new RegExp(`(?<![\\w$])${escapeRe(name)}(?![\\w$])`, 'g');
   const defs = [];
   const users = [];

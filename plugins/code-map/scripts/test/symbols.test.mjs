@@ -4,6 +4,8 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { extractFacts } from '../lib/facts.mjs';
+import { hubs, pathBetween, symbolFocus } from '../lib/focus.mjs';
+import { buildGraph, makeContext } from '../lib/graph.mjs';
 import { openGrammars } from '../lib/grammars.mjs';
 
 const installed = fileURLToPath(new URL('../../node_modules', import.meta.url));
@@ -16,6 +18,83 @@ async function factOf(path, lines) {
 }
 
 const sorted = (xs) => [...xs].sort();
+
+// --- symbol focus ---
+
+const fact = (path, { defs = [], refs = [] } = {}) => ({ path, lang: 'js', extractor: 'tree-sitter', imports: [], modules: [], uses: [], tags: [], defs, refs });
+
+test('symbol focus: declaring files, users that reach one by an edge, and users that do not', () => {
+  const facts = [
+    fact('src/shape.ts', { defs: [{ name: 'Shape', kind: 'type' }], refs: ['Shape'] }),
+    fact('src/draw.ts', { refs: ['Shape', 'draw'] }),
+    fact('src/tmpl.html', { refs: ['Shape'] }),
+    fact('lib/other.ts', { refs: ['Shape'] }),
+    fact('src/none.ts', { refs: ['Circle'] }),
+  ];
+  const graph = { edges: [
+    { from: 'src/draw.ts', to: 'src/shape.ts', kind: 'import' },
+    { from: 'src/tmpl.html', to: 'src/shape.ts', kind: 'template' },
+  ] };
+  assert.deepEqual(symbolFocus(facts, 'Shape', graph), {
+    defs: ['src/shape.ts'],
+    users: [
+      { file: 'src/draw.ts', suspect: false },
+      { file: 'src/tmpl.html', suspect: false },
+      { file: 'lib/other.ts', suspect: true },
+    ],
+  });
+});
+
+test('🚨 symbol focus rejects a name that is not an identifier', () => {
+  assert.throws(() => symbolFocus([], 'a.b(', { edges: [] }), /not a symbol name/);
+});
+
+// --- path and hubs ---
+
+const e = (from, to, kind = 'import') => ({ from, to, kind });
+
+test('path: the fewest edges from one file to another, following edge direction', () => {
+  const graph = { edges: [e('a', 'b'), e('b', 'c'), e('c', 'd'), e('a', 'x'), e('x', 'd', 'template'), e('d', 'a')] };
+  assert.deepEqual(pathBetween(graph, 'a', 'd'), [e('a', 'x'), e('x', 'd', 'template')]);
+  assert.deepEqual(pathBetween(graph, 'b', 'a'), [e('b', 'c'), e('c', 'd'), e('d', 'a')]);
+  assert.deepEqual(pathBetween(graph, 'a', 'a'), []);
+  assert.equal(pathBetween({ edges: [e('a', 'b')] }, 'b', 'a'), null);
+});
+
+test('hubs: the files most depended on and the files that depend on most, ties by name', () => {
+  const graph = { edges: [e('a', 'u'), e('b', 'u'), e('c', 'u'), e('a', 'v'), e('b', 'v'), e('a', 'w'), e('u', 'v', 'template')] };
+  assert.deepEqual(hubs(graph, 2), {
+    in: [{ file: 'u', count: 3 }, { file: 'v', count: 3 }],
+    out: [{ file: 'a', count: 3 }, { file: 'b', count: 2 }],
+  });
+});
+
+// --- namespace imports narrowed to the types a file mentions ---
+
+const cs = (path, { modules = [], imports = [], types = [], refs = [], extractor = 'tree-sitter' } = {}) =>
+  ({ path, lang: 'cs', extractor, imports, modules, uses: [], tags: [], defs: types.map((name) => ({ name, kind: 'type' })), refs });
+const edgesOf = (facts) => buildGraph({ facts, extractors: {} }, makeContext(facts.map((f) => f.path))).edges.map((x) => `${x.from} → ${x.to}`);
+
+test('a C# using reaches only the files declaring a type the file mentions, and its own and enclosing namespaces need no using', () => {
+  assert.deepEqual(edgesOf([
+    cs('Core/Invoice.cs', { modules: ['Acme.Core'], types: ['Invoice'] }),
+    cs('Core/Tax.cs', { modules: ['Acme.Core'], types: ['Tax'], refs: ['Invoice'] }),
+    cs('Root.cs', { modules: ['Acme'], types: ['Root'] }),
+    cs('Web/Api.cs', { modules: ['Acme.Web'], imports: ['Acme.Core', 'System.Linq'], refs: ['Invoice', 'Root', 'Acme', 'Core'] }),
+  ]), [
+    'Core/Tax.cs → Core/Invoice.cs',
+    'Web/Api.cs → Core/Invoice.cs',
+    'Web/Api.cs → Root.cs',
+  ]);
+});
+
+test('🚨 a C# file read by regex has no references, so its using keeps the whole namespace', () => {
+  assert.deepEqual(edgesOf([
+    cs('Core/Invoice.cs', { modules: ['Acme.Core'], types: ['Invoice'] }),
+    cs('Core/Tax.cs', { modules: ['Acme.Core'], types: ['Tax'] }),
+    cs('Web/Old.cs', { imports: ['Acme.Core'], extractor: 'regex' }),
+  ]), ['Web/Old.cs → Core/Invoice.cs', 'Web/Old.cs → Core/Tax.cs']);
+});
 
 // --- declarations and references, per language ---
 

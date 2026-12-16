@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { declares, fileFocus, symbolFocus } from '../lib/focus.mjs';
+import { declares, fileFocus, textSymbolFocus } from '../lib/focus.mjs';
 import { renderFocus } from '../lib/render.mjs';
 
 const graph = {
@@ -29,7 +29,7 @@ test('declarations are found per language', () => {
 });
 
 test('symbol focus separates declaring files from whole-word users, busiest first', () => {
-  const r = symbolFocus([
+  const r = textSymbolFocus([
     { path: 'pay.ts', text: 'export function charge() {}' },
     { path: 'cart.ts', text: 'charge(); charge(); recharge();' },
     { path: 'admin.ts', text: 'charge()' },
@@ -40,12 +40,12 @@ test('symbol focus separates declaring files from whole-word users, busiest firs
 });
 
 test('🚨 a language without declaration patterns still counts mentions instead of failing', () => {
-  const r = symbolFocus([{ path: 'Api.cs', text: 'var x = Charge(); Charge();' }], 'Charge');
+  const r = textSymbolFocus([{ path: 'Api.cs', text: 'var x = Charge(); Charge();' }], 'Charge');
   assert.deepEqual(r, { defs: [], users: [{ file: 'Api.cs', count: 2 }] });
 });
 
 test('🚨 a non-identifier symbol is rejected instead of becoming a regex', () => {
-  assert.throws(() => symbolFocus([], 'a.*'), /not a symbol/);
+  assert.throws(() => textSymbolFocus([], 'a.*'), /not a symbol/);
 });
 
 test('focus renders files boxed by group and caps the file count', () => {

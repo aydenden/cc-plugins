@@ -97,8 +97,8 @@ test('Swift: a module of this repo links to its target folder; others are outsid
 
 test('the graph links namespace imports through modules the facts declare', () => {
   const facts = [
-    { path: 'Core/Invoice.cs', lang: 'cs', extractor: 'tree-sitter', imports: [], modules: ['Acme.Core'] },
-    { path: 'Web/Api.cs', lang: 'cs', extractor: 'tree-sitter', imports: ['Acme.Core', 'Newtonsoft.Json'], modules: ['Acme.Web'] },
+    { path: 'Core/Invoice.cs', lang: 'cs', extractor: 'tree-sitter', imports: [], modules: ['Acme.Core'], defs: [{ name: 'Invoice', kind: 'type' }], refs: [] },
+    { path: 'Web/Api.cs', lang: 'cs', extractor: 'tree-sitter', imports: ['Acme.Core', 'Newtonsoft.Json'], modules: ['Acme.Web'], defs: [], refs: ['Invoice'] },
   ];
   const g = buildGraph({ facts, extractors: { cs: 'tree-sitter' } }, makeContext(facts.map((f) => f.path)));
   assert.deepEqual(g.edges, [{ from: 'Web/Api.cs', to: 'Core/Invoice.cs', kind: 'import' }]);

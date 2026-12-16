@@ -44,7 +44,7 @@ export const PACKS = [
     lang: 'cs',
     exts: { '.cs': 'c_sharp', '.razor': 'razor', '.cshtml': 'razor' },
     sep: '.',
-    resolve: { sep: '.', exts: ['.cs'], index: true, std: ['System'] },
+    resolve: { sep: '.', exts: ['.cs'], index: true, std: ['System'], narrow: 'types' },
   },
   { lang: 'scala', exts: { '.scala': 'scala', '.sc': 'scala' }, sep: '.', resolve: { sep: '.', exts: ['.scala'], index: true, std: ['scala', 'java', 'javax'] } },
   { lang: 'groovy', exts: { '.groovy': 'groovy', '.gradle': 'groovy' }, sep: '.', resolve: { sep: '.', exts: ['.groovy', '.java'], index: true, std: ['java', 'javax', 'groovy'] } },

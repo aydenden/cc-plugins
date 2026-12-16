@@ -18,6 +18,8 @@ import path from 'node:path';
  * @property {boolean} [external] report unresolved names as outside packages (default true)
  * @property {'uncap'|'snake'|'dash'} [fileCase] how a module segment becomes a file name
  * @property {Array<[string, string]>} [rewrite] regex source → replacement, applied in order before resolving
+ * @property {'types'} [narrow] a whole-namespace import reaches only files declaring a type the importer
+ *   mentions, and a file's own and enclosing namespaces count as imported (C#); applied in graph.mjs
  */
 
 const norm = (p) => path.posix.normalize(p).replace(/^\.\//, '');

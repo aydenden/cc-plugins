@@ -249,6 +249,21 @@ function moduleIndex(facts) {
   return byLang;
 }
 
+/** File → the type names it declares. */
+function typeIndex(facts) {
+  return new Map(facts.map((f) => [f.path, (f.defs ?? []).filter((d) => d.kind === 'type').map((d) => d.name)]));
+}
+
+/** A file's namespaces and every namespace enclosing them: A.B.C → A.B.C, A.B, A. */
+function enclosing(modules = [], sep = '.') {
+  const out = new Set();
+  for (const m of modules) {
+    const parts = m.split(sep);
+    for (let n = parts.length; n > 0; n--) out.add(parts.slice(0, n).join(sep));
+  }
+  return [...out];
+}
+
 // <user-list> renders UserList, so case and dashes do not tell tags apart
 const tagKey = (tag) => tag.toLowerCase().replace(/[-_]/g, '');
 
@@ -272,6 +287,19 @@ const sharedDepth = (a, b) => {
   while (n < x.length && x[n] === y[n]) n++;
   return n;
 };
+
+/**
+ * Whether a file lies under the subpath an unresolved package specifier names: an alias such as
+ * `@org/ui/app/actions` still says where in the repo it points, while a bare `bits-ui` says nothing.
+ */
+function underSubpath(file, spec) {
+  const parts = spec.split('/');
+  const sub = parts.slice(spec.startsWith('@') ? 2 : 1).join('/').replace(/\.[^./]+$/, '');
+  if (!sub) return false;
+  const stem = file.replace(/\.[^./]+$/, '');
+  const tail = (p) => p === sub || p.endsWith(`/${sub}`);
+  return tail(stem) || tail(path.posix.dirname(file));
+}
 
 /**
  * Files a used tag renders: of same-named components, the one the file imports, else the nearest by folder.
@@ -305,22 +333,41 @@ export function buildGraph({ facts, extractors }, ctx) {
     if (!targetsOf.has(from)) targetsOf.set(from, new Set());
     targetsOf.get(from).add(to);
   };
-  for (const { path: from, lang, imports } of facts) {
+  const types = typeIndex(facts);
+  for (const fact of facts) {
+    const { path: from, lang, imports } = fact;
     langs[lang] = (langs[lang] ?? 0) + 1;
     const langCtx = { ...ctx, modules: modules.get(lang) };
-    for (const spec of imports) {
+    // refs exist only where a grammar read the file; without them a namespace keeps all its files
+    const narrow = packOf(lang)?.resolve?.narrow === 'types' && fact.extractor === 'tree-sitter';
+    const refs = narrow ? new Set(fact.refs) : null;
+    const specs = narrow ? [...imports, ...enclosing(fact.modules, packOf(lang).resolve.sep)] : imports;
+    for (const spec of specs) {
       const r = resolve(lang, from, spec, langCtx);
       if (!r) continue;
       if (r.external) {
-        (externals[r.external] ??= []).includes(from) || externals[r.external].push(from);
+        if (imports.includes(spec)) (externals[r.external] ??= []).includes(from) || externals[r.external].push(from);
         continue;
       }
-      for (const to of r.files) add(from, to, 'import');
+      const whole = narrow && langCtx.modules?.has(spec);
+      for (const to of r.files) {
+        if (whole && !(types.get(to) ?? []).some((t) => refs.has(t))) continue;
+        add(from, to, 'import');
+      }
     }
   }
-  for (const { path: from, uses = [] } of facts) {
+  for (const { path: from, lang, uses = [], binds = {} } of facts) {
     const imported = new Set(targetsOf.get(from));
-    for (const tag of uses) for (const to of templateTargets(from, tag, tags, imported)) add(from, to, 'template');
+    const bound = new Map(Object.entries(binds).map(([name, spec]) => [tagKey(name), spec]));
+    const langCtx = { ...ctx, modules: modules.get(lang) };
+    for (const tag of uses) {
+      const spec = bound.get(tagKey(tag));
+      let targets;
+      if (spec === undefined) targets = templateTargets(from, tag, tags, imported);
+      else if (resolve(lang, from, spec, langCtx)?.files?.length) targets = []; // its import edge already joins them
+      else targets = (tags.get(tagKey(tag)) ?? []).filter((f) => f !== from && underSubpath(f, spec));
+      for (const to of targets) add(from, to, 'template');
+    }
   }
   return { files: facts.map((f) => f.path), edges: [...edges.values()], externals, langs, extractors };
 }

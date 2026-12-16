@@ -9,6 +9,8 @@
  *   code-map.mjs map [--open a,b] [--changes] [--open-changes] [--summaries] [--max-edges N] [--model FILE]
  *   code-map.mjs changes (--pr N | --range A..B | --working)
  *   code-map.mjs focus (--file PATH | --symbol NAME) [--depth N]
+ *   code-map.mjs path --from PATH --to PATH        shortest chain of edges between two files
+ *   code-map.mjs hubs [--top N]                    files with the most incoming and outgoing edges
  *   code-map.mjs check MODEL.mjs [--name NAME] [--max-states N]
  *   code-map.mjs cache                          where the cache is, how big, and evict now
  *
@@ -25,7 +27,7 @@ import { evict, openRepoCache, readJson, touch, writeAtomic } from './lib/cache.
 import { chartOf, explore, report } from './lib/check.mjs';
 import { ghChanges, gitChanges } from './lib/changes.mjs';
 import { extractFacts } from './lib/facts.mjs';
-import { fileFocus, symbolFocus } from './lib/focus.mjs';
+import { fileFocus, hubs, pathBetween, symbolFocus, textSymbolFocus } from './lib/focus.mjs';
 import { buildGraph, langOf, makeContext } from './lib/graph.mjs';
 import { openGrammars } from './lib/grammars.mjs';
 import { assignFiles, buildView, foldChanges, groupsWithChanges, validateModel, viewWarnings } from './lib/model.mjs';
@@ -264,16 +266,57 @@ async function cmdFocus(args) {
     return { text, notes };
   }
   if (args.symbol) {
-    const { defs, users } = symbolFocus(readSources(root, graph.allFiles ?? graph.files), args.symbol);
-    if (!defs.length) notes.push(`no declaration of "${args.symbol}" found — results are text matches only`);
-    const edges = users.flatMap((u) => defs.map((d) => ({ from: u.file, to: d, label: `${u.count}×` })));
+    const name = args.symbol;
+    // only files containing the name can declare or mention it, so only those are parsed again
+    const sources = readSources(root, graph.allFiles ?? graph.files).filter((s) => s.text.includes(name));
+    const { facts } = await extractFacts(sources, { grammars: await openGrammars() });
+    const textOf = new Map(sources.map((s) => [s.path, s.text]));
+    for (const f of facts) {
+      if (f.extractor !== 'regex') continue;
+      // no grammar read this file: fall back to declaration patterns and whole-word text
+      const t = textSymbolFocus([{ path: f.path, text: textOf.get(f.path) }], name);
+      if (t.defs.length) f.defs = [{ name, kind: 'text' }];
+      if (t.users.length) f.refs = [name];
+    }
+    const { defs, users } = symbolFocus(facts, name, graph);
+    const approximate = facts.some((f) => f.extractor === 'regex');
+    if (!defs.length) notes.push(`no declaration of "${name}" found`);
+    const edges = users.flatMap((u) => defs.map((d) => ({ from: u.file, to: d, label: u.suspect ? 'no import — same name?' : undefined })));
     const nodes = [...defs.map((file) => ({ file, role: 'definition' })), ...users.map((u) => ({ file: u.file, role: 'user' }))];
-    const { text, dropped } = renderFocus({ nodes, edges }, groupName, { title: `Who mentions ${args.symbol} (text match, approximate)` });
+    const { text, dropped } = renderFocus({ nodes, edges }, groupName, { title: `Who mentions ${name}${approximate ? ' (some files by text match)' : ''}` });
     if (dropped) notes.push(`${dropped} file(s) left off the chart`);
-    notes.push(`declared in: ${defs.join(', ') || 'none'}; mentioned in ${users.length} file(s)`);
+    const suspects = users.filter((u) => u.suspect);
+    notes.push(`declared in: ${defs.join(', ') || 'none'}; mentioned in ${users.length} file(s), ${suspects.length} with no edge to a declaring file`);
+    if (suspects.length) notes.push(`no edge (maybe a different ${name}): ${suspects.slice(0, 15).map((u) => u.file).join(', ')}${suspects.length > 15 ? ' …' : ''}`);
     return { text, notes };
   }
   throw new UsageError('focus needs --file PATH or --symbol NAME');
+}
+
+async function cmdPath(args) {
+  if (typeof args.from !== 'string' || typeof args.to !== 'string') throw new UsageError('path needs --from PATH --to PATH');
+  const { graph } = await extract(args.repo ?? process.cwd());
+  for (const f of [args.from, args.to]) {
+    if (!graph.files.includes(f)) throw new UsageError(`${f} is not a source file in the graph (paths are repo-relative)`);
+  }
+  let steps = pathBetween(graph, args.from, args.to);
+  const notes = [];
+  if (!steps) {
+    steps = pathBetween(graph, args.to, args.from);
+    if (!steps) return { text: '', notes: [`no chain of edges joins ${args.from} and ${args.to} in either direction`] };
+    notes.push(`no chain from ${args.from} to ${args.to}; showing the reverse, ${args.to} depends on ${args.from}`);
+  }
+  const files = steps.length ? [steps[0].from, ...steps.map((s) => s.to)] : [args.from];
+  const nodes = files.map((file, i) => ({ file, role: i === 0 || i === files.length - 1 ? 'focus' : 'dependency' }));
+  const edges = steps.map((s) => ({ ...s, label: s.kind === 'import' ? undefined : s.kind }));
+  const { text } = renderFocus({ nodes, edges }, () => null, { title: `Path ${files[0]} → ${files[files.length - 1]}`, maxFiles: files.length });
+  notes.push(`${steps.length} step(s)`);
+  return { text, notes };
+}
+
+async function cmdHubs(args) {
+  const { graph } = await extract(args.repo ?? process.cwd());
+  return hubs(graph, intArg(args.top, 'top') ?? 10);
 }
 
 async function cmdCheck(args) {
@@ -326,9 +369,11 @@ async function main(argv) {
     case 'map': print(await cmdMap(args)); return 0;
     case 'changes': print(await cmdChanges(args)); return 0;
     case 'focus': print(await cmdFocus(args)); return 0;
+    case 'path': print(await cmdPath(args)); return 0;
+    case 'hubs': print(await cmdHubs(args)); return 0;
     case 'check': { const out = await cmdCheck(args); print(out); return out.broken ? 1 : 0; }
     case 'cache': print(cmdCache()); return 0;
-    default: throw new UsageError(`unknown command "${cmd ?? ''}" — detect | extract | map | changes | focus | check | cache`);
+    default: throw new UsageError(`unknown command "${cmd ?? ''}" — detect | extract | map | changes | focus | path | hubs | check | cache`);
   }
 }
 
