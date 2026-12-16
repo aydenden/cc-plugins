@@ -3,8 +3,8 @@
  *
  * The packages arrive through Claude Code's automatic install and may be absent, so nothing here
  * is imported statically: openGrammars() returns null and callers fall back to regex extraction.
- * From tree-sitter-wasm only the .wasm bytes are read by path; its index.js is never run, so the
- * only code that package contributes executes inside the web-tree-sitter wasm sandbox.
+ * From tree-sitter-wasm only the .wasm and .scm files are read by path; its index.js is never run,
+ * so the only code that package contributes executes inside the web-tree-sitter wasm sandbox.
  */
 
 import fs from 'node:fs';
@@ -12,25 +12,14 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const PLUGIN_NODE_MODULES = fileURLToPath(new URL('../../node_modules', import.meta.url));
-const PLUGIN_QUERIES = fileURLToPath(new URL('../queries', import.meta.url));
-
-/**
- * The language packs' queries, read from disk. They ship with the plugin, so they exist even when
- * the parser packages do not.
- * @param {string} [dir] defaults to the plugin's scripts/queries
- * @returns {Record<string, string>} grammar name → query source
- */
-export function readQueries(dir = PLUGIN_QUERIES) {
-  if (!fs.existsSync(dir)) return {};
-  return Object.fromEntries(fs.readdirSync(dir).filter((f) => f.endsWith('.scm'))
-    .map((f) => [f.slice(0, -'.scm'.length), fs.readFileSync(path.join(dir, f), 'utf8')]));
-}
 
 /**
  * @typedef {object} Grammars
  * @property {(name: string) => boolean} has whether the package ships this grammar
  * @property {(name: string, text: string) => Promise<import('web-tree-sitter').Tree>} parse
  * @property {(name: string, source: string) => Promise<import('web-tree-sitter').Query>} query compile a query for the grammar
+ * @property {(name: string) => Promise<import('web-tree-sitter').Query|null>} injections the grammar's
+ *   own injections.scm, shipped beside it, compiled; null when it has none or it does not compile
  * @property {() => string[]} loaded grammar names loaded so far, in load order
  */
 
@@ -59,6 +48,7 @@ export async function openGrammars(nodeModules = PLUGIN_NODE_MODULES) {
     return languages.get(name);
   };
   const parsers = new Map();
+  const injections = new Map();
 
   return {
     has: (name) => /^[\w-]+$/.test(name) && fs.existsSync(wasmOf(name)),
@@ -69,6 +59,15 @@ export async function openGrammars(nodeModules = PLUGIN_NODE_MODULES) {
     },
     async query(name, source) {
       return new Query(await language(name), source);
+    },
+    async injections(name) {
+      if (!injections.has(name)) {
+        const file = path.join(out, name, 'injections.scm');
+        injections.set(name, fs.existsSync(file)
+          ? language(name).then((lang) => new Query(lang, fs.readFileSync(file, 'utf8'))).catch(() => null)
+          : Promise.resolve(null));
+      }
+      return injections.get(name);
     },
     loaded: () => [...languages.keys()],
   };

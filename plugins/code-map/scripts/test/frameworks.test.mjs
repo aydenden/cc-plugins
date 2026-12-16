@@ -5,15 +5,14 @@ import { fileURLToPath } from 'node:url';
 
 import { extractFacts } from '../lib/facts.mjs';
 import { buildGraph, makeContext } from '../lib/graph.mjs';
-import { openGrammars, readQueries } from '../lib/grammars.mjs';
+import { openGrammars } from '../lib/grammars.mjs';
 
 const installed = fileURLToPath(new URL('../../node_modules', import.meta.url));
 const needsInstall = fs.existsSync(`${installed}/web-tree-sitter`) ? {} : { skip: 'run `npm ci --ignore-scripts` in plugins/code-map first' };
-const queries = readQueries();
 
 async function factOf(path, lines) {
   const grammars = await openGrammars(installed);
-  const { facts } = await extractFacts([{ path, text: lines.join('\n') }], { grammars, queries });
+  const { facts } = await extractFacts([{ path, text: lines.join('\n') }], { grammars });
   return facts[0];
 }
 
@@ -146,6 +145,17 @@ test('of same-named components, the file imports one; otherwise the nearest by f
     'src/forms/Form.svelte → src/ui/Button.svelte import',
     'src/forms/Other.svelte → src/forms/Button.svelte template',
   ]);
+});
+
+test('a script block binds the names it imports to their specifiers', needsInstall, async () => {
+  const f = await factOf('src/A.svelte', [
+    '<script>',
+    "  import Card from './Card.svelte';",
+    "  import { ActionIcon, Badge as B } from '@org/ui/app/actions';",
+    "  import * as UI from './ui';",
+    '</script>',
+  ]);
+  assert.deepEqual(f.binds, { Card: './Card.svelte', ActionIcon: '@org/ui/app/actions', B: '@org/ui/app/actions', UI: './ui' });
 });
 
 // --- script blocks: re-parsed by the script's own grammar ---

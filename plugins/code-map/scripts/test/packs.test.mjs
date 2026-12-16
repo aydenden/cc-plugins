@@ -4,12 +4,11 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { extractFacts } from '../lib/facts.mjs';
-import { openGrammars, readQueries } from '../lib/grammars.mjs';
-import { CAPTURES, grammarOf, langOf, PACKS } from '../lib/packs.mjs';
+import { openGrammars } from '../lib/grammars.mjs';
+import { grammarOf, langOf, PACKS } from '../lib/packs.mjs';
 
 const installed = fileURLToPath(new URL('../../node_modules', import.meta.url));
 const needsInstall = fs.existsSync(`${installed}/web-tree-sitter`) ? {} : { skip: 'run `npm ci --ignore-scripts` in plugins/code-map first' };
-const queries = readQueries();
 const grammarNames = [...new Set(PACKS.flatMap((p) => Object.values(p.exts)).filter(Boolean))];
 
 // --- the table ---
@@ -31,19 +30,9 @@ test('extensions map to a language and a grammar', () => {
   assert.equal(grammarOf('README.md'), null);
 });
 
-test('every grammar a pack names has a query file', () => {
-  for (const g of grammarNames) assert.ok(queries[g], `queries/${g}.scm`);
-});
-
-test('every query compiles against its grammar and uses only the shared capture names', needsInstall, async () => {
+test('every grammar a pack names ships in the installed tree-sitter-wasm', needsInstall, async () => {
   const grammars = await openGrammars(installed);
-  for (const g of grammarNames) {
-    assert.ok(grammars.has(g), `tree-sitter-wasm ships ${g}`);
-    const q = await grammars.query(g, queries[g]);
-    for (const name of q.captureNames) {
-      assert.ok(name.startsWith('_') || CAPTURES.some((c) => name === c || name.startsWith(`${c}.`)), `${g}: @${name}`);
-    }
-  }
+  assert.deepEqual(grammarNames.filter((g) => !grammars.has(g)), []);
 });
 
 // --- imports per grammar (expected values written from each language's syntax) ---
@@ -115,7 +104,7 @@ const CASES = [
 for (const [file, lines, imports, modules = []] of CASES) {
   test(`${grammarOf(file)} imports: ${file}`, needsInstall, async () => {
     const grammars = await openGrammars(installed);
-    const { facts } = await extractFacts([{ path: file, text: `${lines.join('\n')}\n` }], { grammars, queries });
+    const { facts } = await extractFacts([{ path: file, text: `${lines.join('\n')}\n` }], { grammars });
     assert.equal(facts[0].extractor, 'tree-sitter');
     assert.deepEqual(facts[0].imports, imports);
     assert.deepEqual(facts[0].modules, modules);

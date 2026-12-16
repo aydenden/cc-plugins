@@ -1,0 +1,340 @@
+/**
+ * Facts from one tree-sitter syntax tree, with no query written per language.
+ *
+ * tree-sitter grammars name their nodes by shared conventions — `import_statement`,
+ * `using_directive`, `preproc_include`, a `name` field on every declaration, `*identifier` leaves —
+ * so one walk reads every grammar. What no convention reveals sits in the small tables below.
+ * Pure: it reads nodes and nothing else.
+ */
+
+// --- Conventions ---
+
+// a node that is a whole import: `import …`, `#include`, `using …`, `use …`, `require_once …`
+const IMPORT = /^(import|include|using|use|require|load|extern_crate|pp_include)(_[a-z_]+)?$|_(import|include|using|use|require)(_(statement|declaration|directive|expression|header|clause|lib))?$|^(import|include|using|use)_(statement|declaration|directive|header|from_statement|expression)$/;
+// pieces inside an import, never an import of their own
+const IMPORT_PART = /(specifier|clause|list|alias|wildcard|path|selectors|group|attribute|imports|_spec)$|^imported$/;
+const CALL = /call|command|invocation/;
+const STRING = /string|interpreted_string_literal|raw_string_literal|system_lib_string/;
+const STRING_CONTENT = /^(string_content|string_fragment|string_value|content|quoted_content|string_text|escape_sequence)$/;
+const PATHY = /identifier|name|path|scoped|qualified|dotted|module|package|namespace|fqn|alias$|constant|atom/;
+const TYPE_DEF = /^(class|interface|struct|enum|trait|protocol|record|union|object|type_alias|typealias|type|alias|annotation_type|abstract_class|delegate)_(declaration|definition|item|specifier|spec|statement)$|^(class|struct|enum|interface|trait|protocol|object|type_alias|typealias)$/;
+const FN_DEF = /^(function|method|func|fun|procedure|subroutine|macro|preproc_function|generator_function)_(declaration|definition|item|statement|signature|signature_item|def)$|^(method|function|singleton_method|fn)$/;
+// a declaration of values; each name it declares is a variable unless its declarator is a function's
+const VAR_DECL = /^(assignment|var_spec|const_spec|property_declaration|declaration|const_item|static_item|preproc_def)$/;
+const MODULE = /(^|_)(namespace|package|module)_(declaration|clause|definition|statement|header|directive)$/;
+const REF = /identifier$/;
+// once inside one of these, a declaration is no longer the file's own top-level name
+const BODY = /block|body|function|method|lambda|arrow|closure|class|struct|impl|object|statement_list|compound|local_declaration/;
+
+// --- Tables: what no naming convention reveals ---
+
+/** Functions whose call is an import; `path` when the argument names a file, `module` when a module. */
+const CALL_IMPORTS = {
+  require: 'module', import: 'module', alias: 'module', use: 'module', library: 'module',
+  require_relative: 'path', load: 'path', source: 'path', '.': 'path', dofile: 'path',
+};
+
+/** Node types read by a rule of their own. */
+const SPECIAL = {
+  // `mod x;` loads x.rs; an inline `mod x { … }` does not
+  mod_item: (n) => (n.childForFieldName('body') ? [] : [`mod:${n.childForFieldName('name')?.text}`]),
+};
+
+/** Metadata a framework component object carries, by property name, inside these decorator calls. */
+const COMPONENT_PROPS = { templateUrl: 'import', styleUrl: 'import', styleUrls: 'import', selector: 'tag', template: 'embed:angular' };
+const COMPONENT_DECORATORS = new Set(['Component']);
+
+/** Elements a framework renders itself; a template using them reaches no component file. */
+const BUILTIN_TAGS = new Set(['ng-container', 'ng-template', 'ng-content', 'Transition', 'TransitionGroup', 'KeepAlive', 'Teleport', 'Suspense', 'Component', 'Slot']);
+
+/** `<script lang="…">` values, by the grammar that reads them; a script without one is JavaScript. */
+const SCRIPT_LANGS = { ts: 'typescript', typescript: 'typescript', tsx: 'tsx', js: 'javascript', jsx: 'javascript', javascript: 'javascript' };
+
+/** Injection language names that differ from the grammar's. */
+const LANG_ALIAS = { js: 'javascript', ts: 'typescript', jsx: 'javascript', 'c#': 'c_sharp', csharp: 'c_sharp' };
+
+// --- Reading ---
+
+const unquote = (s) => s.replace(/^(["'`<])(.*)([>"'`])$/s, '$2');
+const squash = (s) => s.replace(/\s+/g, '');
+// node types and attribute values come from parsed text: `constructor` must not find the prototype's
+const own = (table, key) => (Object.hasOwn(table, key) ? table[key] : undefined);
+
+function stringsIn(node, raw) {
+  const out = [];
+  const stack = [node];
+  while (stack.length) {
+    const n = stack.pop();
+    if (STRING.test(n.type)) {
+      const content = n.namedChildren.filter((c) => STRING_CONTENT.test(c.type));
+      out.push(raw ? n.text : content.length ? content.map((c) => c.text).join('') : unquote(n.text));
+      continue;
+    }
+    const kids = n.namedChildren;
+    for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]);
+  }
+  return out;
+}
+
+const WILDCARD = /wildcard|asterisk/;
+const join = (base, member, sep) => (base.endsWith(sep) || base.endsWith('.') ? `${base}${member}` : `${base}${sep}${member}`);
+
+// the module an aliased or wildcard piece names: `x as y` → x, `a::*` → a
+function unwrap(node) {
+  if (node.childForFieldName('alias') || /_as_clause$/.test(node.type)) {
+    return node.childForFieldName('path') ?? node.childForFieldName('name') ?? node.namedChildren[0] ?? node;
+  }
+  if (WILDCARD.test(node.type) && node.namedChildren.length) return node.namedChildren[0];
+  return node;
+}
+
+function modulePaths(node, sep) {
+  // `using J = N;`: before an `=`, the name field is the alias, not the module
+  const aliased = node.children.some((c) => !c.isNamed && c.type === '=');
+  const fields = aliased ? ['module_name', 'source', 'path', 'argument', 'module'] : ['module_name', 'source', 'path', 'name', 'argument', 'module'];
+  // a sibling `*` widens the import to the whole package: `import a.b.*`
+  const star = node.namedChildren.some((c) => WILDCARD.test(c.type) && !c.namedChildren.length) ? `${sep}*` : '';
+  for (const field of fields) {
+    const f = node.childForFieldName(field);
+    if (!f) continue;
+    const base = unwrap(f).text;
+    if (field === 'module_name') {
+      // `from m import a, b`: the names beside the module field are members of it, `*` among them
+      const members = node.namedChildren.filter((c) => c.id !== f.id && (PATHY.test(c.type) || c.childForFieldName('alias'))).map((c) => unwrap(c).text);
+      return [base, ...members.map((m) => join(base, m, sep))];
+    }
+    // `import a, b as c` puts every module in the same field
+    return node.childrenForFieldName(field).filter(Boolean).map((c) => unwrap(c).text + star);
+  }
+  const named = aliased ? node.childForFieldName('name') : null;
+  const kids = node.namedChildren.filter((c) => c.id !== named?.id && !WILDCARD.test(c.type) && (PATHY.test(c.type) || c.childForFieldName('alias')));
+  if (!kids.length) return [];
+  // `import a, b as c` lists several modules
+  const modules = kids.filter((k) => !/alias$/.test(k.type));
+  return (modules.length > 1 ? modules : [modules[0] ?? kids[0]]).map((k) => unwrap(k).text + star);
+}
+
+// `a::{b, c::d}` → a::b, a::c::d
+function expand(spec, sep) {
+  const m = spec.match(/^(.*?)\{(.*)\}$/s);
+  if (!m) return [spec];
+  const prefix = m[1].endsWith(sep) ? m[1] : m[1] + (m[1] ? sep : '');
+  return m[2].split(',').map((s) => s.trim()).filter(Boolean).flatMap((s) => expand(prefix + s.replace(/\s+as\s+\w+$/, ''), sep));
+}
+
+const typeOnly = (n) => n.children.some((c) => !c.isNamed && c.type === 'type');
+
+function callee(n) {
+  const f = n.childForFieldName('function') ?? n.childForFieldName('name') ?? n.namedChildren[0];
+  return f ? f.text : '';
+}
+
+// local names an import brings in: every identifier inside it but the original name of an aliased one
+function boundNames(n) {
+  const out = [];
+  const stack = [n];
+  while (stack.length) {
+    const c = stack.pop();
+    if (c.type === 'identifier' && c.childCount === 0) {
+      const alias = c.parent?.childForFieldName('alias');
+      if (!alias || alias.id === c.id) out.push(c.text);
+    }
+    if (!STRING.test(c.type)) for (const k of c.namedChildren) stack.push(k);
+  }
+  return out;
+}
+
+function scriptLang(script) {
+  const tag = script.namedChildren.find((c) => c.type === 'start_tag');
+  for (const a of tag?.namedChildren ?? []) {
+    if (a.type !== 'attribute' || a.namedChildren[0]?.text !== 'lang') continue;
+    return unquote(a.namedChildren[1]?.text ?? '').toLowerCase();
+  }
+  return '';
+}
+
+// a property of the object passed straight to a component decorator: `@Component({ selector: … })`
+function insideDecorator(pair) {
+  const call = pair.parent?.parent?.parent;
+  return Boolean(call && CALL.test(call.type) && COMPONENT_DECORATORS.has(callee(call)));
+}
+
+function leaves(node) {
+  const out = [];
+  const stack = [node];
+  while (stack.length) {
+    const n = stack.pop();
+    if (REF.test(n.type) && n.childCount === 0) out.push(n.text);
+    else if (!STRING.test(n.type)) stack.push(...n.namedChildren);
+  }
+  return out;
+}
+
+// `geo::Shape::area` is declared as `area`
+function lastSegment(node) {
+  let n = node;
+  for (let next = n?.childForFieldName('name'); next && next.id !== n.id; next = n.childForFieldName('name')) n = next;
+  return n;
+}
+
+// the names a value declaration introduces, each a var unless its declarator is a function's
+function declared(n) {
+  const out = [];
+  const add = (node, kind = 'var') => { if (node && REF.test(node.type)) out.push({ name: lastSegment(node).text, kind }); };
+  for (const name of n.childrenForFieldName('name')) add(name);
+  const left = n.childForFieldName('left');
+  if (left) add(left);
+  for (let d of n.childrenForFieldName('declarator')) {
+    let fn = false;
+    while (d && !REF.test(d.type)) {
+      if (/function_declarator/.test(d.type)) fn = true;
+      d = d.childForFieldName('declarator') ?? d.namedChildren[0];
+    }
+    add(d, fn ? 'function' : 'var');
+  }
+  if (!out.length) {
+    // grammars without fields: the first name inside the declaration's variable part
+    const stack = n.namedChildren.filter((c) => /variable|pattern|binding/.test(c.type));
+    while (stack.length) {
+      const c = stack.shift();
+      if (REF.test(c.type) && c.childCount === 0) { add(c); break; }
+      stack.push(...c.namedChildren);
+    }
+  }
+  return out;
+}
+
+function defName(n) {
+  const name = n.childForFieldName('name');
+  if (name) return name;
+  // C-family: the name sits inside the declarator
+  let d = n.childForFieldName('declarator');
+  while (d && !REF.test(d.type)) d = d.childForFieldName('declarator') ?? d.namedChildren[0];
+  // grammars without a name field put the name first among the identifiers
+  return d ?? n.namedChildren.find((c) => REF.test(c.type)) ?? null;
+}
+
+/**
+ * @typedef {object} SyntaxFacts
+ * @property {string[]} imports
+ * @property {string[]} modules
+ * @property {string[]} uses
+ * @property {string[]} tags
+ * @property {Array<{name: string, kind: string}>} defs
+ * @property {string[]} refs
+ * @property {Array<[string, string]>} binds
+ * @property {Array<{grammar: string, text: string, at: number}>} embeds code of another language the tree carries
+ */
+
+/**
+ * Read one syntax tree.
+ * @param {import('web-tree-sitter').Node} root
+ * @param {{sep?: string, keepQuotes?: boolean, resolve?: object}} [pack] the language pack of the file
+ * @returns {SyntaxFacts}
+ */
+export function readSyntax(root, pack = {}) {
+  const out = { imports: [], modules: [], uses: [], tags: [], defs: [], refs: [], binds: [], embeds: [] };
+  const sep = pack.sep ?? '.';
+  const raw = Boolean(pack.keepQuotes);
+  // a quoted import in a language with a rule resolver names a file, not a module
+  const asPath = (s) => (pack.resolve && !raw ? `path:${s}` : s);
+
+  // an explicit stack: generated and minified files nest deeper than the call stack allows
+  const stack = [[root, true]];
+  while (stack.length) {
+    const [n, top] = stack.pop();
+    const t = n.type;
+
+    const source = /^export/.test(t) ? n.childForFieldName('source') : null;
+    if (own(SPECIAL, t)) out.imports.push(...SPECIAL[t](n));
+    else if (/^future_/.test(t)) continue;
+    else if ((IMPORT.test(t) && !IMPORT_PART.test(t)) || (source && STRING.test(source.type))) {
+      if (typeOnly(n)) continue;
+      const strings = stringsIn(n, raw);
+      if (strings.length) {
+        out.imports.push(...strings.map(asPath));
+        if (strings.length === 1) for (const name of boundNames(n)) out.binds.push([name, strings[0]]);
+      } else {
+        out.imports.push(...modulePaths(n, sep).flatMap((x) => expand(x, sep)).map(squash));
+      }
+      // nothing inside an import is another import, but the names it mentions are references
+      out.refs.push(...leaves(n));
+      continue;
+    }
+
+    if (CALL.test(t) && !/_name$/.test(t)) {
+      const name = callee(n);
+      const kind = own(CALL_IMPORTS, name);
+      if (kind) {
+        const args = n.childForFieldName('arguments') ?? n;
+        const strings = stringsIn(args, raw);
+        const first = strings[0] ?? args.namedChildren.filter((c) => c.text !== name)[0]?.text.replace(/^\(|\)$/g, '').trim();
+        if (first) out.imports.push(kind === 'path' ? asPath(first) : first);
+      }
+    }
+
+    if (MODULE.test(t)) {
+      // a declared module only matters to a resolver that looks names up in an index
+      const name = n.childForFieldName('name') ?? n.namedChildren.find((c) => PATHY.test(c.type));
+      if (name && pack.resolve?.index) out.modules.push(squash(name.text));
+    } else if (TYPE_DEF.test(t) || FN_DEF.test(t)) {
+      // a tagged type written only to be used, `struct Shape *s`, declares nothing
+      const usedOnly = /_specifier$/.test(t) && !n.childForFieldName('body');
+      const name = usedOnly ? null : lastSegment(defName(n));
+      if (name && name.text.length < 200) out.defs.push({ name: name.text, kind: TYPE_DEF.test(t) ? 'type' : 'function' });
+    } else if (top && VAR_DECL.test(t)) {
+      out.defs.push(...declared(n));
+    } else if (top && /declarator$/.test(t)) {
+      // a top-level `const Button = () => …` is a value of the file, whatever it holds
+      const name = n.childForFieldName('name');
+      if (name && REF.test(name.type)) out.defs.push({ name: name.text, kind: 'var' });
+    }
+
+    if (t === 'script_element') {
+      const code = n.namedChildren.find((c) => c.type === 'raw_text');
+      if (code) out.embeds.push({ grammar: own(SCRIPT_LANGS, scriptLang(n)) ?? 'javascript', text: code.text, at: code.startIndex });
+    }
+    if (t === 'pair' && insideDecorator(n)) {
+      const key = n.childForFieldName('key')?.text;
+      const role = key ? own(COMPONENT_PROPS, key) : null;
+      const value = n.childForFieldName('value');
+      if (role && value) {
+        const strings = stringsIn(value, false);
+        if (role === 'import') out.imports.push(...strings);
+        else if (role === 'tag') out.tags.push(...strings.flatMap((s) => s.split(',').map((x) => x.trim()).filter((x) => /^[a-zA-Z][\w-]*$/.test(x))));
+        else out.embeds.push(...strings.map((text) => ({ grammar: role.slice('embed:'.length), text, at: value.startIndex })));
+      }
+    }
+    // grammars that keep the tag name only in the element's text (Razor) are read from it
+    const tag = t === 'tag_name' ? n.text
+      : t === 'element' && !n.namedChildren.some((c) => /tag/.test(c.type)) ? /^<([A-Za-z][\w.-]*)/.exec(n.text)?.[1] : null;
+    if (tag && /-|^[A-Z]/.test(tag) && !BUILTIN_TAGS.has(tag)) out.uses.push(tag);
+    if (REF.test(t) && n.childCount === 0) out.refs.push(n.text);
+
+    const inner = top && !BODY.test(t);
+    const kids = n.namedChildren;
+    for (let i = kids.length - 1; i >= 0; i--) stack.push([kids[i], inner]);
+  }
+  return out;
+}
+
+/**
+ * Embedded code an upstream injections query finds, in both capture styles: `@injection.content`
+ * with `injection.language` set or captured, and the older capture named after the language.
+ * @param {import('web-tree-sitter').QueryMatch[]} matches
+ * @returns {Array<{grammar: string, text: string, at: number}>}
+ */
+export function injectedCode(matches) {
+  const out = [];
+  const grammarOf = (name) => own(LANG_ALIAS, name.toLowerCase()) ?? name.toLowerCase();
+  for (const m of matches) {
+    const content = m.captures.find((c) => c.name === 'injection.content');
+    if (!content) {
+      for (const c of m.captures) if (!c.name.startsWith('_') && !c.name.includes('.')) out.push({ grammar: grammarOf(c.name), text: c.node.text, at: c.node.startIndex });
+      continue;
+    }
+    const lang = m.setProperties?.['injection.language'] ?? m.captures.find((c) => c.name === 'injection.language')?.node.text;
+    if (lang) out.push({ grammar: grammarOf(lang), text: content.node.text, at: content.node.startIndex });
+  }
+  return out;
+}

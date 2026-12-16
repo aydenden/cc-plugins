@@ -27,7 +27,7 @@ import { ghChanges, gitChanges } from './lib/changes.mjs';
 import { extractFacts } from './lib/facts.mjs';
 import { fileFocus, symbolFocus } from './lib/focus.mjs';
 import { buildGraph, langOf, makeContext } from './lib/graph.mjs';
-import { openGrammars, readQueries } from './lib/grammars.mjs';
+import { openGrammars } from './lib/grammars.mjs';
 import { assignFiles, buildView, foldChanges, groupsWithChanges, validateModel, viewWarnings } from './lib/model.mjs';
 import { renderFocus, renderStates, renderStructure } from './lib/render.mjs';
 
@@ -140,7 +140,7 @@ async function extract(repoDir) {
   else {
     const files = listFiles(root, git);
     const manifests = Object.fromEntries(files.filter((f) => path.posix.basename(f) === 'go.mod').map((f) => [f, fs.readFileSync(path.join(root, f), 'utf8')]));
-    const facts = await extractFacts(readSources(root, files), { grammars: await openGrammars(), queries: readQueries() });
+    const facts = await extractFacts(readSources(root, files), { grammars: await openGrammars() });
     const g = buildGraph(facts, makeContext(files, manifests));
     graph = { repo: root, stamp: stamp && { head: stamp.head, dirty: stamp.dirty }, builtAt: new Date().toISOString(), ...g, allFiles: files };
     writeAtomic(graphFile, JSON.stringify(graph));

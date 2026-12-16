@@ -1,30 +1,11 @@
 /**
  * Language packs — one row per language: the extensions it owns, the tree-sitter-wasm grammar that
- * parses each extension, and the separator its import paths use. The query for a grammar lives in
- * `scripts/queries/<grammar>.scm`; this table is the only place an extension is assigned. Pure.
- *
- * Capture names every query shares:
- * - `@import`          a specifier as written, one pair of quotes taken off; several in one match
- *                      are segments joined by the pack's `sep` (grammars without a path node)
- * - `@import.member`   a name imported from the `@import` of the same match; becomes `<import><sep><member>`
- * - `@import.<kind>`   a specifier of a special kind; becomes `<kind>:<text>` (Rust `mod x;` → `mod:x`)
- * - `@import.path`     a file path rather than a module name; becomes `path:<text>`
- * - `@exclude`         drops a match whose `@import` covers this node and has no `@import.member`
- *                      (TypeScript `import type`; the package prefix of a Scala wildcard import)
- * - `@module`          a module, namespace or package name the file declares
- * - `@use`            an element a template renders, by its tag name (`<app-card>`, `<UserCard>`)
- * - `@tag`            a CSS selector list whose bare element names the file defines as components
- *                      (Angular `selector:`); a single-file component is also named by its file
- * - `@embed.<grammar>` code of another language inside the file (a component's `<script>`), parsed
- *                      again by that grammar and its query; what it yields belongs to the host file.
- *                      On one node a later pattern wins; an embed inside another embed is skipped
- * Captures starting with `_` are helpers for predicates and are ignored.
+ * parses each extension, and how its resolver reads a specifier (`sep`, `keepQuotes`, `resolve`).
+ * Reading a grammar's tree needs no row of its own: syntax.mjs reads every grammar by tree-sitter's
+ * node naming conventions. This table is the only place an extension is assigned. Pure.
  */
 
 import path from 'node:path';
-
-/** Capture name roots a query may use. */
-export const CAPTURES = ['import', 'exclude', 'module', 'use', 'tag', 'embed'];
 
 /**
  * @typedef {object} LangPack

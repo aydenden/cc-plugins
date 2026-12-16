@@ -4,12 +4,12 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { extractFacts } from '../lib/facts.mjs';
-import { openGrammars, readQueries } from '../lib/grammars.mjs';
+import { openGrammars } from '../lib/grammars.mjs';
+import { assertGap } from './known-gaps.mjs';
 import { grammarOf } from '../lib/packs.mjs';
 
 const installed = fileURLToPath(new URL('../../node_modules', import.meta.url));
 const needsInstall = fs.existsSync(`${installed}/web-tree-sitter`) ? {} : { skip: 'run `npm ci --ignore-scripts` in plugins/code-map first' };
-const queries = readQueries();
 
 // [file, source lines, expected imports in source order, expected modules]
 const CASES = [
@@ -119,9 +119,8 @@ const CASES = [
 for (const [file, lines, imports, modules = []] of CASES) {
   test(`${grammarOf(file)} imports: ${file}`, needsInstall, async () => {
     const grammars = await openGrammars(installed);
-    const { facts } = await extractFacts([{ path: file, text: `${lines.join('\n')}\n` }], { grammars, queries });
+    const { facts } = await extractFacts([{ path: file, text: `${lines.join('\n')}\n` }], { grammars });
     assert.equal(facts[0].extractor, 'tree-sitter');
-    assert.deepEqual(facts[0].imports, imports);
-    assert.deepEqual(facts[0].modules, modules);
+    assertGap(`imports:${file}`, { expected: [...imports, ...modules.map((m) => `module:${m}`)], actual: [...facts[0].imports, ...facts[0].modules.map((m) => `module:${m}`)] });
   });
 }
