@@ -146,6 +146,43 @@ test('🚨 check rejects a model without a machine and names the shape it wants'
   assert.match(r.stderr, /states-model\.md/);
 });
 
+const VERSION = JSON.parse(fs.readFileSync(new URL('../../.claude-plugin/plugin.json', import.meta.url), 'utf8')).version;
+
+function cm(argv, cacheDir) {
+  return spawnSync(process.execPath, [CLI, ...argv], { encoding: 'utf8', env: { ...process.env, CODE_MAP_CACHE_DIR: cacheDir } });
+}
+
+test('every chart says which code-map drew it from which commit of which repo, right under its diagram line', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const repo = path.join(tmp, 'shop');
+  writeTree(repo, { 'a.ts': "import './b';\n", 'b.ts': '' });
+  git(repo, 'init', '-q');
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-q', '-m', 'init');
+  const head = spawnSync('git', ['rev-parse', '--short=7', 'HEAD'], { cwd: repo, encoding: 'utf8' }).stdout.trim();
+  const cache = path.join(tmp, 'cache');
+  const stamp = (dirty) => new RegExp(`^%% code-map ${VERSION.replaceAll('.', '\\.')} · shop @ ${head}${dirty ? '\\+dirty' : ''} · \\d{4}-\\d{2}-\\d{2}$`);
+  const lineAfterDiagram = (stdout) => {
+    const lines = stdout.split('\n');
+    return lines[lines.findIndex((l) => /^(flowchart|stateDiagram-v2)\b/.test(l)) + 1];
+  };
+
+  const focus = cm(['focus', '--file', 'b.ts', '--repo', repo], cache);
+  assert.equal(focus.status, 0, focus.stderr);
+  assert.match(lineAfterDiagram(focus.stdout), stamp(false));
+
+  fs.writeFileSync(path.join(repo, 'b.ts'), 'export const b = 1;\n');
+  const route = cm(['path', '--from', 'a.ts', '--to', 'b.ts', '--repo', repo], cache);
+  assert.equal(route.status, 0, route.stderr);
+  assert.match(lineAfterDiagram(route.stdout), stamp(true));
+
+  writeTree(repo, { 'flow.model.mjs': "export default { machine: { initial: 'a', states: { a: { on: { GO: 'b' } }, b: { type: 'final' } } } };\n" });
+  const check = cm(['check', path.join(repo, 'flow.model.mjs'), '--repo', repo], cache);
+  assert.equal(check.status, 0, check.stderr);
+  assert.match(lineAfterDiagram(check.stdout), stamp(true));
+});
+
 test('outside git, an unchanged file is recognised by its content', (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));

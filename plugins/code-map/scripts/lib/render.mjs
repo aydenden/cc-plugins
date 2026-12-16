@@ -7,6 +7,21 @@
 const safeId = (prefix, id) => `${prefix}_${String(id).replace(/[^A-Za-z0-9_]/g, '_')}`;
 const label = (s) => String(s).replace(/"/g, '#quot;').replace(/[<>]/g, (c) => (c === '<' ? '#lt;' : '#gt;'));
 
+/**
+ * Put a comment line right under the diagram's type line. Mermaid skips `%%` lines; above the
+ * type line it would sit inside or before the `---` front matter, which must come first.
+ * @param {string} text Mermaid
+ * @param {string} comment without the `%%`
+ * @returns {string}
+ */
+export function withComment(text, comment) {
+  const lines = text.split('\n');
+  const at = lines.findIndex((l) => /^(flowchart|graph|stateDiagram-v2)\b/.test(l));
+  if (at < 0) return text;
+  lines.splice(at + 1, 0, `%% ${comment}`);
+  return lines.join('\n');
+}
+
 const CHANGE_CLASSES = [
   'classDef changed fill:#fff3bf,stroke:#f08c00,stroke-width:2px',
   'classDef added fill:#d3f9d8,stroke:#2f9e44,stroke-width:2px',

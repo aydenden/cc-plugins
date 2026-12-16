@@ -35,7 +35,7 @@ import { buildGraph, isManifest, langOf, makeContext } from './lib/graph.mjs';
 import { fromMachine, loadXstate } from './lib/machine.mjs';
 import { openGrammars } from './lib/grammars.mjs';
 import { assignFiles, buildView, foldChanges, groupsWithChanges, validateModel, viewWarnings } from './lib/model.mjs';
-import { renderFocus, renderStates, renderStructure } from './lib/render.mjs';
+import { renderFocus, renderStates, renderStructure, withComment } from './lib/render.mjs';
 
 const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', 'build', 'target', 'vendor', '.venv', 'venv', '__pycache__', '.next', 'out', 'coverage']);
 const MAX_FILE_BYTES = 1024 * 1024;
@@ -169,6 +169,14 @@ function readSources(root, files) {
   return sources;
 }
 
+const PLUGIN_VERSION = readJson(fileURLToPath(new URL('../.claude-plugin/plugin.json', import.meta.url)))?.version ?? 'unknown';
+
+/** Where a chart came from: this code-map, the repo, its commit and whether the tree was edited, the day. */
+function provenance(root, stamp) {
+  const at = stamp ? ` @ ${stamp.head.slice(0, 7)}${stamp.dirty ? '+dirty' : ''}` : '';
+  return `code-map ${PLUGIN_VERSION} · ${path.basename(root)}${at} · ${new Date().toISOString().slice(0, 10)}`;
+}
+
 function treeStamp(root, git) {
   if (!git) return null;
   const head = run('git', ['rev-parse', 'HEAD'], root, { allowFail: true })?.trim() ?? 'no-head';
@@ -242,7 +250,7 @@ function loadModel(cache, args) {
 }
 
 async function cmdMap(args) {
-  const { cache, graph } = await extract(args.repo ?? process.cwd());
+  const { root, cache, graph } = await extract(args.repo ?? process.cwd());
   const { model } = loadModel(cache, args);
   const changes = args.changes || args['open-changes'] ? readJson(path.join(cache.dir, 'changes.json')) : null;
   if ((args.changes || args['open-changes']) && !changes) throw new UsageError('no changes recorded — run `changes` first');
@@ -250,7 +258,7 @@ async function cmdMap(args) {
   if (args['open-changes']) open = [...new Set([...open, ...groupsWithChanges(model, graph.files, changes.files.map((c) => c.path))])];
   const view = buildView(model, graph, { open });
   const folded = changes ? foldChanges(view, changes.files) : undefined;
-  const text = renderStructure(view, { changes: folded, summaries: Boolean(args.summaries) });
+  const text = withComment(renderStructure(view, { changes: folded, summaries: Boolean(args.summaries) }), provenance(root, graph.stamp));
   writeAtomic(path.join(cache.dir, 'map.mmd'), text);
   const notes = viewWarnings(view, { maxEdges: intArg(args['max-edges'], 'max-edges') });
   if (view.unplaced.length) notes.push(`unplaced: ${view.unplaced.slice(0, 15).join(', ')}${view.unplaced.length > 15 ? ' …' : ''}`);
@@ -320,7 +328,7 @@ async function cmdFocus(args) {
     const { text, dropped } = renderFocus({ nodes: list, edges }, groupName, { title: `Who depends on ${args.file}` });
     if (dropped) notes.push(`${dropped} file(s) left off the chart`);
     notes.push(`importers by hop: ${[...nodes].filter(([, h]) => h > 0).length}, imported by it: ${[...nodes].filter(([, h]) => h < 0).length}`);
-    return { text, notes };
+    return { text: withComment(text, provenance(root, graph.stamp)), notes };
   }
   if (args.symbol) {
     const name = args.symbol;
@@ -345,14 +353,14 @@ async function cmdFocus(args) {
     const suspects = users.filter((u) => u.suspect);
     notes.push(`declared in: ${defs.join(', ') || 'none'}; mentioned in ${users.length} file(s), ${suspects.length} with no edge to a declaring file`);
     if (suspects.length) notes.push(`no edge (maybe a different ${name}): ${suspects.slice(0, 15).map((u) => u.file).join(', ')}${suspects.length > 15 ? ' …' : ''}`);
-    return { text, notes };
+    return { text: withComment(text, provenance(root, graph.stamp)), notes };
   }
   throw new UsageError('focus needs --file PATH or --symbol NAME');
 }
 
 async function cmdPath(args) {
   if (typeof args.from !== 'string' || typeof args.to !== 'string') throw new UsageError('path needs --from PATH --to PATH');
-  const { graph } = await extract(args.repo ?? process.cwd());
+  const { root, graph } = await extract(args.repo ?? process.cwd());
   for (const f of [args.from, args.to]) {
     if (!graph.files.includes(f)) throw new UsageError(`${f} is not a source file in the graph (paths are repo-relative)`);
   }
@@ -368,7 +376,7 @@ async function cmdPath(args) {
   const edges = steps.map((s) => ({ ...s, label: s.kind === 'import' ? undefined : s.kind }));
   const { text } = renderFocus({ nodes, edges }, () => null, { title: `Path ${files[0]} → ${files[files.length - 1]}`, maxFiles: files.length });
   notes.push(`${steps.length} step(s)`);
-  return { text, notes };
+  return { text: withComment(text, provenance(root, graph.stamp)), notes };
 }
 
 async function cmdHubs(args) {
@@ -388,10 +396,11 @@ async function cmdCheck(args) {
   const model = fromMachine(xstate, def);
   const result = explore(model, { maxStates: intArg(args['max-states'], 'max-states') });
   const chart = chartOf(model, result);
-  const text = renderStates(chart);
+  const { root, git } = repoRootOf(args.repo ?? process.cwd());
+  const text = withComment(renderStates(chart), provenance(root, treeStamp(root, git)));
   const summary = report(model, result);
   const name = args.name ?? path.basename(abs).replace(/\.model\.mjs$|\.mjs$/, '');
-  const cache = openRepoCache(repoRootOf(args.repo ?? process.cwd()).root);
+  const cache = openRepoCache(root);
   const outDir = path.join(cache.dir, 'states', name);
   writeAtomic(path.join(outDir, 'chart.mmd'), text);
   writeAtomic(path.join(outDir, 'report.txt'), summary);
