@@ -39,6 +39,11 @@ test('symbol focus separates declaring files from whole-word users, busiest firs
   assert.deepEqual(r.users, [{ file: 'cart.ts', count: 2 }, { file: 'admin.ts', count: 1 }]);
 });
 
+test('🚨 a language without declaration patterns still counts mentions instead of failing', () => {
+  const r = symbolFocus([{ path: 'Api.cs', text: 'var x = Charge(); Charge();' }], 'Charge');
+  assert.deepEqual(r, { defs: [], users: [{ file: 'Api.cs', count: 2 }] });
+});
+
 test('🚨 a non-identifier symbol is rejected instead of becoming a regex', () => {
   assert.throws(() => symbolFocus([], 'a.*'), /not a symbol/);
 });

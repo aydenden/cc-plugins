@@ -7,20 +7,23 @@
  * - `@import`          a specifier as written
  * - `@import.member`   a name imported from the `@import` of the same match; becomes `<import><sep><member>`
  * - `@import.<kind>`   a specifier of a special kind; becomes `<kind>:<text>` (Rust `mod x;` → `mod:x`)
+ * - `@import.path`     a file path rather than a module name; becomes `path:<text>`
  * - `@exclude`         drops the `@import` on the same node (TypeScript `import type`)
+ * - `@module`          a module, namespace or package name the file declares
  * Captures starting with `_` are helpers for predicates and are ignored.
  */
 
 import path from 'node:path';
 
 /** Capture name roots a query may use. */
-export const CAPTURES = ['import', 'exclude'];
+export const CAPTURES = ['import', 'exclude', 'module'];
 
 /**
  * @typedef {object} LangPack
  * @property {string} lang language id; the resolver and the regex fallback are keyed by it
  * @property {Record<string, string|null>} exts extension → grammar; null when no grammar reads it yet
  * @property {string} [sep] joins `@import` and `@import.member`
+ * @property {import('./resolve.mjs').ResolveRule} [resolve] for languages without a resolver in graph.mjs
  */
 
 /** @type {LangPack[]} */
@@ -41,6 +44,7 @@ export const PACKS = [
     exts: { '.c': 'c', '.h': 'cpp', '.cc': 'cpp', '.cpp': 'cpp', '.cxx': 'cpp', '.hpp': 'cpp', '.hh': 'cpp' },
   },
   { lang: 'rust', exts: { '.rs': 'rust' }, sep: '::' },
+  { lang: 'cs', exts: { '.cs': 'c_sharp' }, sep: '.', resolve: { sep: '.', exts: ['.cs'], index: true, std: ['System'] } },
 ];
 
 const BY_EXT = new Map(PACKS.flatMap((p) => Object.entries(p.exts).map(([ext, grammar]) => [ext, { pack: p, grammar }])));

@@ -57,9 +57,9 @@ const DEF = {
  * @param {string} name
  */
 export function declares(file, text, name) {
-  const lang = langOf(file);
-  if (!lang) return false;
-  return DEF[lang].some((p) => new RegExp(p.replace(/N/g, escapeRe(name)), 'm').test(text));
+  const patterns = DEF[langOf(file)];
+  if (!patterns) return false;
+  return patterns.some((p) => new RegExp(p.replace(/N/g, escapeRe(name)), 'm').test(text));
 }
 
 /**

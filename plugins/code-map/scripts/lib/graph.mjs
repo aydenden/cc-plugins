@@ -10,6 +10,9 @@
 
 import path from 'node:path';
 
+import { packOf } from './packs.mjs';
+import { resolveByRule } from './resolve.mjs';
+
 export { langOf } from './packs.mjs';
 
 /** @typedef {string} Lang a language id from packs.mjs */
@@ -200,11 +203,28 @@ function rustTargets(from, spec, ctx) {
 const RESOLVERS = { js: jsTargets, py: pyTargets, go: goTargets, java: javaTargets, c: cTargets, rust: rustTargets };
 
 /**
- * Resolve one specifier to repo files or an outside package.
+ * Resolve one specifier to repo files or an outside package: by the hand-written resolver when the
+ * language has one, otherwise by its pack's rule.
  * @returns {{files: string[]}|{external: string}|null} null when it is the standard library or unresolvable
  */
 export function resolve(lang, from, spec, ctx) {
-  return RESOLVERS[lang]?.(from, spec, ctx) ?? null;
+  if (RESOLVERS[lang]) return RESOLVERS[lang](from, spec, ctx) ?? null;
+  const rule = packOf(lang)?.resolve;
+  return rule ? resolveByRule(rule, from, spec, ctx) : null;
+}
+
+/** Declared module name → files, per language, from the facts' `modules`. */
+function moduleIndex(facts) {
+  const byLang = new Map();
+  for (const { path: file, lang, modules = [] } of facts) {
+    if (!byLang.has(lang)) byLang.set(lang, new Map());
+    const m = byLang.get(lang);
+    for (const name of modules) {
+      if (!m.has(name)) m.set(name, []);
+      m.get(name).push(file);
+    }
+  }
+  return byLang;
 }
 
 /**
@@ -217,10 +237,12 @@ export function buildGraph({ facts, extractors }, ctx) {
   const edges = new Map();
   const externals = {};
   const langs = {};
+  const modules = moduleIndex(facts);
   for (const { path: from, lang, imports } of facts) {
     langs[lang] = (langs[lang] ?? 0) + 1;
+    const langCtx = { ...ctx, modules: modules.get(lang) };
     for (const spec of imports) {
-      const r = resolve(lang, from, spec, ctx);
+      const r = resolve(lang, from, spec, langCtx);
       if (!r) continue;
       if (r.external) {
         (externals[r.external] ??= []).includes(from) || externals[r.external].push(from);

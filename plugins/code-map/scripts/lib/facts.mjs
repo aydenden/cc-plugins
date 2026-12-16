@@ -7,7 +7,7 @@
  * touches no disk.
  */
 
-import { specsOf } from './graph.mjs';
+import { specsOf as regexSpecs } from './graph.mjs';
 import { grammarOf, langOf, packOf } from './packs.mjs';
 
 /**
@@ -17,15 +17,21 @@ import { grammarOf, langOf, packOf } from './packs.mjs';
  * @property {string} lang
  * @property {Extractor} extractor
  * @property {string[]} imports specifiers, unique, in source order
+ * @property {string[]} modules module, namespace or package names the file declares
  */
 
 /**
- * Turn query matches into specifiers by the capture rules in packs.mjs.
+ * Turn query matches into specifiers and declared modules by the capture rules in packs.mjs.
  * @param {import('web-tree-sitter').QueryMatch[]} matches
  * @param {string} sep
- * @returns {string[]}
+ * @returns {{imports: string[], modules: string[]}}
  */
-export function specsFromMatches(matches, sep = '.') {
+export function readMatches(matches, sep = '.') {
+  const modules = matches.flatMap((m) => m.captures.filter((c) => c.name === 'module').map((c) => c.node.text));
+  return { imports: specsOf(matches, sep), modules: [...new Set(modules)] };
+}
+
+function specsOf(matches, sep) {
   const excluded = new Set(matches.flatMap((m) => m.captures.filter((c) => c.name === 'exclude').map((c) => c.node.id)));
   const found = [];
   const add = (spec, node) => found.push({ spec, at: node.startIndex });
@@ -61,18 +67,18 @@ export async function extractFacts(sources, { grammars = null, queries = {} } = 
     if (!lang) continue;
     const grammar = grammarOf(path);
     const viaTree = Boolean(grammars && grammar && queries[grammar] && grammars.has(grammar));
-    let imports;
+    let read;
     if (viaTree) {
       if (!compiled.has(grammar)) compiled.set(grammar, await grammars.query(grammar, queries[grammar]));
       const tree = await grammars.parse(grammar, text);
-      imports = specsFromMatches(compiled.get(grammar).matches(tree.rootNode), packOf(lang)?.sep);
+      read = readMatches(compiled.get(grammar).matches(tree.rootNode), packOf(lang)?.sep);
       tree.delete();
     } else {
-      imports = specsOf(lang, text);
+      read = { imports: regexSpecs(lang, text), modules: [] };
     }
     const extractor = viaTree ? 'tree-sitter' : 'regex';
     extractors[lang] = extractors[lang] && extractors[lang] !== extractor ? 'mixed' : extractor;
-    facts.push({ path, lang, extractor, imports: [...new Set(imports)] });
+    facts.push({ path, lang, extractor, imports: [...new Set(read.imports)], modules: read.modules });
   }
   return { facts, extractors };
 }

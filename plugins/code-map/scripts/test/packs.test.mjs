@@ -100,13 +100,23 @@ const CASES = [
     'use regex;',
     '// use this comment',
   ], ['mod:net', 'mod:db', 'crate::db::pool', 'serde::Serialize', 'std::fs', 'std::io::Read', 'super::super::x', 'tokio', 'regex']],
+  ['Web/Api.cs', [
+    'using System;',
+    'using Acme.Core;',
+    'using static Acme.Util.MathX;',
+    'using J = Newtonsoft.Json;',
+    'global using Acme.Shared;',
+    'namespace Acme.Web { class A {} }',
+    'namespace Acme.Api;',
+  ], ['System', 'Acme.Core', 'Acme.Util.MathX', 'Newtonsoft.Json', 'Acme.Shared'], ['Acme.Web', 'Acme.Api']],
 ];
 
-for (const [file, lines, expected] of CASES) {
+for (const [file, lines, imports, modules = []] of CASES) {
   test(`${grammarOf(file)} imports: ${file}`, needsInstall, async () => {
     const grammars = await openGrammars(installed);
     const { facts } = await extractFacts([{ path: file, text: `${lines.join('\n')}\n` }], { grammars, queries });
     assert.equal(facts[0].extractor, 'tree-sitter');
-    assert.deepEqual(facts[0].imports, expected);
+    assert.deepEqual(facts[0].imports, imports);
+    assert.deepEqual(facts[0].modules, modules);
   });
 }
