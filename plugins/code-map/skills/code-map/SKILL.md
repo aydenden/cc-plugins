@@ -1,6 +1,6 @@
 ---
 name: code-map
-description: 코드 분석 — 저장소를 결정적으로 뽑은 import 그래프 위에 의미 단위 그룹을 붙이고, 질문에 맞는 렌즈 하나로 Mermaid 그림을 낸다. 렌즈는 구조도(C4 식 축척, 그룹을 열어 들어감), 변경 겹쳐 보기(PR·커밋 범위·작업 트리, git 또는 gh), 영향 범위(파일 의존자·심볼 사용처), 상태 흐름 검사(불변식·최단 반례·statechart, Java 없이 node BFS). "이 저장소 구조 보여줘", "아키텍처 그려줘", "이 PR 이 어디를 건드려?", "이 파일 바꾸면 어디가 영향받아?", "이 함수 누가 써?", "결제 흐름에 막다른 상태 있어?", "상태 머신 검사해줘", "statechart 그려줘", "/code-map" 에 사용한다.
+description: 코드 분석 — 저장소를 tree-sitter 로 결정적으로 뽑은 import 그래프 위에 의미 단위 그룹을 붙이고, 질문에 맞는 렌즈 하나로 Mermaid 그림을 낸다. 렌즈는 구조도(C4 식 축척, 그룹을 열어 들어감), 변경 겹쳐 보기(PR·커밋 범위·작업 트리, git 또는 gh), 영향 범위(파일 의존자·심볼 선언과 사용처·두 파일 사이 경로·허브), 상태 흐름 검사(XState 머신을 Java 없이 node BFS 로, 불변식·최단 반례·statechart). "이 저장소 구조 보여줘", "아키텍처 그려줘", "이 PR 이 어디를 건드려?", "이 파일 바꾸면 어디가 영향받아?", "이 함수 누가 써?", "결제 흐름에 막다른 상태 있어?", "상태 머신 검사해줘", "statechart 그려줘", "/code-map" 에 사용한다.
 argument-hint: "[경로] [--pr N | --range A..B | --working | --focus 파일·심볼 | --states 대상]"
 ---
 
@@ -8,7 +8,7 @@ argument-hint: "[경로] [--pr N | --range A..B | --working | --focus 파일·�
 
 사람은 코드를 **보고** 싶어 한다. 그래서 이 스킬의 결과물은 설명 글이 아니라 그림 한 장이다. 일은 두 층으로 나뉜다.
 
-- **사실 층(스크립트):** import 엣지, 외부 패키지, 변경 파일, 상태 공간 탐색. 결정적이며, 매번 같은 답을 낸다.
+- **사실 층(스크립트):** import·템플릿 엣지, 선언·참조, 외부 패키지, 변경 파일, 상태 공간 탐색. 결정적이며, 매번 같은 답을 낸다. 추출은 tree-sitter 문법(언어 팩 33개, Angular·Vue·Svelte·Astro·Razor 템플릿 포함)이 하고, 문법이 설치돼 있지 않으면 정규식으로 내려간다. 언어마다 어느 쪽이 읽었는지 extract 출력의 `extractors` 에 나온다.
 - **의미 층(너):** 무엇을 한 상자로 묶을지, 상자 이름, 상태 이름, 화살표 문구.
 
 CLI 는 `${CLAUDE_PLUGIN_ROOT}/scripts/code-map.mjs` 하나다. 아래에서는 `CM` 이라 쓴다. Bash 에는 이 변수가 없으므로, 실행할 때 경로를 펼쳐 쓴다. 명령은 대상 저장소 안에서 돌린다(`--repo DIR` 로 바꿀 수 있다).
@@ -20,6 +20,7 @@ CLI 는 `${CLAUDE_PLUGIN_ROOT}/scripts/code-map.mjs` 하나다. 아래에서는 
 | 전체 모양, 처음 보는 저장소 | structure | `CM map` |
 | PR·커밋·지금 고친 것이 어디에 닿나 | change | `CM changes …` → `CM map --changes --open-changes` |
 | 이 파일·함수를 바꾸면 어디가 흔들리나 | focus | `CM focus --file P` / `--symbol N` |
+| A 는 어떻게 B 에 닿나, 어디가 중심인가 | focus | `CM path --from A --to B` / `CM hubs [--top N]` |
 | 흐름이 규칙을 깨는 경로가 있나 | states | `CM check flow.model.mjs` |
 
 **한 번에 렌즈 하나만 쓴다.** 그림은 "어디를 봐야 하나"를 줄일 때 값을 한다. 여러 그림을 한꺼번에 붙이거나 그래프를 통째로 넘기면 독자와 에이전트 모두 더 헤맨다. 근거는 볼트의 `code-graph-context-effect-on-coding-agents`에 있다.
@@ -70,9 +71,11 @@ node "$CM" map --changes --open-changes    # 바뀐 그룹만 열고 +추가 −
 **focus**
 ```bash
 node "$CM" focus --file src/billing/charge.ts [--depth 2]   # 의존자(역 import) + 이 파일이 쓰는 것
-node "$CM" focus --symbol chargeCard                        # 선언 파일 + 단어 일치 사용처(근사)
+node "$CM" focus --symbol chargeCard                        # 선언 파일 + 코드에서 그 이름을 쓰는 파일
+node "$CM" path --from src/web/app.ts --to src/db/pool.ts   # 엣지 방향을 따라 가장 짧은 사슬(없으면 반대 방향)
+node "$CM" hubs --top 10                                    # 가장 많이 의존받는·의존하는 파일(JSON)
 ```
-`--symbol` 은 텍스트 일치라서, 이름이 같은 다른 심볼도 잡히고 별칭을 통한 호출은 놓친다. 답에 "근사"라고 적는다. `detect` 에서 codegraph 가 보이면 호출 수준 답은 `codegraph callers|impact <심볼> --json` 으로 받는다. 첫 사용이면 `codegraph init` 이 필요하다.
+`--symbol` 은 선언과 참조(문자열·주석 밖)를 이름으로 맞춘다. 그래서 이름이 같은 다른 심볼도 잡히고 별칭을 통한 호출은 놓친다. 선언 파일에 엣지로 닿지 않는 사용처는 그림의 화살표에 "no import — same name?" 이 붙는다. 문법이 없어 정규식으로 읽은 파일은 단어 일치라 제목에 "(some files by text match)" 가 붙는다. 그런 결과는 답에 "근사"라고 적는다. `detect` 에서 codegraph 가 보이면 호출 수준 답은 `codegraph callers|impact <심볼> --json` 으로 받는다. 첫 사용이면 `codegraph init` 이 필요하다.
 
 **states**: `references/states-model.md` 를 읽고 모델을 XState v5 머신 설정으로 쓴다.
 
@@ -80,13 +83,13 @@ node "$CM" focus --symbol chargeCard                        # 선언 파일 + �
 2. 전이가 코드에 명시돼 있으면(enum+switch, reducer, XState 정의) 그것을 그대로 옮긴다. 아니면 코드를 읽고 쓴다. **네가 추론한 전이는 검사 전에 독자에게 보여 확인받는다.** LLM 추출은 시작 상태 누락과 지어낸 전이가 보고돼 있다.
 3. 모델은 캐시의 `states/` 나 스크래치 폴더에 `<이름>.model.mjs` 로 쓴다. 대상 저장소에는 쓰지 않는다.
 4. `node "$CM" check <이름>.model.mjs` 를 돌린다. 종료코드 1 은 규칙이 깨졌다는 뜻이다.
-5. **버그 경로는 실제 코드에 재생한다.** 테스트나 재현으로, 액션 하나에 한 단계씩 따라간다. 재현되지 않으면 모델이 틀렸다고 보고 고친다.
+5. **버그 경로는 실제 코드에 재생한다.** 테스트나 재현으로, 이벤트 하나에 한 단계씩 따라간다. 재현되지 않으면 모델이 틀렸다고 보고 고친다.
 
 상태가 상한(기본 50,000)에 닿으면 상수를 줄이거나 `maxStates` 를 올린다. `detect` 에 `fizz` 가 있으면 FizzBee 스펙으로 옮기는 것을 제안한다. FizzBee 는 자체 스킬을 `fizz install-skills` 로 설치한다. Java 를 써도 되고 정식 TLA+ 가 필요하면 사용자에게 `/pstack:statechart` 를 안내한다. 그 스킬은 위임 호출이 막혀 있어서 대신 부를 수 없다.
 
 ## 4. 답하기
 
-- Mermaid 를 ` ```mermaid ` 블록으로 보여 준다. GitHub·아티팩트가 그대로 렌더한다. 상자가 많아 채팅에서 읽기 어려우면 아티팩트로 게시할 수 있다(사용자에게 한 줄로 제안).
+- Mermaid 를 ` ```mermaid ` 블록으로 보여 준다. GitHub·아티팩트가 그대로 렌더한다. 다이어그램 선언 다음 줄의 `%% code-map <판> · <저장소> @ <커밋> · <날짜>` 주석은 지우지 않는다. 렌더되지 않고, 붙여 넣은 그림이 어느 커밋에서 나왔는지 남긴다. 상자가 많아 채팅에서 읽기 어려우면 아티팩트로 게시할 수 있다(사용자에게 한 줄로 제안).
 - 그림 아래 **3줄 이하**로 쓴다: 최상위 구조 한 문장, 질문에 대한 답, 확신 없는 것(unplaced, 맵 밖 변경, 근사 결과, 상한 도달).
 - states 는 깨진 규칙마다 한 줄을 쓴다: 규칙, 독자의 문장, report 의 번호 경로. 그리고 모델이 빼놓은 것도 적는다.
 

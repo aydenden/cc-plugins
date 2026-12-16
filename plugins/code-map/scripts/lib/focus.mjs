@@ -1,9 +1,10 @@
 /**
- * Focus lens without a code index: who depends on a file (import graph, reversed), and who mentions
- * a symbol (definition by regex, uses by whole-word text match). Pure.
+ * Focus lens without a code index: who depends on a file (the graph, reversed), the chain between
+ * two files, the hub files, and who mentions a symbol — declarations and references from the
+ * extracted facts, whole-word text where no grammar read the file. Pure.
  *
- * Text match is an approximation — a different symbol with the same name counts, a call through
- * an alias does not. When codegraph is installed its `callers`/`impact` answers replace this.
+ * A symbol is matched by name, so a different symbol of the same name counts and a call through an
+ * alias does not. When codegraph is installed its `callers`/`impact` answers replace this.
  */
 
 import { langOf } from './graph.mjs';
