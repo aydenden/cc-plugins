@@ -9,11 +9,21 @@ ${CLAUDE_CONFIG_DIR:-~/.claude}/code-map/cache   기본
 <root>/<repo-key>/        repo-key = 저장소 루트 realpath 의 sha256 앞 16자
   meta.json               { repoPath, lastUsed }
   graph.json              사실 층 — HEAD 가 같고 트리가 깨끗하면 재사용
+  facts.json              파일별 사실 — 파일의 git blob id 가 같으면 다시 파싱하지 않는다
   model.json              의미 층 — 네가 쓴 그룹
   changes.json            마지막 changes 결과
   map.mmd                 마지막 map 그림
   states/<이름>/chart.mmd, report.txt
 ```
+
+## 파일별 사실
+
+graph.json 을 다시 만들어야 할 때(HEAD 가 바뀌었거나 트리가 더러울 때)도 내용이 그대로인 파일은 facts.json 에서 꺼낸다.
+
+- 키는 파일 내용의 git blob id 다. 수정되지 않은 tracked 파일은 `git ls-files -s` 가 준 id 를 쓰므로 읽지도 않는다. 수정·untracked 파일과 git 밖 저장소는 내용을 읽어 같은 방식으로 계산한다.
+- facts.json 에는 그것을 쓴 추출기의 표식(salt)이 함께 들어 있다. `scripts/lib/*.mjs` 의 내용과 web-tree-sitter·tree-sitter-wasm 판으로 만든 값이다. 표식이 다르면 파일 전부를 다시 파싱한다. 같은 소스라도 추출기가 바뀌면 사실이 달라지기 때문이다.
+- extract 출력의 `factCache: {parsed, reused}` 가 이번에 파싱한 파일 수와 꺼내 쓴 파일 수다. graph.json 을 통째로 재사용했으면 `null` 이다.
+- 파싱은 파일이 100개를 넘으면 worker thread 여러 개로 나눠 돌린다(코어 수 − 1 까지).
 
 대상 저장소에는 아무것도 쓰지 않는다. `CLAUDE_PLUGIN_DATA` 는 쓰지 않는다. 훅에는 그 변수가 주어지지만, 스킬이 부르는 Bash 에서도 주어진다는 보장이 없기 때문이다. 경로가 실행 맥락마다 달라지면 캐시가 둘로 갈라진다.
 

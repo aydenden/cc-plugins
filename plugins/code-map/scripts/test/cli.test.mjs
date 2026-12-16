@@ -36,3 +36,70 @@ test('extract reads package.json and tsconfig from the repo so workspace package
   assert.deepEqual(edges, ['apps/web/src/main.ts -> apps/web/src/util.ts', 'apps/web/src/main.ts -> packages/ui/src/index.ts']);
   assert.deepEqual(graph.externals, {});
 });
+
+function git(repo, ...argv) {
+  const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false', ...argv], { cwd: repo, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+}
+
+function extractIn(repo, cacheDir) {
+  const r = spawnSync(process.execPath, [CLI, 'extract', '--repo', repo], { encoding: 'utf8', env: { ...process.env, CODE_MAP_CACHE_DIR: cacheDir } });
+  assert.equal(r.status, 0, r.stderr);
+  const out = JSON.parse(r.stdout);
+  return { out, graph: JSON.parse(fs.readFileSync(path.join(out.cache.dir, 'graph.json'), 'utf8')) };
+}
+
+test('extract after editing one file parses only that file and builds the graph a full extract would', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const repo = path.join(tmp, 'repo');
+  writeTree(repo, {
+    'src/a.ts': "import { b } from './b';\n",
+    'src/b.ts': 'export const b = 1;\n',
+    'src/c.ts': 'export const c = 1;\n',
+  });
+  git(repo, 'init', '-q');
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-q', '-m', 'init');
+
+  const cache = path.join(tmp, 'cache');
+  assert.deepEqual(extractIn(repo, cache).out.factCache, { parsed: 3, reused: 0 });
+  fs.writeFileSync(path.join(repo, 'src/a.ts'), "import { c } from './c';\n");
+  const warm = extractIn(repo, cache);
+  assert.deepEqual(warm.out.factCache, { parsed: 1, reused: 2 });
+
+  const cold = extractIn(repo, path.join(tmp, 'cold-cache'));
+  const edges = (g) => g.edges.map((e) => `${e.from} -> ${e.to}`).sort();
+  assert.deepEqual(edges(warm.graph), ['src/a.ts -> src/c.ts']);
+  assert.deepEqual(edges(warm.graph), edges(cold.graph));
+});
+
+test('a dirty tree lists edited, renamed and untracked files, drops deleted ones, and reuses only what is untouched', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const repo = path.join(tmp, 'repo');
+  writeTree(repo, { 'a.ts': '', 'b.ts': '', 'c.ts': '', 'z.ts': '' });
+  git(repo, 'init', '-q');
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-q', '-m', 'init');
+  const cache = path.join(tmp, 'cache');
+  extractIn(repo, cache);
+
+  fs.writeFileSync(path.join(repo, 'a.ts'), "import './z';\n");
+  fs.rmSync(path.join(repo, 'c.ts'));
+  git(repo, 'mv', 'b.ts', 'bb.ts');
+  writeTree(repo, { 'd.ts': '', 'e/f.ts': '', '한 글.ts': '' });
+  const { out, graph } = extractIn(repo, cache);
+  assert.deepEqual([...graph.files].sort(), ['a.ts', 'bb.ts', 'd.ts', 'e/f.ts', 'z.ts', '한 글.ts']);
+  assert.deepEqual(out.factCache, { parsed: 5, reused: 1 });
+});
+
+test('outside git, an unchanged file is recognised by its content', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const repo = path.join(tmp, 'repo');
+  writeTree(repo, { 'a.ts': "import './b';\n", 'b.ts': '' });
+  const cache = path.join(tmp, 'cache');
+  extractIn(repo, cache);
+  assert.deepEqual(extractIn(repo, cache).out.factCache, { parsed: 0, reused: 2 });
+});

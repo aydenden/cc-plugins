@@ -19,13 +19,16 @@
  */
 
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { evict, openRepoCache, readJson, touch, writeAtomic } from './lib/cache.mjs';
 import { chartOf, explore, report } from './lib/check.mjs';
-import { ghChanges, gitChanges } from './lib/changes.mjs';
+import { ghChanges, gitChanges, worktreeFiles } from './lib/changes.mjs';
+import { blobOid, mergeFacts, planFacts } from './lib/fact-cache.mjs';
+import { extractInParallel } from './lib/fact-pool.mjs';
 import { extractFacts } from './lib/facts.mjs';
 import { fileFocus, hubs, pathBetween, symbolFocus, textSymbolFocus } from './lib/focus.mjs';
 import { buildGraph, isManifest, langOf, makeContext } from './lib/graph.mjs';
@@ -88,11 +91,13 @@ function repoRootOf(dir) {
   return { root: top ? top.trim() : path.resolve(dir), git: Boolean(top) };
 }
 
-function listFiles(root, git) {
-  if (git) {
-    const out = run('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], root);
-    return [...new Set(out.split('\0').filter(Boolean))].filter((f) => fs.existsSync(path.join(root, f)));
-  }
+/**
+ * Every file of the working tree, and the blob ids git holds for the unedited tracked ones.
+ * @param {{status: string}|null} stamp from treeStamp; null outside git
+ * @returns {{files: string[], oids: Map<string, string>}}
+ */
+function listFiles(root, stamp) {
+  if (stamp) return worktreeFiles(run('git', ['ls-files', '-s', '-z'], root), stamp.status);
   const files = [];
   const walk = (rel) => {
     for (const ent of fs.readdirSync(path.join(root, rel), { withFileTypes: true })) {
@@ -101,7 +106,55 @@ function listFiles(root, git) {
     }
   };
   walk('');
-  return files;
+  return { files, oids: new Map() };
+}
+
+const LIB_DIR = fileURLToPath(new URL('./lib/', import.meta.url));
+const NODE_MODULES = fileURLToPath(new URL('../node_modules/', import.meta.url));
+
+/** Names the extractor that writes facts: its own code and the parser packages it loads. */
+function extractorSalt() {
+  const h = createHash('sha256');
+  for (const f of fs.readdirSync(LIB_DIR).filter((n) => n.endsWith('.mjs')).sort()) h.update(f).update(fs.readFileSync(path.join(LIB_DIR, f)));
+  for (const pkg of ['web-tree-sitter', 'tree-sitter-wasm']) {
+    h.update(`${pkg}@${readJson(path.join(NODE_MODULES, pkg, 'package.json'))?.version ?? 'none'}`);
+  }
+  return h.digest('hex').slice(0, 16);
+}
+
+/**
+ * Facts for every source file, parsing only those whose blob changed since the cached extract.
+ * @param {Map<string, string>} known blob ids git already holds, by path
+ * @returns {Promise<{facts: object[], extractors: Record<string, string>, stats: {parsed: number, reused: number}}>}
+ */
+async function extractWithCache(root, files, known, cache) {
+  const salt = extractorSalt();
+  const small = (f) => fs.statSync(path.join(root, f)).size <= MAX_FILE_BYTES;
+  const bytes = new Map();
+  const keyed = [];
+  for (const f of files) {
+    if (!langOf(f)) continue;
+    let oid = known.get(f);
+    if (!oid) {
+      if (!small(f)) continue;
+      bytes.set(f, fs.readFileSync(path.join(root, f)));
+      oid = blobOid(bytes.get(f));
+    }
+    keyed.push({ path: f, oid });
+  }
+  const factsFile = path.join(cache.dir, 'facts.json');
+  const prev = readJson(factsFile);
+  // a reused file had the same blob when it was parsed, so its size was checked then
+  const { reused, toParse } = planFacts(keyed, prev, salt);
+  const sources = toParse
+    .filter((f) => bytes.has(f) || small(f))
+    .map((f) => ({ path: f, text: (bytes.get(f) ?? fs.readFileSync(path.join(root, f))).toString('utf8') }));
+  const { facts: parsed } = await extractInParallel(sources);
+  const merged = mergeFacts(keyed, reused, parsed, salt);
+  const unchanged = !parsed.length && prev?.salt === salt && Object.keys(prev.entries).length === merged.facts.length;
+  // written before the graph is built, so nothing the graph adds to a fact is cached with it
+  if (!unchanged) writeAtomic(factsFile, JSON.stringify(merged.cache));
+  return { facts: merged.facts, extractors: merged.extractors, stats: { parsed: sources.length, reused: reused.size } };
 }
 
 function readSources(root, files) {
@@ -118,7 +171,7 @@ function readSources(root, files) {
 function treeStamp(root, git) {
   if (!git) return null;
   const head = run('git', ['rev-parse', 'HEAD'], root, { allowFail: true })?.trim() ?? 'no-head';
-  const status = run('git', ['status', '--porcelain'], root);
+  const status = run('git', ['status', '--porcelain', '-z', '--untracked-files=all'], root);
   return { head, dirty: status.length > 0, status };
 }
 
@@ -138,22 +191,24 @@ async function extract(repoDir) {
   const prev = readJson(graphFile);
   let graph = prev;
   let reused = false;
+  let factCache = null;
   if (prev && stamp && !stamp.dirty && prev.stamp?.head === stamp.head && !prev.stamp?.dirty) reused = true;
   else {
-    const files = listFiles(root, git);
+    const { files, oids } = listFiles(root, stamp);
     const manifests = Object.fromEntries(files.filter(isManifest).map((f) => [f, fs.readFileSync(path.join(root, f), 'utf8')]));
-    const facts = await extractFacts(readSources(root, files), { grammars: await openGrammars() });
+    const { stats, ...facts } = await extractWithCache(root, files, oids, cache);
+    factCache = stats;
     const g = buildGraph(facts, makeContext(files, manifests));
     graph = { repo: root, stamp: stamp && { head: stamp.head, dirty: stamp.dirty }, builtAt: new Date().toISOString(), ...g, allFiles: files };
     writeAtomic(graphFile, JSON.stringify(graph));
   }
   touch(cache);
   const eviction = evict(cache);
-  return { root, git, cache, graph, reused, eviction };
+  return { root, git, cache, graph, reused, factCache, eviction };
 }
 
 async function cmdExtract(args) {
-  const { root, cache, graph, reused, eviction } = await extract(args.repo ?? process.cwd());
+  const { root, cache, graph, reused, factCache, eviction } = await extract(args.repo ?? process.cwd());
   const modelFile = path.join(cache.dir, 'model.json');
   const externals = Object.entries(graph.externals).sort((a, b) => b[1].length - a[1].length).slice(0, 20).map(([k, v]) => `${k} (${v.length})`);
   const folders = {};
@@ -164,6 +219,7 @@ async function cmdExtract(args) {
   return {
     repo: root,
     reused,
+    factCache,
     sourceFiles: graph.files.length,
     langs: graph.langs,
     extractors: graph.extractors,

@@ -64,6 +64,43 @@ export function gitChanges(nameStatus, numstat, untracked = []) {
   return changes.sort((a, b) => a.path.localeCompare(b.path));
 }
 
+/**
+ * The files of a working tree, and the blob ids git already holds for those whose working copy
+ * matches the index, from `git ls-files -s -z` and `git status --porcelain -z --untracked-files=all`.
+ * Files deleted from the working tree are left out; untracked files come after the tracked ones.
+ * @param {string} stageZ
+ * @param {string} statusZ
+ * @returns {{files: string[], oids: Map<string, string>}}
+ */
+export function worktreeFiles(stageZ, statusZ) {
+  const untracked = [];
+  const gone = new Set();
+  const edited = new Set();
+  const fields = statusZ.split('\0');
+  for (let i = 0; i < fields.length; i++) {
+    const entry = fields[i];
+    if (entry.length < 4) continue;
+    const [x, y, p] = [entry[0], entry[1], entry.slice(3)];
+    // a rename or copy is followed by a field holding its source path
+    if ('RC'.includes(x) || 'RC'.includes(y)) i++;
+    if (x === '?') untracked.push(p);
+    else if (y !== ' ') {
+      edited.add(p);
+      if (y === 'D') gone.add(p);
+    }
+  }
+  const files = [];
+  const oids = new Map();
+  for (const line of stageZ.split('\0')) {
+    const m = /^\d+ ([0-9a-f]+) (\d)\t(.+)$/.exec(line);
+    if (!m || gone.has(m[3])) continue;
+    // a conflicted file has one line per stage, and no single blob
+    if (m[2] === '0' && !edited.has(m[3])) oids.set(m[3], m[1]);
+    if (files[files.length - 1] !== m[3]) files.push(m[3]);
+  }
+  return { files: [...files, ...untracked], oids };
+}
+
 const GH_STATUS = { added: 'A', removed: 'D', modified: 'M', renamed: 'R', copied: 'A', changed: 'M', unchanged: 'M' };
 
 /**

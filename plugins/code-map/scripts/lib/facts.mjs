@@ -61,6 +61,19 @@ function injectionMatches(query, root) {
  */
 
 /**
+ * Which extractor read each language: one name when every file agreed, 'mixed' otherwise.
+ * @param {Fact[]} facts
+ * @returns {Record<string, Extractor|'mixed'>} keyed in the order languages first appear
+ */
+export function extractorsOf(facts) {
+  const extractors = {};
+  for (const { lang, extractor } of facts) {
+    extractors[lang] = extractors[lang] && extractors[lang] !== extractor ? 'mixed' : extractor;
+  }
+  return extractors;
+}
+
+/**
  * Extract facts from source files.
  * @param {Array<{path: string, text: string}>} sources files code-map does not read are skipped
  * @param {{grammars?: import('./grammars.mjs').Grammars|null}} [opts]
@@ -68,7 +81,6 @@ function injectionMatches(query, root) {
  */
 export async function extractFacts(sources, { grammars = null } = {}) {
   const facts = [];
-  const extractors = {};
   const readable = (grammar) => Boolean(grammars && grammar && grammars.has(grammar));
 
   // embedded code is read with the host file's pack, since the host's resolver follows its imports
@@ -104,7 +116,6 @@ export async function extractFacts(sources, { grammars = null } = {}) {
       ? await readTree(grammar, text, packOf(lang) ?? {}, 0)
       : { imports: regexSpecs(lang, text), modules: [], uses: [], tags: [], defs: [], refs: [], binds: [] };
     const extractor = viaTree ? 'tree-sitter' : 'regex';
-    extractors[lang] = extractors[lang] && extractors[lang] !== extractor ? 'mixed' : extractor;
     const unique = (xs) => [...new Set(xs.filter(Boolean))];
     const fileTag = fileTagOf(path);
     facts.push({
@@ -117,5 +128,5 @@ export async function extractFacts(sources, { grammars = null } = {}) {
       binds: Object.fromEntries(read.binds),
     });
   }
-  return { facts, extractors };
+  return { facts, extractors: extractorsOf(facts) };
 }

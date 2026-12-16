@@ -31,7 +31,7 @@ node "$CM" detect     # git·gh·rg·codegraph·depcruise·fizz 유무, 캐시 �
 node "$CM" extract    # → <cache>/graph.json, 요약 JSON 출력
 ```
 
-extract 는 HEAD 가 같고 작업 트리가 깨끗하면 캐시를 재사용한다. 출력의 `folders`·`langs`·`topExternals`·`model` 경로가 다음 단계의 재료다. map·changes·focus 는 extract 를 스스로 부르므로 따로 돌릴 필요가 없다.
+extract 는 HEAD 가 같고 작업 트리가 깨끗하면 캐시를 재사용하고, 아니어도 내용이 그대로인 파일은 다시 파싱하지 않는다(`references/cache.md`). 출력의 `folders`·`langs`·`topExternals`·`model` 경로가 다음 단계의 재료다. map·changes·focus 는 extract 를 스스로 부르므로 따로 돌릴 필요가 없다.
 
 캐시는 `~/.claude/code-map/cache/<repo-key>/` 에 둔다. 상한은 기본 2G 이고 넘으면 오래 안 쓴 저장소부터 지운다. 이 정리로 model.json 이 지워졌으면 2단계를 다시 한다. 자세한 내용은 `references/cache.md`.
 
