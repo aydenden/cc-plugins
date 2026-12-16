@@ -433,10 +433,12 @@ async function main(argv) {
   }
 }
 
+// exitCode, not process.exit(): exiting while some tree-sitter grammars (css, objc, powershell,
+// angular) are loaded aborts Node on Windows with a libuv assertion
 main(process.argv.slice(2)).then(
-  (code) => process.exit(code),
+  (code) => { process.exitCode = code; },
   (err) => {
     process.stderr.write(`code-map: ${err.message}\n`);
-    process.exit(err instanceof UsageError || err instanceof RangeError ? 2 : 3);
+    process.exitCode = err instanceof UsageError || err instanceof RangeError ? 2 : 3;
   },
 );

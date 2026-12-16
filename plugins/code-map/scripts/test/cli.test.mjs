@@ -94,6 +94,14 @@ test('a dirty tree lists edited, renamed and untracked files, drops deleted ones
   assert.deepEqual(out.factCache, { parsed: 5, reused: 1 });
 });
 
+test('extract ends cleanly after reading a grammar whose wasm breaks a forced exit on Windows', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const repo = path.join(tmp, 'repo');
+  writeTree(repo, { 'web/site.css': "@import './base.css';\n", 'web/base.css': 'a { color: red; }\n' });
+  extractIn(repo, path.join(tmp, 'cache'));
+});
+
 test('outside git, an unchanged file is recognised by its content', (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
