@@ -42,7 +42,7 @@
 
 | 언어 | 읽음 | 못 읽음 |
 |---|---|---|
-| JS/TS | `import … from`, `export … from`, `import '…'`, `require()`, `import()` (상대경로 + 확장자·index·`.js→.ts`) | tsconfig `paths` 별칭, 템플릿 문자열 경로 |
+| JS/TS | `import … from`, `export … from`, `import '…'`, `require()`, `import()` (상대경로 + 확장자·index·`.js→.ts`), tsconfig/jsconfig `paths` 별칭(가장 가까운 상위 설정, 상대 `extends`), 워크스페이스 패키지(`package.json` `name` → `exports`·`main` 중 저장소에 있는 파일, 없으면 `src/index`) | 템플릿 문자열 경로, `/vite.svg` 같은 루트 절대 경로(정적 자원이라 무시), 패키지 이름 `extends` |
 | Python | `from x import y`, `import x` (루트·`src/`·같은 폴더 기준) | `importlib` 동적 로드, 네임스페이스 패키지 일부 |
 | Go | `go.mod` 모듈 안 import → 그 패키지의 모든 비테스트 파일 | build tag 로 갈리는 파일 |
 | Java/Kotlin | `import a.b.C`, `a.b.*`, `import static` | 같은 패키지 안 암묵 참조 |

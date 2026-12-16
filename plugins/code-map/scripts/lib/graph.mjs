@@ -4,7 +4,7 @@
  *
  * The regex extractor is the fallback for languages tree-sitter cannot read in this install
  * (facts.mjs decides). Module-level edges are right for the common cases, and what regex cannot
- * see (dynamic imports, macro-made modules, path aliases) is missed rather than guessed. Callers
+ * see (dynamic imports, macro-made modules) is missed rather than guessed. Callers
  * report that limit to the reader.
  */
 
@@ -64,9 +64,107 @@ export function specsOf(lang, text) {
 }
 
 /**
+ * Parse JSON as tsconfig writes it: comments and trailing commas allowed.
+ * @returns {any} null when the text is not JSON even so
+ */
+function parseJsonc(text) {
+  let out = '';
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '"') {
+      const end = /"(?:[^"\\]|\\.)*"/y;
+      end.lastIndex = i;
+      const m = end.exec(text);
+      if (!m) return null;
+      out += m[0];
+      i += m[0].length - 1;
+    } else if (c === '/' && text[i + 1] === '/') {
+      while (i < text.length && text[i] !== '\n') i++;
+      out += '\n';
+    } else if (c === '/' && text[i + 1] === '*') {
+      const close = text.indexOf('*/', i + 2);
+      if (close < 0) return null;
+      i = close + 1;
+    } else out += c;
+  }
+  try {
+    return JSON.parse(out.replace(/,(\s*[}\]])/g, '$1'));
+  } catch {
+    return null;
+  }
+}
+
+const dirOf = (p) => (path.posix.dirname(p) === '.' ? '' : path.posix.dirname(p));
+
+/** Workspace package name → its folder and the manifest fields that point at its entry. */
+function workspacePackages(manifests) {
+  const out = new Map();
+  for (const [p, text] of Object.entries(manifests)) {
+    if (path.posix.basename(p) !== 'package.json') continue;
+    const json = parseJsonc(text);
+    if (typeof json?.name !== 'string' || !json.name) continue;
+    out.set(json.name, { dir: dirOf(p), exports: json.exports, main: [json.source, json.module, json.main].filter((m) => typeof m === 'string') });
+  }
+  return out;
+}
+
+const TS_CONFIG = /^(ts|js)config(\..+)?\.json$/;
+
+/**
+ * Path-alias scopes from tsconfig/jsconfig files, deepest folder first. A config without its own
+ * `paths` takes them from a repo config it `extends`; the targets are relative to the folder of
+ * the config that wrote them, or to its baseUrl.
+ * @returns {Array<{dir: string, rules: Array<{pre: string, post: string, star: boolean, targets: string[]}>}>}
+ */
+function aliasScopes(manifests) {
+  const configs = new Map(Object.entries(manifests)
+    .filter(([p]) => TS_CONFIG.test(path.posix.basename(p)))
+    .map(([p, text]) => [p, parseJsonc(text)]));
+  const effective = (p, seen) => {
+    const cfg = configs.get(p);
+    if (!cfg || seen.has(p)) return null;
+    seen.add(p);
+    const own = cfg.compilerOptions?.paths;
+    if (own && typeof own === 'object') return { paths: own, base: path.posix.join(dirOf(p), cfg.compilerOptions.baseUrl ?? '.') };
+    for (const ext of [cfg.extends].flat().filter((e) => typeof e === 'string' && e.startsWith('.'))) {
+      const target = norm(path.posix.join(dirOf(p), ext));
+      const found = effective(target.endsWith('.json') ? target : `${target}.json`, seen);
+      if (found) return found;
+    }
+    return null;
+  };
+  const byDir = new Map();
+  for (const p of configs.keys()) {
+    const found = effective(p, new Set());
+    if (!found) continue;
+    const rules = Object.entries(found.paths).map(([key, targets]) => {
+      const star = key.indexOf('*');
+      return {
+        pre: star < 0 ? key : key.slice(0, star),
+        post: star < 0 ? '' : key.slice(star + 1),
+        star: star >= 0,
+        targets: [targets].flat().filter((t) => typeof t === 'string').map((t) => path.posix.join(found.base, t)),
+      };
+    });
+    byDir.set(dirOf(p), [...(byDir.get(dirOf(p)) ?? []), ...rules]);
+  }
+  return [...byDir].map(([dir, rules]) => ({ dir, rules: rules.sort((a, b) => b.pre.length - a.pre.length) }))
+    .sort((a, b) => b.dir.length - a.dir.length);
+}
+
+/**
+ * Whether resolution needs a file's text: go.mod, package.json, tsconfig/jsconfig.
+ * @param {string} file repo-relative
+ */
+export function isManifest(file) {
+  const base = path.posix.basename(file);
+  return base === 'go.mod' || base === 'package.json' || TS_CONFIG.test(base);
+}
+
+/**
  * Per-repo lookup tables that resolution needs. Built once from the file list.
  * @param {string[]} files repo-relative, '/'-separated
- * @param {Record<string, string>} [manifests] repo-relative path → text, for go.mod files
+ * @param {Record<string, string>} [manifests] repo-relative path → text, for go.mod, package.json and tsconfig/jsconfig files
  */
 export function makeContext(files, manifests = {}) {
   const goModules = Object.entries(manifests)
@@ -81,7 +179,7 @@ export function makeContext(files, manifests = {}) {
     byDir.get(d).push(f);
   }
   const cargoDirs = files.filter((f) => path.posix.basename(f) === 'Cargo.toml').map((f) => path.posix.dirname(f));
-  return { set: new Set(files), files, byDir, goModules, cargoDirs };
+  return { set: new Set(files), files, byDir, goModules, cargoDirs, packages: workspacePackages(manifests), aliases: aliasScopes(manifests) };
 }
 
 const norm = (p) => path.posix.normalize(p).replace(/^\.\//, '');
@@ -90,20 +188,95 @@ function firstExisting(ctx, candidates) {
   return candidates.map(norm).find((c) => ctx.set.has(c)) ?? null;
 }
 
-function jsTargets(from, spec, ctx) {
-  if (!spec.startsWith('.')) {
-    if (spec.startsWith('node:')) return { external: 'node' };
-    const parts = spec.split('/');
-    return { external: spec.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0] };
-  }
-  const base = path.posix.join(path.posix.dirname(from), spec);
+/** The repo file a JS path names, tried as written, with each extension, .js→.ts, and as a folder index. */
+function jsFile(ctx, base) {
   const stem = base.replace(/\.(m|c)?js$/, '');
-  const hit = firstExisting(ctx, [
+  return firstExisting(ctx, [
     base,
     ...JS_EXTS.map((e) => base + e),
     ...JS_EXTS.map((e) => stem + e),
     ...JS_EXTS.map((e) => `${base}/index${e}`),
   ]);
+}
+
+/** Every path an `exports` entry offers for one subpath, in written order, across all conditions. */
+function exportTargets(exports, sub) {
+  const key = sub ? `./${sub}` : '.';
+  const map = typeof exports === 'object' && exports && !Array.isArray(exports) && Object.keys(exports).some((k) => k.startsWith('.'))
+    ? exports
+    : { '.': exports };
+  const strings = (v, star) => {
+    if (typeof v === 'string') return [star === undefined ? v : v.replaceAll('*', star)];
+    if (Array.isArray(v)) return v.flatMap((x) => strings(x, star));
+    if (v && typeof v === 'object') return Object.values(v).flatMap((x) => strings(x, star));
+    return [];
+  };
+  if (Object.hasOwn(map, key)) return strings(map[key]);
+  for (const [k, v] of Object.entries(map)) {
+    const star = k.indexOf('*');
+    if (star < 0) continue;
+    const [pre, post] = [k.slice(0, star), k.slice(star + 1)];
+    if (key.startsWith(pre) && key.endsWith(post) && key.length >= pre.length + post.length) {
+      return strings(v, key.slice(pre.length, key.length - post.length));
+    }
+  }
+  return [];
+}
+
+/**
+ * A workspace package's source file for a subpath. Published entries usually point at a build
+ * folder the repo does not hold, so each written target is kept only if it exists, then the
+ * src/ convention is tried.
+ */
+function workspaceFile(ctx, pkg, sub) {
+  const written = [...exportTargets(pkg.exports, sub), ...(sub ? [] : pkg.main)];
+  for (const t of written) {
+    const hit = jsFile(ctx, path.posix.join(pkg.dir, t));
+    if (hit) return hit;
+  }
+  const conventional = sub ? [sub, `src/${sub}`] : ['src/index', 'index'];
+  for (const t of conventional) {
+    const hit = jsFile(ctx, path.posix.join(pkg.dir, t));
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/**
+ * The repo file a path alias names, under the nearest config scope above the file. An alias that
+ * finds no file falls through, as TypeScript falls back to node_modules.
+ */
+function aliasFile(ctx, from, spec) {
+  const scope = (ctx.aliases ?? []).find((s) => s.dir === '' || from.startsWith(`${s.dir}/`));
+  for (const r of scope?.rules ?? []) {
+    const fits = r.star
+      ? spec.startsWith(r.pre) && spec.endsWith(r.post) && spec.length >= r.pre.length + r.post.length
+      : spec === r.pre;
+    if (!fits) continue;
+    const star = r.star ? spec.slice(r.pre.length, spec.length - r.post.length) : '';
+    for (const t of r.targets) {
+      const hit = jsFile(ctx, r.star ? t.replace('*', star) : t);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+function jsTargets(from, spec, ctx) {
+  // '/vite.svg' is a URL the dev server serves from its public folder, not a module or a package
+  if (!spec || spec.startsWith('/')) return null;
+  if (!spec.startsWith('.')) {
+    if (spec.startsWith('node:')) return { external: 'node' };
+    const aliased = aliasFile(ctx, from, spec);
+    if (aliased) return { files: [aliased] };
+    const parts = spec.split('/');
+    const name = spec.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0];
+    const pkg = ctx.packages?.get(name);
+    if (!pkg) return { external: name };
+    const hit = workspaceFile(ctx, pkg, spec.slice(name.length + 1));
+    return hit ? { files: [hit] } : null;
+  }
+  const hit = jsFile(ctx, path.posix.join(path.posix.dirname(from), spec));
   return hit ? { files: [hit] } : null;
 }
 

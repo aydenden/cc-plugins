@@ -60,6 +60,53 @@ test('🚨 Python "from pkg import Name" on a local package is not reported as a
   assert.deepEqual(resolve('py', 'app/views.py', 'requests', ctx), { external: 'requests' });
 });
 
+test('JS workspace packages resolve to their source by exports, then main, then src/index', () => {
+  const files = [
+    'packages/common/package.json', 'packages/common/src/index.ts', 'packages/common/src/utils.ts',
+    'packages/plain/package.json', 'packages/plain/src/index.ts', 'packages/plain/src/deep/x.tsx',
+    'packages/app/src/main.ts',
+  ];
+  const ctx = ctxOf(files, {
+    'packages/common/package.json': JSON.stringify({
+      name: '@ex/common',
+      main: './dist/prod/index.js',
+      exports: {
+        '.': { source: './src/index.ts', default: './dist/prod/index.js' },
+        './*': { source: './src/*.js', default: './dist/prod/index.js' },
+      },
+    }),
+    'packages/plain/package.json': '{ "name": "plain", "main": "./dist/index.js" }',
+    'package.json': '{ not json',
+  });
+  const from = 'packages/app/src/main.ts';
+  assert.deepEqual(resolve('js', from, '@ex/common', ctx), { files: ['packages/common/src/index.ts'] });
+  assert.deepEqual(resolve('js', from, '@ex/common/utils', ctx), { files: ['packages/common/src/utils.ts'] });
+  assert.deepEqual(resolve('js', from, 'plain', ctx), { files: ['packages/plain/src/index.ts'] });
+  assert.deepEqual(resolve('js', from, 'plain/deep/x', ctx), { files: ['packages/plain/src/deep/x.tsx'] });
+  assert.equal(resolve('js', from, '@ex/common/missing', ctx), null);
+  assert.deepEqual(resolve('js', from, '@ex/other', ctx), { external: '@ex/other' });
+});
+
+test('JS path aliases resolve by the nearest tsconfig/jsconfig above the file, through extends', () => {
+  const files = [
+    'apps/www/tsconfig.json', 'apps/www/app/page.tsx', 'apps/www/components/ui/button.tsx', 'apps/www/lib/utils.ts',
+    'tsconfig.base.json', 'packages/ui/jsconfig.json', 'packages/ui/src/x.ts', 'packages/ui/src/y.ts',
+  ];
+  const ctx = ctxOf(files, {
+    'apps/www/tsconfig.json': `{
+      // shadcn-style alias; "@/*" holds a slash-star that is not a comment
+      "compilerOptions": { "baseUrl": ".", "paths": { "@/*": ["./*"], "@/lib": ["./lib/utils.ts"], }, },
+    }`,
+    'tsconfig.base.json': '{ "compilerOptions": { "paths": { "#ui/*": ["packages/ui/src/*"] } } }',
+    'packages/ui/jsconfig.json': '{ "extends": "../../tsconfig.base.json" }',
+  });
+  const page = 'apps/www/app/page.tsx';
+  assert.deepEqual(resolve('js', page, '@/components/ui/button', ctx), { files: ['apps/www/components/ui/button.tsx'] });
+  assert.deepEqual(resolve('js', page, '@/lib', ctx), { files: ['apps/www/lib/utils.ts'] });
+  assert.deepEqual(resolve('js', 'packages/ui/src/y.ts', '#ui/x', ctx), { files: ['packages/ui/src/x.ts'] });
+  assert.deepEqual(resolve('js', 'packages/ui/src/y.ts', '@/components/ui/button', ctx), { external: '@/components' });
+});
+
 test('Go imports inside the module link to every non-test file of the package; the standard library is dropped', () => {
   const ctx = ctxOf(['go.mod', 'pkg/util/a.go', 'pkg/util/b.go', 'pkg/util/a_test.go', 'cmd/main.go'], { 'go.mod': 'module example.com/m\n' });
   assert.deepEqual(resolve('go', 'cmd/main.go', 'example.com/m/pkg/util', ctx), { files: ['pkg/util/a.go', 'pkg/util/b.go'] });
@@ -103,6 +150,13 @@ test('the graph has unique file edges, no self edges, and outside packages with 
   assert.deepEqual(g.edges, [{ from: 'a.ts', to: 'b.ts', kind: 'import' }, { from: 'b.ts', to: 'a.ts', kind: 'import' }]);
   assert.deepEqual(g.externals, { lodash: ['a.ts'] });
   assert.deepEqual(g.langs, { js: 2 });
+});
+
+test('🚨 root-absolute and empty JS specifiers make no edge and no outside package, and do not stop the graph', async () => {
+  const sources = [{ path: 'src/main.tsx', text: "import logo from '/vite.svg';\nimport x from '';\nimport b from './b';" }];
+  const g = buildGraph(await extractFacts(sources), ctxOf(['src/main.tsx', 'src/b.ts']));
+  assert.deepEqual(g.edges, [{ from: 'src/main.tsx', to: 'src/b.ts', kind: 'import' }]);
+  assert.deepEqual(g.externals, {});
 });
 
 test('the graph records which extractor read each language', async () => {
