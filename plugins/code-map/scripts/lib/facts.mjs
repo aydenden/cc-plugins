@@ -8,7 +8,10 @@
  */
 
 import { specsOf as regexSpecs } from './graph.mjs';
-import { grammarOf, langOf, packOf } from './packs.mjs';
+import { fileTagOf, grammarOf, langOf, packOf } from './packs.mjs';
+
+// a template inside a script inside a component is as deep as real files go
+const MAX_EMBED_DEPTH = 3;
 
 /**
  * @typedef {'tree-sitter'|'regex'} Extractor
@@ -18,20 +21,29 @@ import { grammarOf, langOf, packOf } from './packs.mjs';
  * @property {Extractor} extractor
  * @property {string[]} imports specifiers, unique, in source order
  * @property {string[]} modules module, namespace or package names the file declares
+ * @property {string[]} uses tag names of the components its templates render, unique, in source order
+ * @property {string[]} tags tag names by which templates render the components this file defines
  */
 
 /**
- * Turn query matches into specifiers and declared modules by the capture rules in packs.mjs.
+ * Turn query matches into specifiers, declared modules and component tags by the capture rules in packs.mjs.
  * @param {import('web-tree-sitter').QueryMatch[]} matches
  * @param {string} sep
  * @param {{keepQuotes?: boolean}} [opts] keepQuotes for packs whose resolver reads the delimiters
- * @returns {{imports: string[], modules: string[]}}
+ * @returns {{imports: string[], modules: string[], uses: string[], tags: string[]}}
  */
 export function readMatches(matches, sep = '.', { keepQuotes = false } = {}) {
   // some grammars have no content node inside a string, so the capture carries its quotes
   const text = keepQuotes ? (c) => c.node.text : (c) => c.node.text.replace(/^(["'`])(.*)\1$/s, '$2');
-  const modules = matches.flatMap((m) => m.captures.filter((c) => c.name === 'module').map(text));
-  return { imports: specsOf(matches, sep, text), modules: [...new Set(modules)] };
+  const named = (name) => matches.flatMap((m) => m.captures.filter((c) => c.name === name))
+    .sort((a, b) => a.node.startIndex - b.node.startIndex).map(text);
+  const tags = named('tag').flatMap((list) => list.split(',').map((s) => s.trim()).filter((s) => /^[a-zA-Z][\w-]*$/.test(s)));
+  return {
+    imports: specsOf(matches, sep, text),
+    modules: [...new Set(named('module'))],
+    uses: [...new Set(named('use'))],
+    tags: [...new Set(tags)],
+  };
 }
 
 function specsOf(matches, sep, text) {
@@ -58,6 +70,32 @@ function specsOf(matches, sep, text) {
 }
 
 /**
+ * Embedded code to re-parse, by the `@embed.<grammar>` rule in packs.mjs.
+ * @param {import('web-tree-sitter').QueryMatch[]} matches
+ * @returns {Array<{grammar: string, text: string}>} in source order
+ */
+export function embedsOf(matches) {
+  const byNode = new Map();
+  for (const m of matches) {
+    for (const c of m.captures) {
+      if (!c.name.startsWith('embed.')) continue;
+      const prev = byNode.get(c.node.id);
+      if (!prev || prev.pattern <= m.patternIndex) byNode.set(c.node.id, { node: c.node, pattern: m.patternIndex, grammar: c.name.slice('embed.'.length) });
+    }
+  }
+  // outermost first at each start, so a node ending before the last kept end lies inside it
+  const sorted = [...byNode.values()].sort((a, b) => a.node.startIndex - b.node.startIndex || b.node.endIndex - a.node.endIndex);
+  const outer = [];
+  let end = -1;
+  for (const e of sorted) {
+    if (e.node.endIndex <= end) continue;
+    outer.push({ grammar: e.grammar, text: e.node.text });
+    end = e.node.endIndex;
+  }
+  return outer;
+}
+
+/**
  * Extract facts from source files.
  * @param {Array<{path: string, text: string}>} sources files code-map does not read are skipped
  * @param {{grammars?: import('./grammars.mjs').Grammars|null, queries?: Record<string, string>}} [opts]
@@ -67,24 +105,44 @@ export async function extractFacts(sources, { grammars = null, queries = {} } = 
   const facts = [];
   const extractors = {};
   const compiled = new Map();
+  const readable = (grammar) => Boolean(grammars && grammar && queries[grammar] && grammars.has(grammar));
+
+  // embedded code is read with the host file's pack, since the host's resolver follows its imports
+  async function readTree(grammar, text, pack, depth) {
+    if (!compiled.has(grammar)) compiled.set(grammar, await grammars.query(grammar, queries[grammar]));
+    const tree = await grammars.parse(grammar, text);
+    const matches = compiled.get(grammar).matches(tree.rootNode);
+    const read = readMatches(matches, pack?.sep, { keepQuotes: pack?.keepQuotes });
+    const embeds = depth < MAX_EMBED_DEPTH ? embedsOf(matches) : [];
+    tree.delete();
+    for (const e of embeds) {
+      if (!readable(e.grammar)) continue;
+      const inner = await readTree(e.grammar, e.text, pack, depth + 1);
+      for (const key of Object.keys(read)) read[key].push(...inner[key]);
+    }
+    return read;
+  }
+
   for (const { path, text } of sources) {
     const lang = langOf(path);
     if (!lang) continue;
     const grammar = grammarOf(path);
-    const viaTree = Boolean(grammars && grammar && queries[grammar] && grammars.has(grammar));
+    const viaTree = readable(grammar);
     let read;
     if (viaTree) {
-      if (!compiled.has(grammar)) compiled.set(grammar, await grammars.query(grammar, queries[grammar]));
-      const tree = await grammars.parse(grammar, text);
-      const pack = packOf(lang);
-      read = readMatches(compiled.get(grammar).matches(tree.rootNode), pack?.sep, { keepQuotes: pack?.keepQuotes });
-      tree.delete();
+      read = await readTree(grammar, text, packOf(lang), 0);
     } else {
-      read = { imports: regexSpecs(lang, text), modules: [] };
+      read = { imports: regexSpecs(lang, text), modules: [], uses: [], tags: [] };
     }
     const extractor = viaTree ? 'tree-sitter' : 'regex';
     extractors[lang] = extractors[lang] && extractors[lang] !== extractor ? 'mixed' : extractor;
-    facts.push({ path, lang, extractor, imports: [...new Set(read.imports)], modules: read.modules });
+    const unique = (xs) => [...new Set(xs)];
+    const fileTag = fileTagOf(path);
+    facts.push({
+      path, lang, extractor,
+      imports: unique(read.imports), modules: unique(read.modules), uses: unique(read.uses),
+      tags: unique(fileTag ? [fileTag, ...read.tags] : read.tags),
+    });
   }
   return { facts, extractors };
 }

@@ -17,7 +17,7 @@ export { langOf } from './packs.mjs';
 
 /** @typedef {string} Lang a language id from packs.mjs */
 
-const JS_EXTS = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts', '.vue', '.svelte'];
+const JS_EXTS = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts', '.vue', '.svelte', '.astro'];
 const C_ROOTS = ['', 'include', 'src'];
 const RUST_ROOTS = new Set(['crate', 'self', 'super', 'std', 'core', 'alloc']);
 
@@ -249,17 +249,62 @@ function moduleIndex(facts) {
   return byLang;
 }
 
+// <user-list> renders UserList, so case and dashes do not tell tags apart
+const tagKey = (tag) => tag.toLowerCase().replace(/[-_]/g, '');
+
+/** Component tag key → defining files, from the facts' `tags`. */
+function tagIndex(facts) {
+  const index = new Map();
+  for (const { path: file, tags = [] } of facts) {
+    for (const t of tags) {
+      const k = tagKey(t);
+      if (!index.has(k)) index.set(k, []);
+      index.get(k).includes(file) || index.get(k).push(file);
+    }
+  }
+  return index;
+}
+
+const sharedDepth = (a, b) => {
+  const x = path.posix.dirname(a).split('/');
+  const y = path.posix.dirname(b).split('/');
+  let n = 0;
+  while (n < x.length && x[n] === y[n]) n++;
+  return n;
+};
+
 /**
- * Build the file-level import graph from extracted facts.
+ * Files a used tag renders: of same-named components, the one the file imports, else the nearest by folder.
+ * @returns {string[]} empty when no component has the name, or the one the file imports already has an edge
+ */
+function templateTargets(from, tag, index, imported) {
+  const candidates = (index.get(tagKey(tag)) ?? []).filter((f) => f !== from);
+  if (!candidates.length || candidates.some((f) => imported.has(f))) return [];
+  const depths = candidates.map((f) => sharedDepth(from, f));
+  const best = Math.max(...depths);
+  return candidates.filter((_, i) => depths[i] === best);
+}
+
+/**
+ * Build the file-level graph from extracted facts: import edges, and template edges from a used
+ * component tag to the file that defines it where no import already joins the two.
  * @param {{facts: import('./facts.mjs').Fact[], extractors: Record<string, string>}} extraction from extractFacts()
  * @param {ReturnType<typeof makeContext>} ctx
- * @returns {{files: string[], edges: Array<{from: string, to: string}>, externals: Record<string, string[]>, langs: Record<string, number>, extractors: Record<string, string>}}
+ * @returns {{files: string[], edges: Array<{from: string, to: string, kind: 'import'|'template'}>, externals: Record<string, string[]>, langs: Record<string, number>, extractors: Record<string, string>}}
  */
 export function buildGraph({ facts, extractors }, ctx) {
   const edges = new Map();
   const externals = {};
   const langs = {};
   const modules = moduleIndex(facts);
+  const tags = tagIndex(facts);
+  const targetsOf = new Map();
+  const add = (from, to, kind) => {
+    if (to === from || edges.has(`${from}\0${to}`)) return;
+    edges.set(`${from}\0${to}`, { from, to, kind });
+    if (!targetsOf.has(from)) targetsOf.set(from, new Set());
+    targetsOf.get(from).add(to);
+  };
   for (const { path: from, lang, imports } of facts) {
     langs[lang] = (langs[lang] ?? 0) + 1;
     const langCtx = { ...ctx, modules: modules.get(lang) };
@@ -270,8 +315,12 @@ export function buildGraph({ facts, extractors }, ctx) {
         (externals[r.external] ??= []).includes(from) || externals[r.external].push(from);
         continue;
       }
-      for (const to of r.files) if (to !== from) edges.set(`${from}\0${to}`, { from, to });
+      for (const to of r.files) add(from, to, 'import');
     }
+  }
+  for (const { path: from, uses = [] } of facts) {
+    const imported = new Set(targetsOf.get(from));
+    for (const tag of uses) for (const to of templateTargets(from, tag, tags, imported)) add(from, to, 'template');
   }
   return { files: facts.map((f) => f.path), edges: [...edges.values()], externals, langs, extractors };
 }

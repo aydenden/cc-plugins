@@ -14,3 +14,23 @@
 (call_expression
   function: (import)
   arguments: (arguments . (string (string_fragment) @import)))
+
+; Angular @Component({ selector, templateUrl, template }) — a @Directive's selector names no element
+((decorator
+  (call_expression
+    function: (identifier) @_d
+    arguments: (arguments (object (pair key: (property_identifier) @_k value: (string (string_fragment) @tag))))))
+  (#eq? @_d "Component")
+  (#eq? @_k "selector"))
+((decorator
+  (call_expression
+    function: (identifier) @_d
+    arguments: (arguments (object (pair key: (property_identifier) @_k value: (string (string_fragment) @import))))))
+  (#eq? @_d "Component")
+  (#eq? @_k "templateUrl"))
+((decorator
+  (call_expression
+    function: (identifier) @_d
+    arguments: (arguments (object (pair key: (property_identifier) @_k value: [(template_string) (string)] @embed.angular)))))
+  (#eq? @_d "Component")
+  (#eq? @_k "template"))

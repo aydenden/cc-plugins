@@ -101,6 +101,6 @@ test('the graph links namespace imports through modules the facts declare', () =
     { path: 'Web/Api.cs', lang: 'cs', extractor: 'tree-sitter', imports: ['Acme.Core', 'Newtonsoft.Json'], modules: ['Acme.Web'] },
   ];
   const g = buildGraph({ facts, extractors: { cs: 'tree-sitter' } }, makeContext(facts.map((f) => f.path)));
-  assert.deepEqual(g.edges, [{ from: 'Web/Api.cs', to: 'Core/Invoice.cs' }]);
+  assert.deepEqual(g.edges, [{ from: 'Web/Api.cs', to: 'Core/Invoice.cs', kind: 'import' }]);
   assert.deepEqual(g.externals, { Newtonsoft: ['Web/Api.cs'] });
 });

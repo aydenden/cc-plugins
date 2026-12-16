@@ -21,8 +21,8 @@ const queries = { typescript: '(import_statement source: (string (string_fragmen
 test('without grammars every language is read by regex', async () => {
   const { facts, extractors } = await extractFacts(sources, { queries });
   assert.deepEqual(facts, [
-    { path: 'src/a.ts', lang: 'js', extractor: 'regex', imports: ['./b', 'c-lib'], modules: [] },
-    { path: 'pkg/m.py', lang: 'py', extractor: 'regex', imports: ['os'], modules: [] },
+    { path: 'src/a.ts', lang: 'js', extractor: 'regex', imports: ['./b', 'c-lib'], modules: [], uses: [], tags: [] },
+    { path: 'pkg/m.py', lang: 'py', extractor: 'regex', imports: ['os'], modules: [], uses: [], tags: [] },
   ]);
   assert.deepEqual(extractors, { js: 'regex', py: 'regex' });
 });
@@ -36,7 +36,7 @@ test('grammars alone do not switch a grammar that has no query', async () => {
 test('a grammar with a query is read by tree-sitter', needsInstall, async () => {
   const grammars = await openGrammars(installed);
   const { facts, extractors } = await extractFacts(sources, { grammars, queries });
-  assert.deepEqual(facts[0], { path: 'src/a.ts', lang: 'js', extractor: 'tree-sitter', imports: ['./b'], modules: [] });
+  assert.deepEqual(facts[0], { path: 'src/a.ts', lang: 'js', extractor: 'tree-sitter', imports: ['./b'], modules: [], uses: [], tags: [] });
   assert.deepEqual(extractors, { js: 'tree-sitter', py: 'regex' });
 });
 

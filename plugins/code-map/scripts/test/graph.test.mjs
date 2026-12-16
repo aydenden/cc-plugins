@@ -100,7 +100,7 @@ test('the graph has unique file edges, no self edges, and outside packages with 
     { path: 'b.ts', text: "import a from './a';\nimport self from './b';" },
   ];
   const g = buildGraph(await extractFacts(sources), ctxOf(['a.ts', 'b.ts']));
-  assert.deepEqual(g.edges, [{ from: 'a.ts', to: 'b.ts' }, { from: 'b.ts', to: 'a.ts' }]);
+  assert.deepEqual(g.edges, [{ from: 'a.ts', to: 'b.ts', kind: 'import' }, { from: 'b.ts', to: 'a.ts', kind: 'import' }]);
   assert.deepEqual(g.externals, { lodash: ['a.ts'] });
   assert.deepEqual(g.langs, { js: 2 });
 });

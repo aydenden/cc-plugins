@@ -12,13 +12,19 @@
  * - `@exclude`         drops a match whose `@import` covers this node and has no `@import.member`
  *                      (TypeScript `import type`; the package prefix of a Scala wildcard import)
  * - `@module`          a module, namespace or package name the file declares
+ * - `@use`            an element a template renders, by its tag name (`<app-card>`, `<UserCard>`)
+ * - `@tag`            a CSS selector list whose bare element names the file defines as components
+ *                      (Angular `selector:`); a single-file component is also named by its file
+ * - `@embed.<grammar>` code of another language inside the file (a component's `<script>`), parsed
+ *                      again by that grammar and its query; what it yields belongs to the host file.
+ *                      On one node a later pattern wins; an embed inside another embed is skipped
  * Captures starting with `_` are helpers for predicates and are ignored.
  */
 
 import path from 'node:path';
 
 /** Capture name roots a query may use. */
-export const CAPTURES = ['import', 'exclude', 'module'];
+export const CAPTURES = ['import', 'exclude', 'module', 'use', 'tag', 'embed'];
 
 /**
  * @typedef {object} LangPack
@@ -36,7 +42,7 @@ export const PACKS = [
     exts: {
       '.ts': 'typescript', '.mts': 'typescript', '.cts': 'typescript', '.tsx': 'tsx',
       '.js': 'javascript', '.jsx': 'javascript', '.mjs': 'javascript', '.cjs': 'javascript',
-      '.vue': null, '.svelte': null,
+      '.vue': 'vue', '.svelte': 'svelte', '.astro': 'astro',
     },
   },
   { lang: 'py', exts: { '.py': 'python' }, sep: '.' },
@@ -53,7 +59,12 @@ export const PACKS = [
   { lang: 'rust', exts: { '.rs': 'rust' }, sep: '::' },
   { lang: 'dart', exts: { '.dart': 'dart' } },
   { lang: 'swift', exts: { '.swift': 'swift' } },
-  { lang: 'cs', exts: { '.cs': 'c_sharp' }, sep: '.', resolve: { sep: '.', exts: ['.cs'], index: true, std: ['System'] } },
+  {
+    lang: 'cs',
+    exts: { '.cs': 'c_sharp', '.razor': 'razor', '.cshtml': 'razor' },
+    sep: '.',
+    resolve: { sep: '.', exts: ['.cs'], index: true, std: ['System'] },
+  },
   { lang: 'scala', exts: { '.scala': 'scala', '.sc': 'scala' }, sep: '.', resolve: { sep: '.', exts: ['.scala'], index: true, std: ['scala', 'java', 'javax'] } },
   { lang: 'groovy', exts: { '.groovy': 'groovy', '.gradle': 'groovy' }, sep: '.', resolve: { sep: '.', exts: ['.groovy', '.java'], index: true, std: ['java', 'javax', 'groovy'] } },
   { lang: 'php', exts: { '.php': 'php' }, sep: '\\', resolve: { sep: '\\', exts: ['.php'], index: true } },
@@ -117,6 +128,8 @@ export const PACKS = [
     resolve: { exts: ['.ps1', '.psm1'], std: ['Microsoft'], rewrite: [['^path:\\$PSScriptRoot', 'path:.'], ['\\\\', '/']] },
   },
   { lang: 'css', exts: { '.css': 'css' }, resolve: { exts: [], external: false } },
+  // Angular's template grammar is a superset of HTML, so every page is read the same way
+  { lang: 'html', exts: { '.html': 'angular', '.htm': 'angular' } },
   { lang: 'solidity', exts: { '.sol': 'solidity' }, resolve: { exts: [] } },
   { lang: 'proto', exts: { '.proto': 'proto' }, resolve: { exts: [], std: ['google'] } },
 ];
@@ -141,6 +154,19 @@ export function langOf(file) {
  */
 export function grammarOf(file) {
   return entryOf(file)?.grammar ?? null;
+}
+
+// a file of one of these is one component, and templates name it by the file's base name
+const COMPONENT_FILE_EXTS = new Set(['.vue', '.svelte', '.astro', '.razor']);
+
+/**
+ * The component tag a file defines by its name alone, or null.
+ * @param {string} file
+ * @returns {string|null}
+ */
+export function fileTagOf(file) {
+  const ext = path.extname(file);
+  return COMPONENT_FILE_EXTS.has(ext.toLowerCase()) ? path.basename(file, ext) : null;
 }
 
 /**
