@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import test from 'node:test';
 
 import { cacheSettings, isInside, parseSize, planEviction } from '../lib/cache-policy.mjs';
@@ -20,12 +21,16 @@ test('🚨 a malformed or zero size throws instead of falling back', () => {
 
 // --- cacheSettings ---
 
+// joined paths use the platform separator; compare them in '/' form so the test runs on Windows too
+const slashed = (p) => p.split(path.sep).join('/');
+
 test('the cache defaults to the Claude config folder with a 2G cap', () => {
-  assert.deepEqual(cacheSettings({}, '/home/u'), { root: '/home/u/.claude/code-map/cache', maxBytes: 2 * 1024 ** 3 });
+  const s = cacheSettings({}, '/home/u');
+  assert.deepEqual({ ...s, root: slashed(s.root) }, { root: '/home/u/.claude/code-map/cache', maxBytes: 2 * 1024 ** 3 });
 });
 
 test('CLAUDE_CONFIG_DIR moves the default, CODE_MAP_CACHE_DIR overrides it, CODE_MAP_CACHE_MAX sets the cap', () => {
-  assert.equal(cacheSettings({ CLAUDE_CONFIG_DIR: '/cfg' }, '/home/u').root, '/cfg/code-map/cache');
+  assert.equal(slashed(cacheSettings({ CLAUDE_CONFIG_DIR: '/cfg' }, '/home/u').root), '/cfg/code-map/cache');
   const s = cacheSettings({ CLAUDE_CONFIG_DIR: '/cfg', CODE_MAP_CACHE_DIR: '/tmp/cm', CODE_MAP_CACHE_MAX: '300M' }, '/home/u');
   assert.deepEqual(s, { root: '/tmp/cm', maxBytes: 300 * 1024 ** 2 });
 });
