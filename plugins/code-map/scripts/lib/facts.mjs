@@ -8,12 +8,42 @@
 
 import { specsOf as regexSpecs } from './graph.mjs';
 import { fileTagOf, grammarOf, langOf, packOf } from './packs.mjs';
-import { injectedCode, readSyntax } from './syntax.mjs';
+import { idleInjectionPatterns, injectedCode, patternRoot, readSyntax } from './syntax.mjs';
 
 // a template inside a script inside a component is as deep as real files go
 const MAX_EMBED_DEPTH = 3;
 // embedded code worth a second parse; an injected regex, comment or markdown carries no imports
 const EMBEDDED_CODE = new Set(['javascript', 'typescript', 'tsx', 'python', 'c_sharp', 'css', 'php', 'ruby', 'lua', 'bash', 'angular']);
+
+/**
+ * Where an injections query is worth running, decided once per query (the grammar's shared one):
+ * patterns yielding no embedded code are turned off; when every pattern left is rooted at a named
+ * node type, only nodes of those types are searched, otherwise the whole tree.
+ * @returns {{roots: string[]|null}|null} null when no pattern is left
+ */
+const plans = new WeakMap();
+function injectionPlan(query) {
+  if (!plans.has(query)) {
+    const idle = new Set(idleInjectionPatterns(query, (g) => EMBEDDED_CODE.has(g)));
+    for (const i of idle) query.disablePattern(i);
+    const live = query.captureQuantifiers.map((_, i) => i).filter((i) => !idle.has(i));
+    const roots = live.map((i) => (query.isPatternRooted(i)
+      ? patternRoot(query.source.slice(query.startIndexForPattern(i), query.endIndexForPattern(i)))
+      : null));
+    plans.set(query, !live.length ? null : { roots: roots.every(Boolean) ? [...new Set(roots)] : null });
+  }
+  return plans.get(query);
+}
+
+function injectionMatches(query, root) {
+  const plan = injectionPlan(query);
+  if (!plan) return [];
+  if (!plan.roots) return query.matches(root);
+  const nodes = plan.roots.includes(root.type) ? [root] : [];
+  nodes.push(...root.descendantsOfType(plan.roots).filter((n) => n.id !== root.id));
+  // a match starting at the node itself only, so nested nodes of the type are not matched twice
+  return nodes.flatMap((n) => query.matches(n, { maxStartDepth: 0 }));
+}
 
 /**
  * @typedef {'tree-sitter'|'regex'} Extractor
@@ -50,7 +80,8 @@ export async function extractFacts(sources, { grammars = null } = {}) {
       const injections = await grammars.injections?.(grammar);
       // one block found by several rules is parsed once, in source order, by the rule listed last
       const byText = new Map();
-      for (const e of [...read.embeds, ...(injections ? injectedCode(injections.matches(tree.rootNode)) : [])]) {
+      const injected = injections ? injectedCode(injectionMatches(injections, tree.rootNode)) : [];
+      for (const e of [...read.embeds, ...injected]) {
         if (EMBEDDED_CODE.has(e.grammar)) byText.set(e.text, e);
       }
       embeds = [...byText.values()].sort((a, b) => a.at - b.at);

@@ -24,18 +24,19 @@ import path from 'node:path';
 
 const norm = (p) => path.posix.normalize(p).replace(/^\.\//, '');
 
+// keyed by the file list, not the context: callers pass a fresh context per language over the same list
 const byBase = new WeakMap();
 function basenameIndex(ctx) {
-  if (!byBase.has(ctx)) {
+  if (!byBase.has(ctx.files)) {
     const m = new Map();
     for (const f of ctx.files) {
       const b = path.posix.basename(f);
       if (!m.has(b)) m.set(b, []);
       m.get(b).push(f);
     }
-    byBase.set(ctx, m);
+    byBase.set(ctx.files, m);
   }
-  return byBase.get(ctx);
+  return byBase.get(ctx.files);
 }
 
 const CASES = {

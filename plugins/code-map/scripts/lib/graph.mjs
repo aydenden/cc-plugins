@@ -179,7 +179,39 @@ export function makeContext(files, manifests = {}) {
     byDir.get(d).push(f);
   }
   const cargoDirs = files.filter((f) => path.posix.basename(f) === 'Cargo.toml').map((f) => path.posix.dirname(f));
-  return { set: new Set(files), files, byDir, goModules, cargoDirs, packages: workspacePackages(manifests), aliases: aliasScopes(manifests) };
+  // resolvers look files up by a name inside their path; each table is built once, on first use,
+  // and keeps the file-list order so "the first listed file" stays the answer
+  const once = (build) => { let v; return () => (v ??= build()); };
+  const group = (pairs) => {
+    const m = new Map();
+    for (const [k, f] of pairs) {
+      if (!m.has(k)) m.set(k, []);
+      const list = m.get(k);
+      if (list[list.length - 1] !== f) list.push(f);
+    }
+    return m;
+  };
+  const jvm = once(() => files.filter((f) => /\.(java|kt)$/.test(f)));
+  const index = {
+    jsFiles: new Map(),
+    // resolver answers that depend only on the key, not on which file asks
+    answers: new Map(),
+    jvmByStem: once(() => group(jvm().map((f) => [path.posix.basename(f).replace(/\.(java|kt)$/, ''), f]))),
+    jvmByDir: once(() => group(jvm().map((f) => [path.posix.basename(path.posix.dirname(f)), f]))),
+    swiftByModule: once(() => group(files.filter((f) => f.endsWith('.swift'))
+      .flatMap((f) => [...`/${f}`.matchAll(/\/Sources\/([^/]+)\/(?=.)/g)].map((m) => [m[1], f])))),
+    dartByLibPath: once(() => {
+      const m = new Map();
+      for (const f of files) {
+        for (const at of [...`/${f}`.matchAll(/\/lib\//g)].map((x) => x.index)) {
+          const rest = f.slice(at + 4);
+          if (rest && !m.has(rest)) m.set(rest, f);
+        }
+      }
+      return m;
+    }),
+  };
+  return { set: new Set(files), files, byDir, goModules, cargoDirs, index, packages: workspacePackages(manifests), aliases: aliasScopes(manifests) };
 }
 
 const norm = (p) => path.posix.normalize(p).replace(/^\.\//, '');
@@ -189,14 +221,19 @@ function firstExisting(ctx, candidates) {
 }
 
 /** The repo file a JS path names, tried as written, with each extension, .js→.ts, and as a folder index. */
-function jsFile(ctx, base) {
+function jsFile(ctx, written) {
+  // normalized once, so every candidate below is already normal; many files import the same path
+  const base = norm(written);
+  const memo = ctx.index.jsFiles;
+  if (memo.has(base)) return memo.get(base);
   const stem = base.replace(/\.(m|c)?js$/, '');
-  return firstExisting(ctx, [
-    base,
-    ...JS_EXTS.map((e) => base + e),
-    ...JS_EXTS.map((e) => stem + e),
-    ...JS_EXTS.map((e) => `${base}/index${e}`),
-  ]);
+  const dir = base === '' || base === '.' ? '' : base.endsWith('/') ? base : `${base}/`;
+  let hit = ctx.set.has(base) ? base : null;
+  for (const e of JS_EXTS) if (!hit && ctx.set.has(base + e)) hit = base + e;
+  for (const e of JS_EXTS) if (!hit && ctx.set.has(stem + e)) hit = stem + e;
+  for (const e of JS_EXTS) if (!hit && ctx.set.has(`${dir}index${e}`)) hit = `${dir}index${e}`;
+  memo.set(base, hit);
+  return hit;
 }
 
 /** Every path an `exports` entry offers for one subpath, in written order, across all conditions. */
@@ -280,27 +317,45 @@ function jsTargets(from, spec, ctx) {
   return hit ? { files: [hit] } : null;
 }
 
+/** An answer worked out once per key: the resolvers below depend on the asking file only through it. */
+function remembered(ctx, key, work) {
+  const memo = ctx.index.answers;
+  if (!memo.has(key)) memo.set(key, work());
+  return memo.get(key);
+}
+
 function pyTargets(from, spec, ctx) {
+  const dir = path.posix.dirname(from);
+  return remembered(ctx, `py\0${dir}\0${spec}`, () => pyAnswer(dir, spec, ctx));
+}
+
+function pyAnswer(dir, spec, ctx) {
   const dots = /^\.*/.exec(spec)[0].length;
   const mod = spec.slice(dots).split('.').filter(Boolean);
   const bases = dots
-    ? [path.posix.join(path.posix.dirname(from), ...Array(dots - 1).fill('..'))]
-    : ['', 'src', path.posix.dirname(from)];
+    ? [path.posix.join(dir, ...Array(dots - 1).fill('..'))]
+    : ['', 'src', dir];
   for (const b of bases) {
+    // join normalizes already; only a bare '.' needs dropping before a file name
     const p = path.posix.join(b, ...mod);
-    const hit = firstExisting(ctx, mod.length ? [`${p}.py`, `${p}/__init__.py`] : [`${p}/__init__.py`]);
+    const init = p === '.' ? '__init__.py' : `${p}/__init__.py`;
+    const hit = [...(mod.length ? [`${p}.py`] : []), init].find((c) => ctx.set.has(c));
     if (hit) return { files: [hit] };
   }
   if (dots || !mod.length) return null;
   // "from pkg import Name" also yields the candidate "pkg.Name"; a local pkg must not turn into an outside package
   const local = bases.some((b) => {
-    const top = norm(path.posix.join(b, mod[0]));
+    const top = path.posix.join(b, mod[0]);
     return ctx.set.has(`${top}.py`) || ctx.byDir.has(top);
   });
   return local ? null : { external: mod[0] };
 }
 
 function goTargets(_from, spec, ctx) {
+  return remembered(ctx, `go\0${spec}`, () => goAnswer(spec, ctx));
+}
+
+function goAnswer(spec, ctx) {
   const m = ctx.goModules.find((g) => spec === g.module || spec.startsWith(`${g.module}/`));
   if (m) {
     const dir = norm(path.posix.join(m.dir, spec.slice(m.module.length).replace(/^\//, ''))) || '.';
@@ -317,13 +372,14 @@ function javaTargets(_from, spec, ctx) {
   const parts = spec.replace(/\.\*$/, '').split('.');
   if (wildcard) {
     const suffix = `/${parts.join('/')}`;
-    const files = ctx.files.filter((f) => /\.(java|kt)$/.test(f) && `/${path.posix.dirname(f)}`.endsWith(suffix));
+    const files = (ctx.index.jvmByDir().get(parts[parts.length - 1]) ?? []).filter((f) => `/${path.posix.dirname(f)}`.endsWith(suffix));
     if (files.length) return { files };
   } else {
     // a static import names a member: try the class, then its parent
     for (const n of [parts.length, parts.length - 1]) {
+      if (n < 1) continue;
       const suffix = `/${parts.slice(0, n).join('/')}`;
-      const hit = ctx.files.find((f) => /\.(java|kt)$/.test(f) && `/${f.replace(/\.(java|kt)$/, '')}`.endsWith(suffix));
+      const hit = (ctx.index.jvmByStem().get(parts[n - 1]) ?? []).find((f) => `/${f.replace(/\.(java|kt)$/, '')}`.endsWith(suffix));
       if (hit) return { files: [hit] };
     }
   }
@@ -345,19 +401,26 @@ function rustModuleDir(from) {
 }
 
 function rustTargets(from, spec, ctx) {
+  // `crate::` paths depend on the enclosing crate, every other path on the module folder
+  const crate = spec.startsWith('crate::')
+    ? remembered(ctx, `crate\0${path.posix.dirname(from)}`, () => ctx.cargoDirs.filter((d) => d === '.' || from.startsWith(`${d}/`)).sort((a, b) => b.length - a.length)[0])
+    : null;
+  const moduleDir = remembered(ctx, `rustdir\0${from}`, () => rustModuleDir(from));
+  return remembered(ctx, `rust\0${moduleDir}\0${crate}\0${spec}`, () => rustAnswer(moduleDir, crate, spec, ctx));
+}
+
+function rustAnswer(moduleDir, crate, spec, ctx) {
   if (spec.startsWith('mod:')) {
-    const dir = rustModuleDir(from);
     const name = spec.slice(4);
-    const hit = firstExisting(ctx, [path.posix.join(dir, `${name}.rs`), path.posix.join(dir, name, 'mod.rs')]);
+    const hit = firstExisting(ctx, [path.posix.join(moduleDir, `${name}.rs`), path.posix.join(moduleDir, name, 'mod.rs')]);
     return hit ? { files: [hit] } : null;
   }
   const segs = spec.split('::').filter(Boolean);
   if (!RUST_ROOTS.has(segs[0])) return { external: segs[0] };
   if (segs[0] === 'std' || segs[0] === 'core' || segs[0] === 'alloc') return null;
-  const crate = ctx.cargoDirs.filter((d) => d === '.' || from.startsWith(`${d}/`)).sort((a, b) => b.length - a.length)[0];
   let dir;
   if (segs[0] === 'crate') dir = path.posix.join(crate ?? '.', 'src');
-  else dir = rustModuleDir(from);
+  else dir = moduleDir;
   let i = 1;
   if (segs[0] === 'super') {
     dir = path.posix.dirname(dir);
@@ -382,7 +445,7 @@ function dartTargets(from, spec, ctx) {
   const m = /^package:([^/]+)\/(.+)$/.exec(spec);
   if (!m) return null;
   // package:<this package>/x is lib/x of some pubspec root; any other package name is outside
-  const hit = ctx.files.find((f) => f === `lib/${m[2]}` || f.endsWith(`/lib/${m[2]}`));
+  const hit = ctx.index.dartByLibPath().get(m[2]);
   return hit ? { files: [hit] } : { external: m[1] };
 }
 
@@ -390,7 +453,7 @@ const SWIFT_SDK = new Set(['Foundation', 'UIKit', 'SwiftUI', 'AppKit', 'Combine'
 
 function swiftTargets(_from, spec, ctx) {
   // a SwiftPM target is the folder Sources/<Module>; its files make up the module
-  const files = ctx.files.filter((f) => f.endsWith('.swift') && (f.startsWith(`Sources/${spec}/`) || f.includes(`/Sources/${spec}/`)));
+  const files = ctx.index.swiftByModule().get(spec) ?? [];
   if (files.length) return { files };
   return SWIFT_SDK.has(spec) ? null : { external: spec };
 }
@@ -501,16 +564,23 @@ export function buildGraph({ facts, extractors }, ctx) {
   const tags = tagIndex(facts);
   const targetsOf = new Map();
   const add = (from, to, kind) => {
-    if (to === from || edges.has(`${from}\0${to}`)) return;
-    edges.set(`${from}\0${to}`, { from, to, kind });
+    const key = `${from}\0${to}`;
+    if (to === from || edges.has(key)) return;
+    edges.set(key, { from, to, kind });
     if (!targetsOf.has(from)) targetsOf.set(from, new Set());
     targetsOf.get(from).add(to);
+  };
+  const users = new Map();
+  const ctxByLang = new Map();
+  const langCtxOf = (lang) => {
+    if (!ctxByLang.has(lang)) ctxByLang.set(lang, { ...ctx, modules: modules.get(lang) });
+    return ctxByLang.get(lang);
   };
   const types = typeIndex(facts);
   for (const fact of facts) {
     const { path: from, lang, imports } = fact;
     langs[lang] = (langs[lang] ?? 0) + 1;
-    const langCtx = { ...ctx, modules: modules.get(lang) };
+    const langCtx = langCtxOf(lang);
     // refs exist only where a grammar read the file; without them a namespace keeps all its files
     const narrow = packOf(lang)?.resolve?.narrow === 'types' && fact.extractor === 'tree-sitter';
     const refs = narrow ? new Set(fact.refs) : null;
@@ -519,7 +589,11 @@ export function buildGraph({ facts, extractors }, ctx) {
       const r = resolve(lang, from, spec, langCtx);
       if (!r) continue;
       if (r.external) {
-        if (imports.includes(spec)) (externals[r.external] ??= []).includes(from) || externals[r.external].push(from);
+        // an enclosing namespace was not written by the file, so it names no package the file uses
+        if (!narrow || imports.includes(spec)) {
+          if (!users.has(r.external)) users.set(r.external, new Set());
+          users.get(r.external).add(from);
+        }
         continue;
       }
       const whole = narrow && langCtx.modules?.has(spec);
@@ -530,9 +604,10 @@ export function buildGraph({ facts, extractors }, ctx) {
     }
   }
   for (const { path: from, lang, uses = [], binds = {} } of facts) {
+    if (!uses.length) continue;
     const imported = new Set(targetsOf.get(from));
     const bound = new Map(Object.entries(binds).map(([name, spec]) => [tagKey(name), spec]));
-    const langCtx = { ...ctx, modules: modules.get(lang) };
+    const langCtx = langCtxOf(lang);
     for (const tag of uses) {
       const spec = bound.get(tagKey(tag));
       let targets;
@@ -542,5 +617,6 @@ export function buildGraph({ facts, extractors }, ctx) {
       for (const to of targets) add(from, to, 'template');
     }
   }
+  for (const [name, set] of users) externals[name] = [...set];
   return { files: facts.map((f) => f.path), edges: [...edges.values()], externals, langs, extractors };
 }

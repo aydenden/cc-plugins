@@ -52,6 +52,15 @@ test('JS relative specifiers resolve through extensions, .js→.ts and index fil
   assert.equal(resolve('js', 'src/main.ts', './missing', ctx), null);
 });
 
+test('JS paths that normalize to a folder find its index, at the root and through ..', () => {
+  const ctx = ctxOf(['index.ts', 'main.ts', 'src/b/index.tsx', 'src/b/c/d.ts', 'src/e.mjs']);
+  assert.deepEqual(resolve('js', 'main.ts', './', ctx), { files: ['index.ts'] });
+  assert.deepEqual(resolve('js', 'src/b/c/d.ts', '..', ctx), { files: ['src/b/index.tsx'] });
+  assert.deepEqual(resolve('js', 'src/b/c/d.ts', '../../e.mjs', ctx), { files: ['src/e.mjs'] });
+  assert.deepEqual(resolve('js', 'src/b/c/d.ts', './.././c/./d', ctx), { files: ['src/b/c/d.ts'] });
+  assert.equal(resolve('js', 'main.ts', '../outside', ctx), null);
+});
+
 test('🚨 Python "from pkg import Name" on a local package is not reported as an outside package', () => {
   const ctx = ctxOf(['app/__init__.py', 'app/models.py', 'app/views.py']);
   assert.deepEqual(resolve('py', 'app/views.py', 'app.models', ctx), { files: ['app/models.py'] });
@@ -121,6 +130,28 @@ test('Java imports resolve by package path, including wildcards and static membe
   assert.deepEqual(resolve('java', 'x.java', 'com.acme.model.*', ctx), { files: ['src/main/java/com/acme/model/A.kt'] });
   assert.equal(resolve('java', 'x.java', 'java.util.List', ctx), null);
   assert.deepEqual(resolve('java', 'x.java', 'org.springframework.Bean', ctx), { external: 'org.springframework' });
+});
+
+test('Java imports pick the class by its whole package path, the first listed file when several end alike', () => {
+  const ctx = ctxOf([
+    'a/src/main/java/com/x/Util.java', 'b/src/main/java/com/y/Util.kt', 'b/src/test/java/com/y/Util.kt',
+    'c/com/x/model/A.java', 'c/other/model/B.java',
+  ]);
+  assert.deepEqual(resolve('java', 'm.java', 'com.y.Util', ctx), { files: ['b/src/main/java/com/y/Util.kt'] });
+  assert.deepEqual(resolve('java', 'm.java', 'com.x.Util', ctx), { files: ['a/src/main/java/com/x/Util.java'] });
+  assert.deepEqual(resolve('java', 'm.java', 'x.Util', ctx), { files: ['a/src/main/java/com/x/Util.java'] });
+  assert.deepEqual(resolve('java', 'm.java', 'model.*', ctx), { files: ['c/com/x/model/A.java', 'c/other/model/B.java'] });
+  assert.deepEqual(resolve('java', 'm.java', 'com.x.model.*', ctx), { files: ['c/com/x/model/A.java'] });
+  assert.deepEqual(resolve('java', 'm.java', 'org.z.Util', ctx), { external: 'org.z' });
+});
+
+test('Swift and Dart imports resolve to their module or lib files', () => {
+  const ctx = ctxOf(['Sources/Core/A.swift', 'Pkg/Sources/Core/B.swift', 'Sources/CoreX/C.swift', 'app/lib/src/w.dart', 'lib/src/w.dart']);
+  assert.deepEqual(resolve('swift', 'x.swift', 'Core', ctx), { files: ['Sources/Core/A.swift', 'Pkg/Sources/Core/B.swift'] });
+  assert.equal(resolve('swift', 'x.swift', 'Foundation', ctx), null);
+  assert.deepEqual(resolve('swift', 'x.swift', 'Alamofire', ctx), { external: 'Alamofire' });
+  assert.deepEqual(resolve('dart', 'x.dart', 'package:app/src/w.dart', ctx), { files: ['app/lib/src/w.dart'] });
+  assert.deepEqual(resolve('dart', 'x.dart', 'package:http/http.dart', ctx), { external: 'http' });
 });
 
 test('C includes look beside the file then at the include roots; unresolved headers are dropped', () => {

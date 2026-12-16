@@ -49,9 +49,13 @@ export async function openGrammars(nodeModules = PLUGIN_NODE_MODULES) {
   };
   const parsers = new Map();
   const injections = new Map();
+  const shipped = new Map();
 
   return {
-    has: (name) => /^[\w-]+$/.test(name) && fs.existsSync(wasmOf(name)),
+    has(name) {
+      if (!shipped.has(name)) shipped.set(name, /^[\w-]+$/.test(name) && fs.existsSync(wasmOf(name)));
+      return shipped.get(name);
+    },
     async parse(name, text) {
       const lang = await language(name);
       if (!parsers.has(name)) parsers.set(name, new Parser().setLanguage(lang));

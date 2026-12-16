@@ -53,6 +53,37 @@ const SCRIPT_LANGS = { ts: 'typescript', typescript: 'typescript', tsx: 'tsx', j
 /** Injection language names that differ from the grammar's. */
 const LANG_ALIAS = { js: 'javascript', ts: 'typescript', jsx: 'javascript', 'c#': 'c_sharp', csharp: 'c_sharp' };
 
+// --- Classifying node types ---
+
+const K = {
+  EXPORT: 1, SPECIAL: 2, FUTURE: 4, IMPORT: 8, CALL: 16, MODULE: 32, TYPE_DEF: 64, FN_DEF: 128,
+  VAR_DECL: 256, DECLARATOR: 512, REF: 1024, BODY: 2048, STRING: 4096,
+};
+
+// a grammar has a few hundred node types and a file has many thousand nodes, so each type is
+// classified once
+const kinds = new Map();
+function kindOf(t) {
+  let k = kinds.get(t);
+  if (k !== undefined) return k;
+  k = 0;
+  if (/^export/.test(t)) k |= K.EXPORT;
+  if (Object.hasOwn(SPECIAL, t)) k |= K.SPECIAL;
+  if (/^future_/.test(t)) k |= K.FUTURE;
+  if (IMPORT.test(t) && !IMPORT_PART.test(t)) k |= K.IMPORT;
+  if (CALL.test(t) && !/_name$/.test(t)) k |= K.CALL;
+  if (MODULE.test(t)) k |= K.MODULE;
+  if (TYPE_DEF.test(t)) k |= K.TYPE_DEF;
+  if (FN_DEF.test(t)) k |= K.FN_DEF;
+  if (VAR_DECL.test(t)) k |= K.VAR_DECL;
+  if (/declarator$/.test(t)) k |= K.DECLARATOR;
+  if (REF.test(t)) k |= K.REF;
+  if (BODY.test(t)) k |= K.BODY;
+  if (STRING.test(t)) k |= K.STRING;
+  kinds.set(t, k);
+  return k;
+}
+
 // --- Reading ---
 
 const unquote = (s) => s.replace(/^(["'`<])(.*)([>"'`])$/s, '$2');
@@ -65,7 +96,7 @@ function stringsIn(node, raw) {
   const stack = [node];
   while (stack.length) {
     const n = stack.pop();
-    if (STRING.test(n.type)) {
+    if (kindOf(n.type) & K.STRING) {
       const content = n.namedChildren.filter((c) => STRING_CONTENT.test(c.type));
       out.push(raw ? n.text : content.length ? content.map((c) => c.text).join('') : unquote(n.text));
       continue;
@@ -139,7 +170,7 @@ function boundNames(n) {
       const alias = c.parent?.childForFieldName('alias');
       if (!alias || alias.id === c.id) out.push(c.text);
     }
-    if (!STRING.test(c.type)) for (const k of c.namedChildren) stack.push(k);
+    if (!(kindOf(c.type) & K.STRING)) for (const k of c.namedChildren) stack.push(k);
   }
   return out;
 }
@@ -164,8 +195,9 @@ function leaves(node) {
   const stack = [node];
   while (stack.length) {
     const n = stack.pop();
-    if (REF.test(n.type) && n.childCount === 0) out.push(n.text);
-    else if (!STRING.test(n.type)) stack.push(...n.namedChildren);
+    const k = kindOf(n.type);
+    if (k & K.REF && n.childCount === 0) out.push(n.text);
+    else if (!(k & K.STRING)) stack.push(...n.namedChildren);
   }
   return out;
 }
@@ -234,88 +266,186 @@ function defName(n) {
  */
 export function readSyntax(root, pack = {}) {
   const out = { imports: [], modules: [], uses: [], tags: [], defs: [], refs: [], binds: [], embeds: [] };
-  const sep = pack.sep ?? '.';
+  // The C side finds the nodes of the types any rule reads, in document order (parents before
+  // their children); visiting only those, rather than every node from JS, is most of the speed.
+  // What a walk from the root would skip — the inside of an import — is skipped by its span, and a
+  // node is top-level when it starts outside the last top-level body.
+  const { wanted, twins } = typesOf(root.tree.language);
+  const found = root.descendantsOfType(wanted);
   const raw = Boolean(pack.keepQuotes);
-  // a quoted import in a language with a rule resolver names a file, not a module
-  const asPath = (s) => (pack.resolve && !raw ? `path:${s}` : s);
-
-  // an explicit stack: generated and minified files nest deeper than the call stack allows
-  const stack = [[root, true]];
-  while (stack.length) {
-    const [n, top] = stack.pop();
+  const how = {
+    pack, raw, sep: pack.sep ?? '.',
+    // a quoted import in a language with a rule resolver names a file, not a module
+    asPath: (s) => (pack.resolve && !raw ? `path:${s}` : s),
+  };
+  let skipEnd = -1;
+  let bodyEnd = -1;
+  for (let i = -1; i < found.length; i++) {
+    const n = i < 0 ? root : found[i];
+    if (i >= 0 && n.id === root.id) continue;
+    if (n.startIndex < skipEnd) continue;
     const t = n.type;
-
-    const source = /^export/.test(t) ? n.childForFieldName('source') : null;
-    if (own(SPECIAL, t)) out.imports.push(...SPECIAL[t](n));
-    else if (/^future_/.test(t)) continue;
-    else if ((IMPORT.test(t) && !IMPORT_PART.test(t)) || (source && STRING.test(source.type))) {
-      if (typeOnly(n)) continue;
-      const strings = stringsIn(n, raw);
-      if (strings.length) {
-        out.imports.push(...strings.map(asPath));
-        if (strings.length === 1) for (const name of boundNames(n)) out.binds.push([name, strings[0]]);
-      } else {
-        out.imports.push(...modulePaths(n, sep).flatMap((x) => expand(x, sep)).map(squash));
-      }
-      // nothing inside an import is another import, but the names it mentions are references
-      out.refs.push(...leaves(n));
+    // a keyword token can share its name with a node type: `import` the word, `import` the statement
+    if (twins.has(t) && !n.isNamed) continue;
+    const k = kindOf(t);
+    if (k === K.REF) {
+      // a plain name, the most common node: only its text is wanted
+      if (n.childCount === 0) out.refs.push(n.text);
       continue;
     }
-
-    if (CALL.test(t) && !/_name$/.test(t)) {
-      const name = callee(n);
-      const kind = own(CALL_IMPORTS, name);
-      if (kind) {
-        const args = n.childForFieldName('arguments') ?? n;
-        const strings = stringsIn(args, raw);
-        const first = strings[0] ?? args.namedChildren.filter((c) => c.text !== name)[0]?.text.replace(/^\(|\)$/g, '').trim();
-        if (first) out.imports.push(kind === 'path' ? asPath(first) : first);
-      }
-    }
-
-    if (MODULE.test(t)) {
-      // a declared module only matters to a resolver that looks names up in an index
-      const name = n.childForFieldName('name') ?? n.namedChildren.find((c) => PATHY.test(c.type));
-      if (name && pack.resolve?.index) out.modules.push(squash(name.text));
-    } else if (TYPE_DEF.test(t) || FN_DEF.test(t)) {
-      // a tagged type written only to be used, `struct Shape *s`, declares nothing
-      const usedOnly = /_specifier$/.test(t) && !n.childForFieldName('body');
-      const name = usedOnly ? null : lastSegment(defName(n));
-      if (name && name.text.length < 200) out.defs.push({ name: name.text, kind: TYPE_DEF.test(t) ? 'type' : 'function' });
-    } else if (top && VAR_DECL.test(t)) {
-      out.defs.push(...declared(n));
-    } else if (top && /declarator$/.test(t)) {
-      // a top-level `const Button = () => …` is a value of the file, whatever it holds
-      const name = n.childForFieldName('name');
-      if (name && REF.test(name.type)) out.defs.push({ name: name.text, kind: 'var' });
-    }
-
-    if (t === 'script_element') {
-      const code = n.namedChildren.find((c) => c.type === 'raw_text');
-      if (code) out.embeds.push({ grammar: own(SCRIPT_LANGS, scriptLang(n)) ?? 'javascript', text: code.text, at: code.startIndex });
-    }
-    if (t === 'pair' && insideDecorator(n)) {
-      const key = n.childForFieldName('key')?.text;
-      const role = key ? own(COMPONENT_PROPS, key) : null;
-      const value = n.childForFieldName('value');
-      if (role && value) {
-        const strings = stringsIn(value, false);
-        if (role === 'import') out.imports.push(...strings);
-        else if (role === 'tag') out.tags.push(...strings.flatMap((s) => s.split(',').map((x) => x.trim()).filter((x) => /^[a-zA-Z][\w-]*$/.test(x))));
-        else out.embeds.push(...strings.map((text) => ({ grammar: role.slice('embed:'.length), text, at: value.startIndex })));
-      }
-    }
-    // grammars that keep the tag name only in the element's text (Razor) are read from it
-    const tag = t === 'tag_name' ? n.text
-      : t === 'element' && !n.namedChildren.some((c) => /tag/.test(c.type)) ? /^<([A-Za-z][\w.-]*)/.exec(n.text)?.[1] : null;
-    if (tag && /-|^[A-Z]/.test(tag) && !BUILTIN_TAGS.has(tag)) out.uses.push(tag);
-    if (REF.test(t) && n.childCount === 0) out.refs.push(n.text);
-
-    const inner = top && !BODY.test(t);
-    const kids = n.namedChildren;
-    for (let i = kids.length - 1; i >= 0; i--) stack.push([kids[i], inner]);
+    const top = n.startIndex >= bodyEnd;
+    if (visit(n, t, k, top, out, how)) skipEnd = Math.max(skipEnd, n.endIndex);
+    else if (top && k & K.BODY) bodyEnd = n.endIndex;
   }
   return out;
+}
+
+/**
+ * A list of node type names whose `includes` is a set lookup: descendantsOfType() asks it once for
+ * every symbol of the grammar, which as a plain array costs symbols × types per call.
+ */
+class TypeList extends Array {
+  static get [Symbol.species]() { return Array; }
+  #set;
+  static of(names) {
+    const list = new TypeList();
+    list.push(...names);
+    list.#set = new Set(names);
+    return list;
+  }
+  includes(name) { return this.#set.has(name); }
+}
+
+const ROLE_TYPES = new Set(['script_element', 'pair', 'tag_name', 'element']);
+const READ = K.EXPORT | K.SPECIAL | K.FUTURE | K.IMPORT | K.CALL | K.MODULE | K.TYPE_DEF | K.FN_DEF | K.VAR_DECL | K.DECLARATOR | K.BODY | K.REF;
+
+/** The node types of a grammar that some rule reads, and those of them a keyword token also bears. */
+const typeTables = new WeakMap();
+function typesOf(language) {
+  if (!typeTables.has(language)) {
+    const named = new Set();
+    const anonymous = new Set();
+    for (let id = 0; id < language.nodeTypeCount; id++) {
+      const name = language.types[id];
+      if (name) (language.nodeTypeIsNamed(id) ? named : anonymous).add(name);
+    }
+    const wanted = [...named].filter((t) => kindOf(t) & READ || ROLE_TYPES.has(t));
+    typeTables.set(language, { wanted: TypeList.of(wanted), twins: new Set(wanted.filter((t) => anonymous.has(t))) });
+  }
+  return typeTables.get(language);
+}
+
+/**
+ * Read one node into `out`.
+ * @returns {boolean} true when nothing inside the node is to be read: an import, or a `from __future__` line
+ */
+function visit(n, t, k, top, out, { pack, raw, sep, asPath }) {
+  const source = k & K.EXPORT ? n.childForFieldName('source') : null;
+  if (k & K.SPECIAL) out.imports.push(...SPECIAL[t](n));
+  else if (k & K.FUTURE) return true;
+  else if (k & K.IMPORT || (source && kindOf(source.type) & K.STRING)) {
+    if (typeOnly(n)) return true;
+    const strings = stringsIn(n, raw);
+    if (strings.length) {
+      out.imports.push(...strings.map(asPath));
+      if (strings.length === 1) for (const name of boundNames(n)) out.binds.push([name, strings[0]]);
+    } else {
+      out.imports.push(...modulePaths(n, sep).flatMap((x) => expand(x, sep)).map(squash));
+    }
+    // nothing inside an import is another import, but the names it mentions are references
+    out.refs.push(...leaves(n));
+    return true;
+  }
+
+  if (k & K.CALL) {
+    const name = callee(n);
+    const kind = own(CALL_IMPORTS, name);
+    if (kind) {
+      const args = n.childForFieldName('arguments') ?? n;
+      const strings = stringsIn(args, raw);
+      const first = strings[0] ?? args.namedChildren.filter((c) => c.text !== name)[0]?.text.replace(/^\(|\)$/g, '').trim();
+      if (first) out.imports.push(kind === 'path' ? asPath(first) : first);
+    }
+  }
+
+  if (k & K.MODULE) {
+    // a declared module only matters to a resolver that looks names up in an index
+    const name = n.childForFieldName('name') ?? n.namedChildren.find((c) => PATHY.test(c.type));
+    if (name && pack.resolve?.index) out.modules.push(squash(name.text));
+  } else if (k & (K.TYPE_DEF | K.FN_DEF)) {
+    // a tagged type written only to be used, `struct Shape *s`, declares nothing
+    const usedOnly = /_specifier$/.test(t) && !n.childForFieldName('body');
+    const name = usedOnly ? null : lastSegment(defName(n));
+    if (name && name.text.length < 200) out.defs.push({ name: name.text, kind: k & K.TYPE_DEF ? 'type' : 'function' });
+  } else if (top && k & K.VAR_DECL) {
+    out.defs.push(...declared(n));
+  } else if (top && k & K.DECLARATOR) {
+    // a top-level `const Button = () => …` is a value of the file, whatever it holds
+    const name = n.childForFieldName('name');
+    if (name && REF.test(name.type)) out.defs.push({ name: name.text, kind: 'var' });
+  }
+
+  if (t === 'script_element') {
+    const code = n.namedChildren.find((c) => c.type === 'raw_text');
+    if (code) out.embeds.push({ grammar: own(SCRIPT_LANGS, scriptLang(n)) ?? 'javascript', text: code.text, at: code.startIndex });
+  }
+  if (t === 'pair' && insideDecorator(n)) {
+    const key = n.childForFieldName('key')?.text;
+    const role = key ? own(COMPONENT_PROPS, key) : null;
+    const value = n.childForFieldName('value');
+    if (role && value) {
+      const strings = stringsIn(value, false);
+      if (role === 'import') out.imports.push(...strings);
+      else if (role === 'tag') out.tags.push(...strings.flatMap((s) => s.split(',').map((x) => x.trim()).filter((x) => /^[a-zA-Z][\w-]*$/.test(x))));
+      else out.embeds.push(...strings.map((text) => ({ grammar: role.slice('embed:'.length), text, at: value.startIndex })));
+    }
+  }
+  // grammars that keep the tag name only in the element's text (Razor) are read from it
+  const tag = t === 'tag_name' ? n.text
+    : t === 'element' && !n.namedChildren.some((c) => /tag/.test(c.type)) ? /^<([A-Za-z][\w.-]*)/.exec(n.text)?.[1] : null;
+  if (tag && /-|^[A-Z]/.test(tag) && !BUILTIN_TAGS.has(tag)) out.uses.push(tag);
+  if (k & K.REF && n.childCount === 0) out.refs.push(n.text);
+  return false;
+}
+
+const injectedGrammar = (name) => own(LANG_ALIAS, name.toLowerCase()) ?? name.toLowerCase();
+const oldStyle = (capture) => !capture.startsWith('_') && !capture.includes('.');
+
+/**
+ * Patterns of an injections query whose every match would be thrown away: the language they set,
+ * or name their capture after, is not wanted, or they name none. A pattern that reads the language
+ * from the text could yield any and is kept. Read as injectedCode() reads a match.
+ * @param {{captureNames: string[], captureQuantifiers: number[][], setProperties: Array<Record<string, string|null>|null>}} query
+ * @param {(grammar: string) => boolean} wanted
+ * @returns {number[]} pattern indexes, ascending
+ */
+export function idleInjectionPatterns(query, wanted) {
+  const idle = [];
+  query.captureQuantifiers.forEach((quantifiers, i) => {
+    const captures = query.captureNames.filter((_, id) => quantifiers[id]);
+    let yields;
+    if (!captures.includes('injection.content')) yields = captures.filter(oldStyle).map(injectedGrammar);
+    else {
+      const set = query.setProperties[i]?.['injection.language'];
+      if (set) yields = [injectedGrammar(set)];
+      else if (captures.includes('injection.language')) return;
+      else yields = [];
+    }
+    if (!yields.some(wanted)) idle.push(i);
+  });
+  return idle;
+}
+
+/**
+ * The node type a query pattern is rooted at, read from the pattern's text.
+ * @param {string} text one pattern of a query, as written
+ * @returns {string|null} null when the root is a wildcard, a choice, a token or `MISSING`
+ */
+export function patternRoot(text) {
+  const body = text.replace(/^\s*(;[^\n]*\n\s*)*/, '');
+  // `((comment) @c (#set! …))` groups the node with its predicates; the node is the first inside
+  const m = /^\(+\s*([A-Za-z][\w]*)\b/.exec(body);
+  return m && m[1] !== 'MISSING' && m[1] !== 'ERROR' ? m[1] : null;
 }
 
 /**
@@ -326,15 +456,14 @@ export function readSyntax(root, pack = {}) {
  */
 export function injectedCode(matches) {
   const out = [];
-  const grammarOf = (name) => own(LANG_ALIAS, name.toLowerCase()) ?? name.toLowerCase();
   for (const m of matches) {
     const content = m.captures.find((c) => c.name === 'injection.content');
     if (!content) {
-      for (const c of m.captures) if (!c.name.startsWith('_') && !c.name.includes('.')) out.push({ grammar: grammarOf(c.name), text: c.node.text, at: c.node.startIndex });
+      for (const c of m.captures) if (oldStyle(c.name)) out.push({ grammar: injectedGrammar(c.name), text: c.node.text, at: c.node.startIndex });
       continue;
     }
     const lang = m.setProperties?.['injection.language'] ?? m.captures.find((c) => c.name === 'injection.language')?.node.text;
-    if (lang) out.push({ grammar: grammarOf(lang), text: content.node.text, at: content.node.startIndex });
+    if (lang) out.push({ grammar: injectedGrammar(lang), text: content.node.text, at: content.node.startIndex });
   }
   return out;
 }
