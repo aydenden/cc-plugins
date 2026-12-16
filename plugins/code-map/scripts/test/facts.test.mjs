@@ -15,11 +15,11 @@ const sources = [
   { path: 'README.md', text: '# not code' },
 ];
 
-// a pack only this test knows, so the tree-sitter path is exercised before real packs exist
-const jsPack = { grammar: 'typescript', query: '(import_statement source: (string (string_fragment) @import))' };
+// a query only this test knows, so the choice of extractor is tested apart from the shipped queries
+const queries = { typescript: '(import_statement source: (string (string_fragment) @import))' };
 
 test('without grammars every language is read by regex', async () => {
-  const { facts, extractors } = await extractFacts(sources);
+  const { facts, extractors } = await extractFacts(sources, { queries });
   assert.deepEqual(facts, [
     { path: 'src/a.ts', lang: 'js', extractor: 'regex', imports: ['./b', 'c-lib'] },
     { path: 'pkg/m.py', lang: 'py', extractor: 'regex', imports: ['os'] },
@@ -27,21 +27,27 @@ test('without grammars every language is read by regex', async () => {
   assert.deepEqual(extractors, { js: 'regex', py: 'regex' });
 });
 
-test('grammars alone do not switch a language that has no pack', async () => {
-  const grammars = { has: () => true, parse: () => assert.fail('no pack, so no parse') };
+test('grammars alone do not switch a grammar that has no query', async () => {
+  const grammars = { has: () => true, parse: () => assert.fail('no query, so no parse') };
   const { extractors } = await extractFacts(sources, { grammars });
   assert.deepEqual(extractors, { js: 'regex', py: 'regex' });
 });
 
-test('a language with a pack and its grammar is read by tree-sitter', needsInstall, async () => {
+test('a grammar with a query is read by tree-sitter', needsInstall, async () => {
   const grammars = await openGrammars(installed);
-  const { facts, extractors } = await extractFacts(sources, { grammars, packs: { js: jsPack } });
+  const { facts, extractors } = await extractFacts(sources, { grammars, queries });
   assert.deepEqual(facts[0], { path: 'src/a.ts', lang: 'js', extractor: 'tree-sitter', imports: ['./b'] });
   assert.deepEqual(extractors, { js: 'tree-sitter', py: 'regex' });
 });
 
-test('a pack whose grammar the install lacks falls back to regex', async () => {
+test('a language read partly by each extractor is recorded as mixed', needsInstall, async () => {
+  const grammars = await openGrammars(installed);
+  const { extractors } = await extractFacts([...sources, { path: 'src/c.vue', text: '' }], { grammars, queries });
+  assert.equal(extractors.js, 'mixed');
+});
+
+test('a query whose grammar the install lacks falls back to regex', async () => {
   const grammars = { has: () => false, parse: () => assert.fail('grammar missing, so no parse') };
-  const { extractors } = await extractFacts(sources, { grammars, packs: { js: jsPack } });
+  const { extractors } = await extractFacts(sources, { grammars, queries });
   assert.equal(extractors.js, 'regex');
 });

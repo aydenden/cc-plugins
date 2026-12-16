@@ -10,33 +10,16 @@
 
 import path from 'node:path';
 
-/** @typedef {'js'|'py'|'go'|'java'|'c'|'rust'} Lang */
+export { langOf } from './packs.mjs';
 
-const EXT_LANG = {
-  '.js': 'js', '.jsx': 'js', '.mjs': 'js', '.cjs': 'js', '.ts': 'js', '.tsx': 'js', '.mts': 'js', '.cts': 'js',
-  '.vue': 'js', '.svelte': 'js',
-  '.py': 'py',
-  '.go': 'go',
-  '.java': 'java', '.kt': 'java', '.kts': 'java',
-  '.c': 'c', '.h': 'c', '.cc': 'c', '.cpp': 'c', '.cxx': 'c', '.hpp': 'c', '.hh': 'c',
-  '.rs': 'rust',
-};
+/** @typedef {string} Lang a language id from packs.mjs */
 
 const JS_EXTS = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts', '.vue', '.svelte'];
 const C_ROOTS = ['', 'include', 'src'];
 const RUST_ROOTS = new Set(['crate', 'self', 'super', 'std', 'core', 'alloc']);
 
 /**
- * Language of a file by extension, or null when code-map does not read it.
- * @param {string} file
- * @returns {Lang|null}
- */
-export function langOf(file) {
-  return EXT_LANG[path.extname(file).toLowerCase()] ?? null;
-}
-
-/**
- * Import specifiers written in one file.
+ * Import specifiers written in one file, by regex.
  * @param {Lang} lang
  * @param {string} text
  * @returns {string[]}
@@ -66,7 +49,7 @@ export function specsOf(lang, text) {
     case 'java':
       return all(/^\s*import\s+(?:static\s+)?([\w.]+(?:\.\*)?)\s*;?\s*$/gm);
     case 'c':
-      return [...text.matchAll(/^[ \t]*#[ \t]*include[ \t]*(?:"([^"]+)"|<([^>]+)>)/gm)].map((m) => (m[1] ? `"${m[1]}` : `<${m[2]}`));
+      return all(/^[ \t]*#[ \t]*include[ \t]*("[^"]+"|<[^>]+>)/gm);
     case 'rust':
       return [
         ...all(/^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;/gm).map((m) => `mod:${m}`),
@@ -173,7 +156,7 @@ function javaTargets(_from, spec, ctx) {
 
 function cTargets(from, spec, ctx) {
   const quoted = spec[0] === '"';
-  const inc = spec.slice(1);
+  const inc = spec.slice(1, -1);
   const roots = (quoted ? [path.posix.dirname(from)] : []).concat(C_ROOTS);
   const hit = firstExisting(ctx, roots.map((r) => path.posix.join(r, inc)));
   return hit ? { files: [hit] } : null; // unresolved includes are system or generated headers

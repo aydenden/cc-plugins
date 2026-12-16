@@ -12,6 +12,19 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const PLUGIN_NODE_MODULES = fileURLToPath(new URL('../../node_modules', import.meta.url));
+const PLUGIN_QUERIES = fileURLToPath(new URL('../queries', import.meta.url));
+
+/**
+ * The language packs' queries, read from disk. They ship with the plugin, so they exist even when
+ * the parser packages do not.
+ * @param {string} [dir] defaults to the plugin's scripts/queries
+ * @returns {Record<string, string>} grammar name → query source
+ */
+export function readQueries(dir = PLUGIN_QUERIES) {
+  if (!fs.existsSync(dir)) return {};
+  return Object.fromEntries(fs.readdirSync(dir).filter((f) => f.endsWith('.scm'))
+    .map((f) => [f.slice(0, -'.scm'.length), fs.readFileSync(path.join(dir, f), 'utf8')]));
+}
 
 /**
  * @typedef {object} Grammars

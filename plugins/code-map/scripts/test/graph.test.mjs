@@ -35,7 +35,7 @@ test('Go, Java, C and Rust specifiers', () => {
   assert.deepEqual(specsOf('go', 'import (\n  "fmt"\n  x "example.com/m/pkg/util"\n)').sort(), ['example.com/m/pkg/util', 'fmt']);
   assert.deepEqual(specsOf('java', 'import com.acme.billing.Invoice;\nimport static com.acme.Util.max;\nimport com.acme.model.*;'),
     ['com.acme.billing.Invoice', 'com.acme.Util.max', 'com.acme.model.*']);
-  assert.deepEqual(specsOf('c', '#include "util.h"\n#include <stdio.h>'), ['"util.h', '<stdio.h']);
+  assert.deepEqual(specsOf('c', '#include "util.h"\n#include <stdio.h>'), ['"util.h"', '<stdio.h>']);
   assert.deepEqual(specsOf('rust', 'mod net;\npub mod db;\nuse crate::db::pool;\nuse serde::Serialize;'),
     ['mod:net', 'mod:db', 'crate::db::pool', 'serde::Serialize']);
 });
@@ -78,9 +78,9 @@ test('Java imports resolve by package path, including wildcards and static membe
 
 test('C includes look beside the file then at the include roots; unresolved headers are dropped', () => {
   const ctx = ctxOf(['src/net/sock.c', 'src/net/sock.h', 'include/proj/api.h']);
-  assert.deepEqual(resolve('c', 'src/net/sock.c', '"sock.h', ctx), { files: ['src/net/sock.h'] });
-  assert.deepEqual(resolve('c', 'src/net/sock.c', '<proj/api.h', ctx), { files: ['include/proj/api.h'] });
-  assert.equal(resolve('c', 'src/net/sock.c', '<stdio.h', ctx), null);
+  assert.deepEqual(resolve('c', 'src/net/sock.c', '"sock.h"', ctx), { files: ['src/net/sock.h'] });
+  assert.deepEqual(resolve('c', 'src/net/sock.c', '<proj/api.h>', ctx), { files: ['include/proj/api.h'] });
+  assert.equal(resolve('c', 'src/net/sock.c', '<stdio.h>', ctx), null);
 });
 
 test('Rust mod lines and crate paths resolve to module files; outside crates are packages', () => {

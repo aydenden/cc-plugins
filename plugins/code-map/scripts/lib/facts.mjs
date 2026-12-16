@@ -1,53 +1,78 @@
 /**
  * Facts per source file — the one shape every extractor produces and the graph consumes.
  *
- * A language is read by tree-sitter when the install has its grammar and a language pack exists;
+ * A file is read by tree-sitter when the install has its grammar and a query exists for it;
  * otherwise by the regex extractor in graph.mjs. Which one read each language is returned so the
- * graph can tell the reader how far to trust it. Grammars are injected, so this module touches no
- * disk.
+ * graph can tell the reader how far to trust it. Grammars and queries are injected, so this module
+ * touches no disk.
  */
 
-import { langOf, specsOf } from './graph.mjs';
+import { specsOf } from './graph.mjs';
+import { grammarOf, langOf, packOf } from './packs.mjs';
 
 /**
+ * @typedef {'tree-sitter'|'regex'} Extractor
  * @typedef {object} Fact
  * @property {string} path repo-relative
  * @property {string} lang
- * @property {'tree-sitter'|'regex'} extractor
- * @property {string[]} imports specifiers as written, unique, in source order
+ * @property {Extractor} extractor
+ * @property {string[]} imports specifiers, unique, in source order
  */
 
 /**
- * @typedef {object} Pack
- * @property {string} grammar tree-sitter-wasm grammar name
- * @property {string} query captures `@import` on each specifier's text
+ * Turn query matches into specifiers by the capture rules in packs.mjs.
+ * @param {import('web-tree-sitter').QueryMatch[]} matches
+ * @param {string} sep
+ * @returns {string[]}
  */
+export function specsFromMatches(matches, sep = '.') {
+  const excluded = new Set(matches.flatMap((m) => m.captures.filter((c) => c.name === 'exclude').map((c) => c.node.id)));
+  const found = [];
+  const add = (spec, node) => found.push({ spec, at: node.startIndex });
+  for (const { captures } of matches) {
+    const base = captures.find((c) => c.name === 'import');
+    if (base && excluded.has(base.node.id)) continue;
+    const members = captures.filter((c) => c.name === 'import.member');
+    if (base && members.length) {
+      const b = base.node.text;
+      for (const m of members) add(`${b}${b.endsWith(sep) || b.endsWith('.') ? '' : sep}${m.node.text}`, m.node);
+    } else if (base) {
+      add(base.node.text, base.node);
+    }
+    for (const c of captures) {
+      if (c.name.startsWith('import.') && c.name !== 'import.member') add(`${c.name.slice('import.'.length)}:${c.node.text}`, c.node);
+    }
+  }
+  return found.sort((a, b) => a.at - b.at).map((f) => f.spec);
+}
 
 /**
  * Extract facts from source files.
  * @param {Array<{path: string, text: string}>} sources files code-map does not read are skipped
- * @param {{grammars?: import('./grammars.mjs').Grammars|null, packs?: Record<string, Pack>}} [opts]
- * @returns {Promise<{facts: Fact[], extractors: Record<string, 'tree-sitter'|'regex'>}>}
+ * @param {{grammars?: import('./grammars.mjs').Grammars|null, queries?: Record<string, string>}} [opts]
+ * @returns {Promise<{facts: Fact[], extractors: Record<string, Extractor|'mixed'>}>}
  */
-export async function extractFacts(sources, { grammars = null, packs = {} } = {}) {
+export async function extractFacts(sources, { grammars = null, queries = {} } = {}) {
   const facts = [];
   const extractors = {};
-  const queries = new Map();
+  const compiled = new Map();
   for (const { path, text } of sources) {
     const lang = langOf(path);
     if (!lang) continue;
-    const pack = packs[lang];
-    extractors[lang] ??= grammars && pack && grammars.has(pack.grammar) ? 'tree-sitter' : 'regex';
+    const grammar = grammarOf(path);
+    const viaTree = Boolean(grammars && grammar && queries[grammar] && grammars.has(grammar));
     let imports;
-    if (extractors[lang] === 'tree-sitter') {
-      if (!queries.has(lang)) queries.set(lang, await grammars.query(pack.grammar, pack.query));
-      const tree = await grammars.parse(pack.grammar, text);
-      imports = queries.get(lang).captures(tree.rootNode).filter((c) => c.name === 'import').map((c) => c.node.text);
+    if (viaTree) {
+      if (!compiled.has(grammar)) compiled.set(grammar, await grammars.query(grammar, queries[grammar]));
+      const tree = await grammars.parse(grammar, text);
+      imports = specsFromMatches(compiled.get(grammar).matches(tree.rootNode), packOf(lang)?.sep);
       tree.delete();
     } else {
       imports = specsOf(lang, text);
     }
-    facts.push({ path, lang, extractor: extractors[lang], imports: [...new Set(imports)] });
+    const extractor = viaTree ? 'tree-sitter' : 'regex';
+    extractors[lang] = extractors[lang] && extractors[lang] !== extractor ? 'mixed' : extractor;
+    facts.push({ path, lang, extractor, imports: [...new Set(imports)] });
   }
   return { facts, extractors };
 }
