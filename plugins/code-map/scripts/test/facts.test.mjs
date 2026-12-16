@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { extractFacts } from '../lib/facts.mjs';
+import { extractFacts, readMatches } from '../lib/facts.mjs';
 import { openGrammars } from '../lib/grammars.mjs';
 
 const installed = fileURLToPath(new URL('../../node_modules', import.meta.url));
@@ -44,6 +44,42 @@ test('a language read partly by each extractor is recorded as mixed', needsInsta
   const grammars = await openGrammars(installed);
   const { extractors } = await extractFacts([...sources, { path: 'src/c.vue', text: '' }], { grammars, queries });
   assert.equal(extractors.js, 'mixed');
+});
+
+// --- capture rules, on hand-made matches ---
+
+let nextId = 0;
+const cap = (name, text, at) => ({ name, node: { id: nextId++, text, startIndex: at } });
+const match = (...captures) => ({ captures });
+
+test('several @import captures in one match are segments joined by the separator', () => {
+  const m = match(cap('import', 'a', 7), cap('import', 'b', 9), cap('import', 'C', 11));
+  assert.deepEqual(readMatches([m], '.').imports, ['a.b.C']);
+  const withMembers = match(cap('import', 'a', 7), cap('import', 'b', 9), cap('import.member', 'C', 12), cap('import.member', 'D', 15));
+  assert.deepEqual(readMatches([withMembers], '.').imports, ['a.b.C', 'a.b.D']);
+});
+
+test('one pair of surrounding quotes is taken off a captured specifier', () => {
+  const r = readMatches([
+    match(cap('import.path', "'x.dart'", 1)),
+    match(cap('import', '"@oz/contracts/A.sol"', 2)),
+    match(cap('import', 'plain', 4)),
+  ], '/');
+  assert.deepEqual(r.imports, ['path:x.dart', '@oz/contracts/A.sol', 'plain']);
+});
+
+test('@exclude drops a bare @import on the node but not one that carries members', () => {
+  const a = cap('import', 'a', 7);
+  const b = cap('import', 'b', 9);
+  const bare = match(a, b);
+  const withMembers = match(a, b, cap('import.member', '_', 11));
+  const marker = match({ name: 'exclude', node: b.node });
+  assert.deepEqual(readMatches([bare, withMembers, marker], '.').imports, ['a.b._']);
+});
+
+test('a pack that resolves by the delimiters keeps them', () => {
+  const r = readMatches([match(cap('import', '"util.h"', 1)), match(cap('import', '<stdio.h>', 2))], '/', { keepQuotes: true });
+  assert.deepEqual(r.imports, ['"util.h"', '<stdio.h>']);
 });
 
 test('a query whose grammar the install lacks falls back to regex', async () => {

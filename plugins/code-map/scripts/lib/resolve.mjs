@@ -16,7 +16,8 @@ import path from 'node:path';
  * @property {boolean} [index] consult declared modules first
  * @property {string[]} [std] first segments that are the language's own library
  * @property {boolean} [external] report unresolved names as outside packages (default true)
- * @property {'uncap'|'snake'} [fileCase] how a module segment becomes a file name
+ * @property {'uncap'|'snake'|'dash'} [fileCase] how a module segment becomes a file name
+ * @property {Array<[string, string]>} [rewrite] regex source → replacement, applied in order before resolving
  */
 
 const norm = (p) => path.posix.normalize(p).replace(/^\.\//, '');
@@ -38,6 +39,7 @@ function basenameIndex(ctx) {
 const CASES = {
   uncap: (s) => s.charAt(0).toLowerCase() + s.slice(1),
   snake: (s) => s.replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2').replace(/([a-z\d])([A-Z])/g, '$1_$2').toLowerCase(),
+  dash: (s) => s.replace(/-/g, '_'),
 };
 
 function byPath(from, p, ctx, exts) {
@@ -82,7 +84,8 @@ function byIndex(spec, sep, modules) {
  * @param {{set: Set<string>, files: string[], modules?: Map<string, string[]>}} ctx
  * @returns {{files: string[]}|{external: string}|null}
  */
-export function resolveByRule(rule, from, spec, ctx) {
+export function resolveByRule(rule, from, written, ctx) {
+  const spec = (rule.rewrite ?? []).reduce((s, [re, to]) => s.replace(new RegExp(re, 'g'), to), written);
   if (spec.startsWith('path:')) return byPath(from, spec.slice('path:'.length), ctx, rule.exts);
   const sep = rule.sep ?? '/';
   const hit = (rule.index && byIndex(spec, sep, ctx.modules))

@@ -52,6 +52,7 @@ const CASES = [
   ['src/a.ts', [
     "import a from './a';",
     "import type { T } from './types';",
+    "export type { U } from './more-types';",
     "export { b } from '../b.js';",
     "export * from './all';",
     "import './side';",

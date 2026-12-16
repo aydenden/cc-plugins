@@ -200,7 +200,29 @@ function rustTargets(from, spec, ctx) {
   return best ? { files: [best] } : null;
 }
 
-const RESOLVERS = { js: jsTargets, py: pyTargets, go: goTargets, java: javaTargets, c: cTargets, rust: rustTargets };
+function dartTargets(from, spec, ctx) {
+  if (spec.startsWith('dart:')) return null;
+  if (spec.startsWith('path:')) {
+    const hit = firstExisting(ctx, [path.posix.join(path.posix.dirname(from), spec.slice('path:'.length))]);
+    return hit ? { files: [hit] } : null;
+  }
+  const m = /^package:([^/]+)\/(.+)$/.exec(spec);
+  if (!m) return null;
+  // package:<this package>/x is lib/x of some pubspec root; any other package name is outside
+  const hit = ctx.files.find((f) => f === `lib/${m[2]}` || f.endsWith(`/lib/${m[2]}`));
+  return hit ? { files: [hit] } : { external: m[1] };
+}
+
+const SWIFT_SDK = new Set(['Foundation', 'UIKit', 'SwiftUI', 'AppKit', 'Combine', 'XCTest', 'Testing', 'Dispatch', 'Darwin', 'Glibc', 'os', 'CoreData', 'CoreGraphics', 'CoreFoundation', 'Observation', 'Swift']);
+
+function swiftTargets(_from, spec, ctx) {
+  // a SwiftPM target is the folder Sources/<Module>; its files make up the module
+  const files = ctx.files.filter((f) => f.endsWith('.swift') && (f.startsWith(`Sources/${spec}/`) || f.includes(`/Sources/${spec}/`)));
+  if (files.length) return { files };
+  return SWIFT_SDK.has(spec) ? null : { external: spec };
+}
+
+const RESOLVERS = { js: jsTargets, py: pyTargets, go: goTargets, java: javaTargets, c: cTargets, rust: rustTargets, dart: dartTargets, swift: swiftTargets };
 
 /**
  * Resolve one specifier to repo files or an outside package: by the hand-written resolver when the

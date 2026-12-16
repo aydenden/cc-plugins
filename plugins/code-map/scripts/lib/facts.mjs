@@ -24,29 +24,34 @@ import { grammarOf, langOf, packOf } from './packs.mjs';
  * Turn query matches into specifiers and declared modules by the capture rules in packs.mjs.
  * @param {import('web-tree-sitter').QueryMatch[]} matches
  * @param {string} sep
+ * @param {{keepQuotes?: boolean}} [opts] keepQuotes for packs whose resolver reads the delimiters
  * @returns {{imports: string[], modules: string[]}}
  */
-export function readMatches(matches, sep = '.') {
-  const modules = matches.flatMap((m) => m.captures.filter((c) => c.name === 'module').map((c) => c.node.text));
-  return { imports: specsOf(matches, sep), modules: [...new Set(modules)] };
+export function readMatches(matches, sep = '.', { keepQuotes = false } = {}) {
+  // some grammars have no content node inside a string, so the capture carries its quotes
+  const text = keepQuotes ? (c) => c.node.text : (c) => c.node.text.replace(/^(["'`])(.*)\1$/s, '$2');
+  const modules = matches.flatMap((m) => m.captures.filter((c) => c.name === 'module').map(text));
+  return { imports: specsOf(matches, sep, text), modules: [...new Set(modules)] };
 }
 
-function specsOf(matches, sep) {
+function specsOf(matches, sep, text) {
   const excluded = new Set(matches.flatMap((m) => m.captures.filter((c) => c.name === 'exclude').map((c) => c.node.id)));
   const found = [];
   const add = (spec, node) => found.push({ spec, at: node.startIndex });
   for (const { captures } of matches) {
-    const base = captures.find((c) => c.name === 'import');
-    if (base && excluded.has(base.node.id)) continue;
+    const segments = captures.filter((c) => c.name === 'import');
     const members = captures.filter((c) => c.name === 'import.member');
-    if (base && members.length) {
-      const b = base.node.text;
-      for (const m of members) add(`${b}${b.endsWith(sep) || b.endsWith('.') ? '' : sep}${m.node.text}`, m.node);
-    } else if (base) {
-      add(base.node.text, base.node);
+    if (!members.length && segments.some((c) => excluded.has(c.node.id))) continue;
+    if (segments.length) {
+      const b = segments.map(text).join(sep);
+      if (members.length) {
+        for (const m of members) add(`${b}${b.endsWith(sep) || b.endsWith('.') ? '' : sep}${text(m)}`, m.node);
+      } else {
+        add(b, segments[0].node);
+      }
     }
     for (const c of captures) {
-      if (c.name.startsWith('import.') && c.name !== 'import.member') add(`${c.name.slice('import.'.length)}:${c.node.text}`, c.node);
+      if (c.name.startsWith('import.') && c.name !== 'import.member') add(`${c.name.slice('import.'.length)}:${text(c)}`, c.node);
     }
   }
   return found.sort((a, b) => a.at - b.at).map((f) => f.spec);
@@ -71,7 +76,8 @@ export async function extractFacts(sources, { grammars = null, queries = {} } = 
     if (viaTree) {
       if (!compiled.has(grammar)) compiled.set(grammar, await grammars.query(grammar, queries[grammar]));
       const tree = await grammars.parse(grammar, text);
-      read = readMatches(compiled.get(grammar).matches(tree.rootNode), packOf(lang)?.sep);
+      const pack = packOf(lang);
+      read = readMatches(compiled.get(grammar).matches(tree.rootNode), pack?.sep, { keepQuotes: pack?.keepQuotes });
       tree.delete();
     } else {
       read = { imports: regexSpecs(lang, text), modules: [] };

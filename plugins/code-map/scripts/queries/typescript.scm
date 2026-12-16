@@ -2,8 +2,9 @@
 (import_statement source: (string (string_fragment) @import))
 (export_statement source: (string (string_fragment) @import))
 
-; import type { T } from 'm' — compile-time only, not a module dependency
+; import type { T } from 'm' / export type { T } from 'm' — compile-time only, not a module dependency
 (import_statement "type" source: (string (string_fragment) @exclude))
+(export_statement "type" source: (string (string_fragment) @exclude))
 
 ; require('m') / import('m')
 (call_expression

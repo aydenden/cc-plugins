@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { buildGraph, makeContext } from '../lib/graph.mjs';
+import { buildGraph, makeContext, resolve } from '../lib/graph.mjs';
 import { resolveByRule } from '../lib/resolve.mjs';
 
 const ctxOf = (files, modules = {}) => ({ ...makeContext(files), modules: new Map(Object.entries(modules)) });
@@ -63,6 +63,34 @@ test('module file names can be lower-cased or snake-cased from the module name',
   const ctx = ctxOf(['src/parser.ml', 'lib/my_app/http_client.ex']);
   assert.deepEqual(resolveByRule({ exts: ['.ml'], fileCase: 'uncap' }, 'src/main.ml', 'Parser', ctx), { files: ['src/parser.ml'] });
   assert.deepEqual(resolveByRule({ sep: '.', exts: ['.ex'], fileCase: 'snake' }, 'x.ex', 'MyApp.HTTPClient', ctx), { files: ['lib/my_app/http_client.ex'] });
+});
+
+test('dashes in a module name become underscores in its file name', () => {
+  const ctx = ctxOf(['src/my_app/core_util.clj']);
+  assert.deepEqual(resolveByRule({ sep: '.', exts: ['.clj'], fileCase: 'dash' }, 'x.clj', 'my-app.core-util', ctx), { files: ['src/my_app/core_util.clj'] });
+});
+
+test('rewrites turn a written specifier into one the rule can resolve', () => {
+  const ctx = ctxOf(['tools/lib/util.ps1', 'tools/run.ps1']);
+  const rule = { exts: ['.ps1'], rewrite: [['^path:\\$PSScriptRoot', 'path:.'], ['\\\\', '/']] };
+  assert.deepEqual(resolveByRule(rule, 'tools/run.ps1', 'path:$PSScriptRoot\\lib\\util.ps1', ctx), { files: ['tools/lib/util.ps1'] });
+});
+
+// --- languages with a resolver of their own ---
+
+test('Dart: relative files, local package paths under lib/, outside packages, and the SDK', () => {
+  const ctx = ctxOf(['lib/src/a.dart', 'lib/b.dart', 'test/t.dart']);
+  assert.deepEqual(resolve('dart', 'lib/b.dart', 'path:src/a.dart', ctx), { files: ['lib/src/a.dart'] });
+  assert.deepEqual(resolve('dart', 'test/t.dart', 'package:myapp/src/a.dart', ctx), { files: ['lib/src/a.dart'] });
+  assert.deepEqual(resolve('dart', 'lib/b.dart', 'package:http/http.dart', ctx), { external: 'http' });
+  assert.equal(resolve('dart', 'lib/b.dart', 'dart:io', ctx), null);
+});
+
+test('Swift: a module of this repo links to its target folder; others are outside packages', () => {
+  const ctx = ctxOf(['Sources/Core/A.swift', 'Sources/Core/B.swift', 'Sources/App/main.swift']);
+  assert.deepEqual(resolve('swift', 'Sources/App/main.swift', 'Core', ctx), { files: ['Sources/Core/A.swift', 'Sources/Core/B.swift'] });
+  assert.deepEqual(resolve('swift', 'Sources/App/main.swift', 'Alamofire', ctx), { external: 'Alamofire' });
+  assert.equal(resolve('swift', 'Sources/App/main.swift', 'Foundation', ctx), null);
 });
 
 // --- the graph builds the module index from facts ---
