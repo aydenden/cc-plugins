@@ -1,9 +1,11 @@
 /**
- * Import graph extraction. Pure: callers pass file paths and texts; this module never reads disk.
+ * Import graph: the regex extractor, specifier resolution, and the graph built from facts.
+ * Pure: callers pass file paths and texts; this module never reads disk.
  *
- * Extraction is regex per language, the same trade atlas makes: no parser to install, module-level
- * edges are right for the common cases, and what regex cannot see (dynamic imports, macro-made
- * modules, path aliases) is missed rather than guessed. Callers report that limit to the reader.
+ * The regex extractor is the fallback for languages tree-sitter cannot read in this install
+ * (facts.mjs decides). Module-level edges are right for the common cases, and what regex cannot
+ * see (dynamic imports, macro-made modules, path aliases) is missed rather than guessed. Callers
+ * report that limit to the reader.
  */
 
 import path from 'node:path';
@@ -223,20 +225,18 @@ export function resolve(lang, from, spec, ctx) {
 }
 
 /**
- * Build the file-level import graph.
- * @param {Array<{path: string, text: string}>} sources repo-relative paths
+ * Build the file-level import graph from extracted facts.
+ * @param {{facts: import('./facts.mjs').Fact[], extractors: Record<string, string>}} extraction from extractFacts()
  * @param {ReturnType<typeof makeContext>} ctx
- * @returns {{files: string[], edges: Array<{from: string, to: string}>, externals: Record<string, string[]>, langs: Record<string, number>}}
+ * @returns {{files: string[], edges: Array<{from: string, to: string}>, externals: Record<string, string[]>, langs: Record<string, number>, extractors: Record<string, string>}}
  */
-export function buildGraph(sources, ctx) {
+export function buildGraph({ facts, extractors }, ctx) {
   const edges = new Map();
   const externals = {};
   const langs = {};
-  for (const { path: from, text } of sources) {
-    const lang = langOf(from);
-    if (!lang) continue;
+  for (const { path: from, lang, imports } of facts) {
     langs[lang] = (langs[lang] ?? 0) + 1;
-    for (const spec of new Set(specsOf(lang, text))) {
+    for (const spec of imports) {
       const r = resolve(lang, from, spec, ctx);
       if (!r) continue;
       if (r.external) {
@@ -246,5 +246,5 @@ export function buildGraph(sources, ctx) {
       for (const to of r.files) if (to !== from) edges.set(`${from}\0${to}`, { from, to });
     }
   }
-  return { files: sources.map((s) => s.path), edges: [...edges.values()], externals, langs };
+  return { files: facts.map((f) => f.path), edges: [...edges.values()], externals, langs, extractors };
 }

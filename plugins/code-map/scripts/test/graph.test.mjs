@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { extractFacts } from '../lib/facts.mjs';
 import { buildGraph, langOf, makeContext, resolve, specsOf } from '../lib/graph.mjs';
 
 const ctxOf = (files, manifests) => makeContext(files, manifests);
@@ -93,13 +94,19 @@ test('Rust mod lines and crate paths resolve to module files; outside crates are
 
 // --- buildGraph ---
 
-test('the graph has unique file edges, no self edges, and outside packages with their users', () => {
+test('the graph has unique file edges, no self edges, and outside packages with their users', async () => {
   const sources = [
     { path: 'a.ts', text: "import b from './b';\nimport b2 from './b';\nimport x from 'lodash';" },
     { path: 'b.ts', text: "import a from './a';\nimport self from './b';" },
   ];
-  const g = buildGraph(sources, ctxOf(['a.ts', 'b.ts']));
+  const g = buildGraph(await extractFacts(sources), ctxOf(['a.ts', 'b.ts']));
   assert.deepEqual(g.edges, [{ from: 'a.ts', to: 'b.ts' }, { from: 'b.ts', to: 'a.ts' }]);
   assert.deepEqual(g.externals, { lodash: ['a.ts'] });
   assert.deepEqual(g.langs, { js: 2 });
+});
+
+test('the graph records which extractor read each language', async () => {
+  const sources = [{ path: 'a.ts', text: '' }, { path: 'm.py', text: '' }];
+  const g = buildGraph(await extractFacts(sources), ctxOf(['a.ts', 'm.py']));
+  assert.deepEqual(g.extractors, { js: 'regex', py: 'regex' });
 });

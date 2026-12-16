@@ -24,8 +24,10 @@ import { pathToFileURL } from 'node:url';
 import { evict, openRepoCache, readJson, touch, writeAtomic } from './lib/cache.mjs';
 import { chartOf, explore, report } from './lib/check.mjs';
 import { ghChanges, gitChanges } from './lib/changes.mjs';
+import { extractFacts } from './lib/facts.mjs';
 import { fileFocus, symbolFocus } from './lib/focus.mjs';
 import { buildGraph, langOf, makeContext } from './lib/graph.mjs';
+import { openGrammars } from './lib/grammars.mjs';
 import { assignFiles, buildView, foldChanges, groupsWithChanges, validateModel, viewWarnings } from './lib/model.mjs';
 import { renderFocus, renderStates, renderStructure } from './lib/render.mjs';
 
@@ -126,7 +128,7 @@ function cmdDetect() {
   return { tools, cache: { root: cache.root, maxBytes: cache.maxBytes } };
 }
 
-function extract(repoDir) {
+async function extract(repoDir) {
   const { root, git } = repoRootOf(repoDir);
   const cache = openRepoCache(root);
   const stamp = treeStamp(root, git);
@@ -138,7 +140,8 @@ function extract(repoDir) {
   else {
     const files = listFiles(root, git);
     const manifests = Object.fromEntries(files.filter((f) => path.posix.basename(f) === 'go.mod').map((f) => [f, fs.readFileSync(path.join(root, f), 'utf8')]));
-    const g = buildGraph(readSources(root, files), makeContext(files, manifests));
+    const facts = await extractFacts(readSources(root, files), { grammars: await openGrammars() });
+    const g = buildGraph(facts, makeContext(files, manifests));
     graph = { repo: root, stamp: stamp && { head: stamp.head, dirty: stamp.dirty }, builtAt: new Date().toISOString(), ...g, allFiles: files };
     writeAtomic(graphFile, JSON.stringify(graph));
   }
@@ -147,8 +150,8 @@ function extract(repoDir) {
   return { root, git, cache, graph, reused, eviction };
 }
 
-function cmdExtract(args) {
-  const { root, cache, graph, reused, eviction } = extract(args.repo ?? process.cwd());
+async function cmdExtract(args) {
+  const { root, cache, graph, reused, eviction } = await extract(args.repo ?? process.cwd());
   const modelFile = path.join(cache.dir, 'model.json');
   const externals = Object.entries(graph.externals).sort((a, b) => b[1].length - a[1].length).slice(0, 20).map(([k, v]) => `${k} (${v.length})`);
   const folders = {};
@@ -161,6 +164,7 @@ function cmdExtract(args) {
     reused,
     sourceFiles: graph.files.length,
     langs: graph.langs,
+    extractors: graph.extractors,
     edges: graph.edges.length,
     folders: Object.fromEntries(Object.entries(folders).sort((a, b) => b[1] - a[1]).slice(0, 30)),
     topExternals: externals,
@@ -178,8 +182,8 @@ function loadModel(cache, args) {
   return { model, file };
 }
 
-function cmdMap(args) {
-  const { cache, graph } = extract(args.repo ?? process.cwd());
+async function cmdMap(args) {
+  const { cache, graph } = await extract(args.repo ?? process.cwd());
   const { model } = loadModel(cache, args);
   const changes = args.changes || args['open-changes'] ? readJson(path.join(cache.dir, 'changes.json')) : null;
   if ((args.changes || args['open-changes']) && !changes) throw new UsageError('no changes recorded — run `changes` first');
@@ -198,8 +202,8 @@ function cmdMap(args) {
   return { text, notes };
 }
 
-function cmdChanges(args) {
-  const { root, git, cache } = extract(args.repo ?? process.cwd());
+async function cmdChanges(args) {
+  const { root, git, cache } = await extract(args.repo ?? process.cwd());
   let files;
   let source;
   if (args.pr) {
@@ -231,8 +235,8 @@ function cmdChanges(args) {
   return { source, files: files.length, added: files.filter((f) => f.status === 'A').length, deleted: files.filter((f) => f.status === 'D').length, list: files.slice(0, 50).map((f) => `${f.status} ${f.path} +${f.add} −${f.del}`) };
 }
 
-function cmdFocus(args) {
-  const { root, cache, graph } = extract(args.repo ?? process.cwd());
+async function cmdFocus(args) {
+  const { root, cache, graph } = await extract(args.repo ?? process.cwd());
   const modelFile = path.join(cache.dir, 'model.json');
   const model = readJson(modelFile);
   const assigned = model && !validateModel(model).length ? assignFiles(model, graph.files) : { owner: new Map(), excluded: [] };
@@ -318,10 +322,10 @@ async function main(argv) {
   };
   switch (cmd) {
     case 'detect': print(cmdDetect()); return 0;
-    case 'extract': print(cmdExtract(args)); return 0;
-    case 'map': print(cmdMap(args)); return 0;
-    case 'changes': print(cmdChanges(args)); return 0;
-    case 'focus': print(cmdFocus(args)); return 0;
+    case 'extract': print(await cmdExtract(args)); return 0;
+    case 'map': print(await cmdMap(args)); return 0;
+    case 'changes': print(await cmdChanges(args)); return 0;
+    case 'focus': print(await cmdFocus(args)); return 0;
     case 'check': { const out = await cmdCheck(args); print(out); return out.broken ? 1 : 0; }
     case 'cache': print(cmdCache()); return 0;
     default: throw new UsageError(`unknown command "${cmd ?? ''}" — detect | extract | map | changes | focus | check | cache`);
