@@ -7,11 +7,13 @@ skills — restating it just creates a copy that drifts.
 
 ## Invariants
 
-**1. Never introduce a runtime dependency.** Scripts are `.mjs` using only `node:`
-builtins, or bash. If something seems to need an npm package, stop and ask. llm-wiki
-discarded a finished search-backend design (Orama · bge-m3 · onnxruntime) over this.
-No `package.json`, no lockfile — that is the correct state.
-One approved exception to the language rule: `llm-wiki/scripts/surya-guard/sitecustomize.py`
+**1. npm 의존성은 Claude Code 자동 설치로만 들인다.** 플러그인 루트의 `package.json` +
+`package-lock.json`(v3)은 설치·업데이트 때 `--ignore-scripts` 로 깔린다. 새 라이브러리는 먼저 묻는다.
+- postinstall 이 필요한 패키지는 쓸 수 없다. 순수 JS, 동봉 wasm, `optionalDependencies` 바이너리만 쓴다.
+- 버전은 정확히 고정한다. git·file 의존과 `overrides` 는 금지한다. 어기면 설치가 조용히 빠지므로 테스트로 지킨다.
+- 설치가 없을 수 있다. 라이브러리는 어댑터에서만 import 하고, 없으면 의존 없는 경로로 내려간다.
+
+Scripts are `.mjs` or bash. One approved exception: `llm-wiki/scripts/surya-guard/sitecustomize.py`
 runs inside marker's own Python (the loop it stops can only be fixed where the request
 is built) and adds no package. It is not a precedent — ask before adding another.
 
@@ -41,6 +43,8 @@ rather than defining it inline.
 ## Tests
 
 Two runners, both must pass:
+
+의존성이 있는 플러그인은 그 폴더에서 `npm ci --ignore-scripts` 를 먼저 한다. 로컬에서는 자동 설치가 돌지 않는다.
 
 ```bash
 node --test "plugins/**/*.test.mjs" "shared/**/*.test.mjs"
