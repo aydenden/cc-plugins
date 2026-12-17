@@ -17,7 +17,7 @@
  * @property {number} line
  * @property {'fact'|'inferred'} conf fact when the key is written out, inferred when a convention supplies it
  * @property {string} rule the pattern that found it
- * @property {string} [id] a prefix's name, by which the points under it and its mounts find it
+ * @property {string} [id] the name by which the points under it and its mounts find it — a prefix's, or a write's that is one too
  * @property {string} [base] id of the prefix the point sits under
  * @property {string} [onto] a mount's: id of the prefix it mounts
  * @property {true} [mounted] a prefix that is reached only through its mounts — a router
@@ -74,7 +74,8 @@ function segmentsOf(text) {
  * @returns {(p: Point) => {texts: string[], why?: string}}
  */
 function speller(points, env) {
-  const prefixes = new Map(points.filter((p) => p.role === 'prefix' && p.id).map((p) => [p.id, p]));
+  // any point naming an id prefixes the points based on it — an async thunk is a write and a prefix
+  const prefixes = new Map(points.filter((p) => p.id).map((p) => [p.id, p]));
   const mounts = new Map();
   for (const m of points) {
     if (m.role !== 'mount') continue;

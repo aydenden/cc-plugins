@@ -23,7 +23,15 @@
  *   - `key` argument index, or the name(s) of a named argument or option; absent for an empty key;
  *     `$file` the URL the file's path spells, an `index` file naming its directory; any other
  *     `$`-text spells the key from the site's names `$name`, `$cls`, `$fn` (`$cls.$name`) and
- *     `$tail`, the receiver past its root with `/` between; a missing name drops the row
+ *     `$tail`, the receiver past its root with `/` between; a missing name drops the row.
+ *     `$argtail` the name passed first past its root (`fulfilled` of `fetchUser.fulfilled`), empty
+ *     when there is none
+ *   - `segments` the key is an array, one segment per element; a name past the first, an object or
+ *     anything else is a parameter
+ *   - `each` a point for every element of an array key (or of the one a function returns); an object
+ *     element is keyed by the fields named, in order
+ *   - `prefix` a state write reaches every key under its own: `true`, the name of an option that
+ *     turns it off when `true` (`exact`), or `partial` — an `each` element naming fewer fields
  *   - `nest` regex on the names of the calls around this one whose first argument is a key it
  *     sits under (a nested route config)
  *   - `optional` a missing key is an empty one (`@Get()`); `literal` the key must have written
@@ -34,14 +42,18 @@
  *   - `in` the name of a function option whose return value holds the key and method
  *   - `id`, `base`, `onto` `$as` the bound name, `$recv` the receiver, `$cls` the class, `$argN` a name
  *     passed, `$opt:<name>` a name passed as an option, `$outer:<regex>` the nearest call around this
- *     one with a matching callee — its receiver, or else its bound name; a list takes the first found.
- *     A row needing `$argN`, `$opt:` or `$outer:` does not apply where that name is missing
+ *     one with a matching callee — its receiver, or else its bound name; `$arghead` the root of the
+ *     name passed first, or what the call passed first calls (`dispatch(load())`); a list takes the
+ *     first found. A row needing `$argN`, `$arghead`, `$opt:` or `$outer:` does not apply where that
+ *     name is missing. A write with an `id` is also the prefix of the points based on it
  *   - `entity` a table mapping's class: `$cls`, `$typeArg0` a member type's first type argument
  *     (`DbSet<User>`), `$recvType` the type argument on the receiver (`Entity<Order>()`)
  * - `mounted` a prefix reached only through its mounts — a router
  * - `tokens` `aspnet`: route tokens and rooted templates; `sveltekit`: a rest parameter that also
  *   matches no segment; `snake`: Spring Boot's default table naming (`UserAccount` → `user_account`); `graphql`: an operation document keyed by its root type and first root field
  * - `conf` inferred when a convention, not the code, supplies the key
+ * - `scope` the first segment of a state key, so one library's keys never meet another's; a point
+ *   under a base takes its base's
  * - role `escape` marks where a kind's keys leave the code (raw SQL, conventional routing): it makes
  *   no link but keeps the kind's coverage from claiming an absence
  *
@@ -62,6 +74,10 @@ const FASTAPI = ['fastapi-app', 'fastapi-router'];
 const ROUTE_KEY = { key: [0, 'value', 'path'], optional: true };
 const TRPC_ROUTER = '^([\\w$]+\\.)?(router|createTRPCRouter)$';
 const GQL_ROOT = '^(Query|Mutation|Subscription)$';
+const QUERY = { langs: JS, kind: 'state', scope: 'query' };
+const ACTION = { langs: JS, kind: 'state', scope: 'action' };
+const ACTION_CASE = '^(on|ofType)$|\\.addCase$';
+const DISPATCH = '(^|\\.)dispatch$';
 
 export const ROWS = [
   // --- Annotated routes: a class prefix, method routes under it ---
@@ -141,6 +157,25 @@ export const ROWS = [
   { rule: 'sqlalchemy-table', langs: PY, kind: 'table', role: 'map', match: { site: 'call', callee: '^(sa\\.|sqlalchemy\\.)?Table$' }, take: { key: 0, literal: true } },
   { rule: 'typeorm-entity', langs: JS, kind: 'table', role: 'map', match: { site: 'ann', callee: '^Entity$', on: 'class' }, take: { key: [0, 'name'], entity: '$cls' } },
   { rule: 'drizzle-table', langs: JS, kind: 'table', role: 'map', match: { site: 'call', callee: '^(pg|mysql|sqlite)Table$' }, take: { key: 0, literal: true } },
+
+  // --- FE state: TanStack Query keys, read by hooks and filled or invalidated through the client ---
+  { rule: 'tanstack-read', ...QUERY, role: 'read', match: { site: 'call', callee: '^(useQuery|useSuspenseQuery|useInfiniteQuery|useSuspenseInfiniteQuery|queryOptions|infiniteQueryOptions)$' }, take: { key: 'queryKey', segments: true } },
+  { rule: 'tanstack-get', ...QUERY, role: 'read', match: { site: 'call', callee: '\\.(getQueryData|getQueryState)$' }, take: { key: 0, segments: true } },
+  { rule: 'tanstack-set', ...QUERY, role: 'write', match: { site: 'call', callee: '\\.setQueryData$' }, take: { key: 0, segments: true } },
+  { rule: 'tanstack-fetch', ...QUERY, role: 'write', match: { site: 'call', callee: '\\.(fetchQuery|prefetchQuery|ensureQueryData|fetchInfiniteQuery|prefetchInfiniteQuery)$' }, take: { key: 'queryKey', segments: true } },
+  { rule: 'tanstack-filter', ...QUERY, role: 'write', match: { site: 'call', callee: '\\.(invalidateQueries|refetchQueries|resetQueries|removeQueries|setQueriesData)$' }, take: { key: ['queryKey', 0], segments: true, optional: true, prefix: 'exact' } },
+
+  // --- FE state: RTK Query cache tags, `type` then `id` ---
+  { rule: 'rtkq-provides', langs: JS, kind: 'state', scope: 'tag', role: 'read', match: { site: 'key', callee: '^providesTags$' }, take: { key: 0, each: ['type', 'id'] } },
+  { rule: 'rtkq-invalidates', langs: JS, kind: 'state', scope: 'tag', role: 'write', match: { site: 'key', callee: '^invalidatesTags$' }, take: { key: 0, each: ['type', 'id'], prefix: 'partial' } },
+
+  // --- FE state: Redux and NgRx action types, handled and sent by the creator's name ---
+  { rule: 'redux-thunk', ...ACTION, role: 'write', match: { site: 'call', callee: '^createAsyncThunk$' }, take: { key: 0, literal: true, id: '$as', prefix: true } },
+  { rule: 'action-creator', ...ACTION, role: 'prefix', match: { site: 'call', callee: '^createAction$' }, take: { key: 0, literal: true, id: '$as' } },
+  { rule: 'action-case-type', ...ACTION, role: 'read', match: { site: 'call', callee: ACTION_CASE }, take: { key: 0, literal: true } },
+  { rule: 'action-case', ...ACTION, role: 'read', match: { site: 'call', callee: ACTION_CASE }, take: { key: '$argtail', base: '$arghead' } },
+  { rule: 'dispatch-type', ...ACTION, role: 'write', match: { site: 'call', callee: DISPATCH }, take: { key: 'type', literal: true } },
+  { rule: 'dispatch', ...ACTION, role: 'write', match: { site: 'call', callee: DISPATCH }, take: { key: '$argtail', base: '$arghead', prefix: true } },
 
   // --- FE HTTP clients ---
   { rule: 'fetch', langs: JS, kind: 'http', role: 'call', match: { site: 'call', callee: '^(fetch|\\$fetch|ofetch|useFetch|useLazyFetch)$' }, take: { key: 0, method: 'opt:method|GET' } },

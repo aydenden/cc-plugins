@@ -379,6 +379,84 @@ test('ORM tables: a written table name is a fact for its entity, a name a conven
   ])), ['table map accounts entity=Account @1', 'table map users @3']);
 });
 
+test('TanStack Query: a query key array is the key, segment by segment; invalidating reaches every key under its own unless exact', needsInstall, async () => {
+  assert.deepEqual(brief(await pointsOf('web/todos.tsx', [
+    "const { data } = useQuery({ queryKey: ['todos'], queryFn });",
+    "useSuspenseQuery({ queryKey: ['todo', id], queryFn: () => get(id) });",
+    "queryClient.setQueryData(['todo', { id: 5 }], data);",
+    "queryClient.invalidateQueries({ queryKey: ['todos'] });",
+    "await qc.invalidateQueries({ queryKey: ['todos'], exact: true });",
+    'queryClient.invalidateQueries();',
+    'useQuery({ queryKey: todoKeys.all });',
+    'useQuery(GET_TODOS);',
+  ])), [
+    'state read query/todos @1',
+    'state read query/todo/{id} @2',
+    'state write query/todo/{id} @3',
+    'state write query/todos match=prefix @4',
+    'state write query/todos @5',
+    'state write query match=prefix @6',
+    'state read query/<todoKeys.all> @7',
+  ]);
+});
+
+test('RTK Query tags: each tag an endpoint provides is read, each it invalidates written; a tag type alone reaches every id of it', needsInstall, async () => {
+  assert.deepEqual(brief(await pointsOf('web/api.ts', [
+    'export const api = createApi({',
+    '  endpoints: (b) => ({',
+    "    getPosts: b.query({ query: () => 'posts', providesTags: ['Post'] }),",
+    "    getPost: b.query({ query: (id) => `post/${id}`, providesTags: (r, e, id) => [{ type: 'Post', id }] }),",
+    "    addPost: b.mutation({ query: (body) => ({ url: 'posts', method: 'POST', body }), invalidatesTags: ['Post', 'Feed'] }),",
+    "    editPost: b.mutation({ query: (p) => ({ url: 'posts', method: 'PUT' }), invalidatesTags: (r, e, arg) => [{ type: 'Post', id: arg.id }, { type: 'Post', id: 'LIST' }] }),",
+    '    other: b.query({ query: () => "x", providesTags: (r) => (r ? r.map(f) : []) }),',
+    '  }),',
+    '});',
+  ]).then((ps) => ps.filter((p) => p.kind === 'state'))), [
+    'state read tag/Post @3',
+    'state read tag/Post/{id} @4',
+    'state write tag/Post match=prefix @5',
+    'state write tag/Feed match=prefix @5',
+    'state write tag/Post/{arg.id} @6',
+    'state write tag/Post/LIST @6',
+    'state read tag/<?> @7',
+  ]);
+});
+
+test('Redux and NgRx action types: a creator names its type, the cases, reducers and effects handling it and the dispatches sending it sit under that name', needsInstall, async () => {
+  assert.deepEqual(brief(await pointsOf('web/users.ts', [
+    "export const fetchUserById = createAsyncThunk('users/fetchById', async (id) => get(id));",
+    "export const added = createAction('todos/added');",
+    'builder.addCase(fetchUserById.fulfilled, (s, a) => {});',
+    "builder.addCase('todos/removed', f);",
+    'dispatch(fetchUserById(1));',
+    'store.dispatch(added());',
+    "dispatch({ type: 'todos/cleared' });",
+    'dispatch(action);',
+  ])), [
+    'state write action/users/fetchById id=fetchUserById match=prefix @1',
+    'state prefix action/todos/added id=added @2',
+    'state read fulfilled base=fetchUserById @3',
+    'state read action/todos/removed @4',
+    'state write base=fetchUserById match=prefix @5',
+    'state write base=added match=prefix @6',
+    'state write action/todos/cleared @7',
+    'state write base=action match=prefix @8',
+  ]);
+  assert.deepEqual(brief(await pointsOf('web/users.effects.ts', [
+    "export const loadUsers = createAction('[Users Page] Load');",
+    'export const reducer = createReducer(initial, on(loadUsers, (s) => ({ ...s, loading: true })));',
+    'load$ = createEffect(() => this.actions$.pipe(ofType(loadUsers), switchMap(() => api.get())));',
+    'this.store.dispatch(loadUsers());',
+    "ofType('[Users API] Loaded');",
+  ])), [
+    'state prefix action/[Users Page] Load id=loadUsers @1',
+    'state read base=loadUsers @2',
+    'state read base=loadUsers @3',
+    'state write base=loadUsers match=prefix @4',
+    'state read action/[Users API] Loaded @5',
+  ]);
+});
+
 test('Express: an app or router is a prefix, a handler route serves under it, `use` mounts a router', needsInstall, async () => {
   const ps = await pointsOf('srv/app.js', [
     'const app = express();',

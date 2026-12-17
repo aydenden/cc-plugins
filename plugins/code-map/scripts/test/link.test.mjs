@@ -121,6 +121,20 @@ test('a state key written joins its readers; a prefix write reaches every key un
   ]);
 });
 
+test('a write that names an id is also the prefix of the points based on it: an async thunk reaches the cases handling its outcomes', () => {
+  const r = link([
+    point({ kind: 'state', role: 'write', match: 'prefix', id: 'web/thunks.ts#fetchUser', parts: [lit('action/users/fetch')], file: 'web/thunks.ts' }),
+    point({ kind: 'state', role: 'read', base: 'web/thunks.ts#fetchUser', parts: [lit('fulfilled')], file: 'web/usersSlice.ts' }),
+    point({ kind: 'state', role: 'prefix', id: 'web/actions.ts#load', parts: [lit('action/[Users] Load')], file: 'web/actions.ts' }),
+    point({ kind: 'state', role: 'write', match: 'prefix', base: 'web/actions.ts#load', parts: [], file: 'web/page.ts' }),
+    point({ kind: 'state', role: 'read', base: 'web/actions.ts#load', parts: [], file: 'web/reducer.ts' }),
+  ]);
+  assert.deepEqual(arrows(r), [
+    'web/page.ts -> web/reducer.ts state action/[Users] Load fact',
+    'web/thunks.ts -> web/usersSlice.ts state action/users/fetch/fulfilled fact',
+  ]);
+});
+
 test('a kind is complete — an absence may be claimed — only when no file went unread, no key unresolved and no escape was seen', () => {
   const r = link([
     point({ kind: 'http', role: 'serve', method: 'GET', parts: [lit('/a')], file: 'srv/a.js' }),

@@ -137,6 +137,9 @@ function argOfNode(n, T, consts) {
     return { fn: true, ...(ret && { ret: argOfNode(ret, T, consts) }) };
   }
   if (T.arrays.includes(n.type)) return { arr: n.namedChildren.map((c) => argOfNode(c, T, consts)) };
+  if (n.type === 'true') return { bool: true };
+  // a call passed along, `dispatch(load())`: what it calls names it
+  if (T.calls.includes(n.type)) return { other: true, call: flat(n.childForFieldName('function')?.text ?? '') };
   return { other: true };
 }
 
@@ -414,6 +417,8 @@ function nameOf(s, how) {
     const t = /<([\w.]+)>/.exec(s.recv)?.[1];
     return t && lastName(t);
   }
+  // `fetchUser.fulfilled` → `fetchUser`; `load()` → `load`
+  if (how === '$arghead') return nameIn(s.args[0])?.split('.')[0] ?? (s.args[0]?.call || undefined);
   const arg = /^\$arg(\d)$/.exec(how);
   if (arg) return nameIn(s.args[Number(arg[1])]);
   if (how.startsWith('$opt:')) return nameIn(argOf(s, how.slice(5)));
@@ -426,7 +431,7 @@ function nameOf(s, how) {
 }
 
 // a name that is what the point is about: the row does not apply without it
-const needed = (how) => (Array.isArray(how) ? how.every(needed) : /^\$(arg\d|opt:|outer:)/.test(how ?? ''));
+const needed = (how) => (Array.isArray(how) ? how.every(needed) : /^\$(arg\d|arghead|opt:|outer:)/.test(how ?? ''));
 
 function methodOf(s, how) {
   if (!how) return undefined;
@@ -510,9 +515,49 @@ function nested(parts, s, nest) {
   return keys.flatMap((k, i) => (i ? [lit('/'), ...k] : k));
 }
 
-/** The point a row makes of a site, or null when the site lacks what the row takes. */
+/**
+ * A key written as an array, one segment per element: a name past the first is a parameter, and
+ * so is an object (`{ id }`) or anything else; a key that is not an array is spelled as written,
+ * or stands as a reference when it cannot be.
+ */
+function segmentParts(a) {
+  if (!a?.arr) return a?.parts ?? [{ ref: 'expr', name: '?' }];
+  return a.arr.flatMap((e, i) => {
+    let ps;
+    if (e.parts) ps = i ? e.parts.map((p) => (p.ref ? { param: p.name } : p)) : e.parts;
+    else ps = [{ param: e.obj ? Object.keys(e.obj).join(',') : '?' }];
+    return i ? [lit('/'), ...ps] : ps;
+  });
+}
+
+/**
+ * `each`: a point for every element of an array key, a function's returned one included. An
+ * object element is keyed by the fields `each` names, in order; one that names fewer — a string
+ * gives the first field alone — reaches every key under its own when the row's `prefix` is `partial`.
+ */
+function eachPoint(row, s, path) {
+  const t = row.take;
+  let a = argOf(s, t.key);
+  if (a?.fn) a = a.ret;
+  if (!a) return null;
+  return (a.arr ?? [a]).flatMap((e) => {
+    let parts = [{ ref: 'expr', name: '?' }];
+    let partial = false;
+    if (e.parts) [parts, partial] = [e.parts, t.each.length > 1];
+    else if (e.obj) {
+      const fields = t.each.map((f) => e.obj[f]?.parts);
+      partial = fields.some((f) => !f);
+      parts = fields.filter(Boolean).flatMap((ps, i) => (i ? [lit('/'), ...ps.map((p) => (p.ref ? { param: p.name } : p))] : ps));
+    }
+    const one = { ...row, take: { ...t, each: undefined, key: 0, prefix: t.prefix === 'partial' && partial } };
+    return pointOf(one, { ...s, args: [{ parts }], named: {} }, path) ?? [];
+  });
+}
+
+/** The point a row makes of a site — several for an `each` row — or null when the site lacks what the row takes. */
 function pointOf(row, s, path) {
   const t = row.take;
+  if (t.each) return eachPoint(row, s, path);
   let parts = row.role === 'escape' ? [lit(s.name)] : [];
   const route = t.key === '$file' ? fileRoute(row, path) : null;
   // `in`: the key and method are in what a function option returns
@@ -523,11 +568,16 @@ function pointOf(row, s, path) {
   else if (typeof t.key === 'string' && t.key.startsWith('$')) {
     // a key spelled from the site's own names: `$name`, `$cls.$name`
     // `$tail` the receiver past its root: `trpc.user.get` → `user/get`
-    const names = { ...s, tail: s.recv.split('.').slice(1).join('/') };
+    // `$argtail` the name passed first past its root, `fulfilled` of `fetchUser.fulfilled`, and may be empty
+    const names = { ...s, tail: s.recv.split('.').slice(1).join('/'), argtail: nameIn(s.args[0])?.split('.').slice(1).join('/') ?? '' };
     let missing = false;
-    const text = t.key.replace(/\$(name|cls|fn|tail)/g, (_, k) => names[k] || ((missing = true), ''));
+    const text = t.key.replace(/\$(name|cls|fn|tail|argtail)/g, (_, k) => (k === 'argtail' ? names.argtail : names[k] || ((missing = true), '')));
     if (missing) return null;
-    parts = [lit(text)];
+    parts = text ? [lit(text)] : [];
+  } else if (t.key !== undefined && t.segments) {
+    const a = argOf(from, t.key);
+    if (!a && !t.optional) return null;
+    parts = a ? segmentParts(a) : [];
   } else if (t.key !== undefined) {
     const found = first(argOf(from, t.key))?.parts;
     if (!found && !t.optional) return null;
@@ -552,11 +602,15 @@ function pointOf(row, s, path) {
   if (['id', 'base', 'onto'].some((k) => t[k] && needed(t[k]) && !names[k])) return null;
   // an ASP.NET action template starting at the root ignores the controller's route
   if (row.tokens === 'aspnet' && /^~?\//.test(parts[0]?.lit ?? '')) delete names.base;
+  // a library's keys live in their own space; a key under a base takes the base's
+  if (row.scope && !names.base) parts = [lit(row.scope), ...(parts.length ? [lit('/'), ...parts] : [])];
+  const prefix = t.prefix && !(typeof t.prefix === 'string' && argOf(s, t.prefix)?.bool);
   return {
     kind: row.kind, role: row.role, ...(method && { method }), parts, line: s.line,
     conf: row.conf ?? 'fact', rule: row.rule,
     ...Object.fromEntries(Object.entries(names).filter(([, v]) => v)),
     ...(row.mounted && { mounted: true }),
+    ...(prefix && { match: 'prefix' }),
   };
 }
 
@@ -575,8 +629,8 @@ export function pointsOf(root, grammar, path) {
   const first = (s, boundBy, usable) => {
     for (const row of rows) {
       if (!usable(row) || !matches(row, s, boundBy, path)) continue;
-      const p = pointOf(row, s, path);
-      if (p) return { row, p };
+      const ps = [pointOf(row, s, path) ?? []].flat();
+      if (ps.length) return { row, ps };
     }
     return null;
   };
@@ -584,7 +638,7 @@ export function pointsOf(root, grammar, path) {
   const boundBy = new Map();
   for (const s of sites) {
     const got = first(s, boundBy, (row) => !row.match.from);
-    if (got?.p.id) boundBy.set(got.p.id, got.row.rule);
+    if (got?.ps[0].id) boundBy.set(got.ps[0].id, got.row.rule);
   }
-  return sites.map((s) => first(s, boundBy, () => true)?.p).filter(Boolean).sort((a, b) => a.line - b.line);
+  return sites.flatMap((s) => first(s, boundBy, () => true)?.ps ?? []).sort((a, b) => a.line - b.line);
 }
