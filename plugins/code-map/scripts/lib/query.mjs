@@ -13,7 +13,8 @@ import { langOf } from './packs.mjs';
  * @property {string[]} [prefix] keep only files under one of these path prefixes
  * @property {string[]} [lang] keep only files of these languages (the ids extract lists in `langs`)
  * @property {string} [exclude] drop files matching this regular expression
- * @property {string} [focus] keep files matching this regular expression and their neighbours
+ * @property {string} [focus] keep files matching this regular expression and their neighbours, but
+ *   not the edges between two neighbours at the outermost hop
  * @property {number} [depth] hops of neighbours --focus keeps, either direction (default 1)
  * @property {string} [reaches] keep files matching this regular expression and all that depend on them
  * @property {string} [collapse] fold files into folders, last: a folder depth (`2`) or a regular
@@ -38,9 +39,10 @@ export function query(graph, { prefix, lang, exclude, focus, depth = 1, reaches,
     && !excluded?.test(f));
   let edges = between(graph.edges, new Set(files));
   if (focus) {
-    const near = walk(files.filter((f) => new RegExp(focus).test(f)), edges, depth, 'both');
-    files = files.filter((f) => near.has(f));
-    edges = between(edges, near);
+    const hop = walk(files.filter((f) => new RegExp(focus).test(f)), edges, depth, 'both');
+    files = files.filter((f) => hop.has(f));
+    // edges inside the outermost ring say how the neighbours connect, not how the focus does
+    edges = between(edges, hop).filter((e) => Math.min(hop.get(e.from), hop.get(e.to)) < depth);
   }
   if (reaches) {
     const users = walk(files.filter((f) => new RegExp(reaches).test(f)), edges, Infinity, 'in');
@@ -80,7 +82,11 @@ function collapsed(graph, rule, unfolded) {
 
 const between = (edges, kept) => edges.filter((e) => kept.has(e.from) && kept.has(e.to));
 
-/** Files reached from `start` in up to `hops` steps: against edge direction (`in`), or either way. */
+/**
+ * Files reached from `start` in up to `hops` steps — against edge direction (`in`), or either way —
+ * each with the fewest steps that reach it.
+ * @returns {Map<string, number>}
+ */
 function walk(start, edges, hops, direction) {
   const next = new Map();
   const link = (a, b) => { if (!next.has(a)) next.set(a, []); next.get(a).push(b); };
@@ -88,10 +94,10 @@ function walk(start, edges, hops, direction) {
     link(e.to, e.from);
     if (direction === 'both') link(e.from, e.to);
   }
-  const seen = new Set(start);
+  const seen = new Map(start.map((f) => [f, 0]));
   let frontier = start;
-  for (let hop = 0; hop < hops && frontier.length; hop++) {
-    frontier = frontier.flatMap((f) => next.get(f) ?? []).filter((f) => !seen.has(f) && seen.add(f));
+  for (let hop = 1; hop <= hops && frontier.length; hop++) {
+    frontier = frontier.flatMap((f) => next.get(f) ?? []).filter((f) => !seen.has(f) && seen.set(f, hop));
   }
   return seen;
 }

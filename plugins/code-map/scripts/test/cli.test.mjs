@@ -381,6 +381,28 @@ test('map drops what the filters drop; focus takes --model for group names and f
   assert.match(missing.stderr, /no model at/);
 });
 
+test('a map over its arrow limit proposes one sheet per busiest box, as commands that draw fewer arrows', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const ids = ['a', 'b', 'c', 'd'];
+  // every box imports every other box: 12 arrows
+  const { repo } = committedRepo(tmp, Object.fromEntries(ids.map((x) => [`${x}/m.ts`, ids.filter((y) => y !== x).map((y) => `import '../${y}/m';\n`).join('')])));
+  const model = path.join(tmp, 'model.json');
+  fs.writeFileSync(model, JSON.stringify({ groups: ids.map((id) => ({ id, name: id.toUpperCase(), paths: [`${id}/**`] })) }));
+  const cache = path.join(tmp, 'cache');
+  const r = cm(['map', '--model', model, '--max-edges', '5', '--format', 'json', '--repo', repo], cache);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(JSON.parse(r.stdout).edges.length, 12);
+  assert.match(r.stderr, /12 arrows \(> 5\)/);
+  const sheets = [...r.stderr.matchAll(/^ {2}code-map map (.+?) +# (.+)$/gm)];
+  assert.equal(sheets.length, 3, r.stderr);
+  // a proposed sheet is a command line a shell can run as written
+  const argvOf = (line) => [...line.matchAll(/'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2]);
+  const next = cm(['map', ...argvOf(sheets[0][1]), '--format', 'json', '--repo', repo], cache);
+  assert.equal(next.status, 0, next.stderr);
+  assert.ok(JSON.parse(next.stdout).edges.length < 12);
+});
+
 test('a graph extracted by another build of code-map is extracted again even at the same commit', (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));

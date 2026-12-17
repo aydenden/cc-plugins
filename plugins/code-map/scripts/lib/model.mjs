@@ -172,7 +172,7 @@ export function buildView(model, graph, { open = [] } = {}) {
 export function viewWarnings(view, { maxEdges = 25 } = {}) {
   const w = [];
   if (view.unplaced.length) w.push(`${view.unplaced.length} file(s) unplaced — add them to a group's paths or to exclude`);
-  if (view.edges.length > maxEdges) w.push(`${view.edges.length} arrows (> ${maxEdges}) — open fewer groups or mark a hub quiet`);
+  if (view.edges.length > maxEdges) w.push(`${view.edges.length} arrows (> ${maxEdges}) — open fewer groups, mark a hub quiet, or draw one box at a time`);
   const groupNodes = view.nodes.filter((n) => view.byId.has(n) && !view.byId.get(n).group.quiet);
   for (const n of groupNodes) {
     const peers = new Set(view.edges.filter((e) => e.from === n || e.to === n).map((e) => (e.from === n ? e.to : e.from)));
@@ -180,6 +180,26 @@ export function viewWarnings(view, { maxEdges = 25 } = {}) {
     if (!peers.size && (view.fileCount.get(n) ?? 0) > 0) w.push(`"${n}" connects to nothing — merge it or add a link`);
   }
   return w;
+}
+
+/**
+ * The group boxes with the most arrows, each with a pattern matching its files — the next sheets to
+ * draw when one map holds too many arrows: one box and how it connects, rather than everything.
+ * @param {ReturnType<typeof buildView>} view
+ * @param {number} [top]
+ * @returns {Array<{id: string, name: string, arrows: number, pattern: string}>} busiest first, ties by id
+ */
+export function busiestBoxes(view, top = 3) {
+  const globsOf = (g) => [...(g.paths ?? []), ...(g.children ?? []).flatMap(globsOf)];
+  return view.nodes.filter((n) => view.byId.has(n))
+    .map((id) => ({ id, arrows: view.edges.filter((e) => e.from === id || e.to === id).length }))
+    .filter((b) => b.arrows > 0)
+    .sort((a, b) => b.arrows - a.arrows || a.id.localeCompare(b.id))
+    .slice(0, top)
+    .map(({ id, arrows }) => {
+      const group = view.byId.get(id).group;
+      return { id, name: group.name, arrows, pattern: globsOf(group).map((g) => globRe(g).source.replaceAll('\\/', '/')).join('|') };
+    });
 }
 
 /**

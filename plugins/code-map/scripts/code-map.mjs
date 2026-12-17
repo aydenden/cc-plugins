@@ -26,7 +26,7 @@ import { fileFocus, hubs, pathBetween, symbolFocus, textSymbolFocus } from './li
 import { buildGraph, isManifest, langOf, makeContext } from './lib/graph.mjs';
 import { fromMachine, loadXstate } from './lib/machine.mjs';
 import { openGrammars } from './lib/grammars.mjs';
-import { assignFiles, buildView, foldChanges, groupsWithChanges, validateModel, viewWarnings } from './lib/model.mjs';
+import { assignFiles, buildView, busiestBoxes, foldChanges, groupsWithChanges, validateModel, viewWarnings } from './lib/model.mjs';
 import { query } from './lib/query.mjs';
 import { renderStates, renderStructure } from './lib/render.mjs';
 
@@ -177,6 +177,12 @@ function checkPattern(args, name) {
   if (typeof args[name] !== 'string') throw new UsageError(`--${name} needs a value`);
   try { new RegExp(args[name]); } catch (err) { throw new UsageError(`--${name}: ${err.message}`); }
 }
+
+/**
+ * An argument in single quotes, which bash and PowerShell both take literally; null for a value
+ * holding a single quote, since the two shells escape it differently.
+ */
+const quoted = (s) => (s.includes("'") ? null : `'${s}'`);
 
 /** A file the user named must survive the filters, or the lens would answer about nothing. */
 function requireFile(view, file) {
@@ -436,7 +442,16 @@ async function cmdMap(args) {
   };
   const { text } = output(result, args, provenanceOf(args, graph.stamp, graph.builtAt));
   if (typeof args.format !== 'string' || args.format === 'mermaid') writeAtomic(path.join(cache.dir, 'map.mmd'), text);
-  const notes = viewWarnings(view, { maxEdges: intArg(args['max-edges'], 'max-edges') });
+  const maxEdges = intArg(args['max-edges'], 'max-edges') ?? 25;
+  const notes = viewWarnings(view, { maxEdges });
+  if (view.edges.length > maxEdges) {
+    // proposed, not drawn: one chart per answer keeps each one readable
+    const keep = [...(args.model ? ['--model', args.model] : []), ...(typeof args.open === 'string' ? ['--open', args.open] : [])];
+    for (const b of busiestBoxes(view)) {
+      const argv = ['--focus', b.pattern, ...keep].map((a, i) => (i % 2 ? quoted(a) : a));
+      if (!argv.includes(null)) notes.push(`  code-map map ${argv.join(' ')}  # ${b.name}: ${b.arrows} arrows`);
+    }
+  }
   if (view.unplaced.length) notes.push(`unplaced: ${view.unplaced.slice(0, 15).join(', ')}${view.unplaced.length > 15 ? ' …' : ''}`);
   const unmatched = Object.entries(view.unmatchedExternals).sort((a, b) => b[1] - a[1]).slice(0, 10);
   if (unmatched.length) notes.push(`outside packages not in the model: ${unmatched.map(([k, n]) => `${k}(${n})`).join(', ')}`);

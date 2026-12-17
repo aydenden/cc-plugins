@@ -36,6 +36,12 @@ test('--focus keeps the matching files and their neighbours up to --depth hops, 
   assert.deepEqual(query(g, { focus: '^c\\.ts$', depth: 0 }).files, ['c.ts']);
 });
 
+test('--focus drops edges between files of the outermost hop, so the result shows how the focus connects', () => {
+  const g = graphOf([['a.ts', 'f.ts'], ['f.ts', 'b.ts'], ['a.ts', 'b.ts'], ['b.ts', 'c.ts']]);
+  assert.deepEqual(arrows(query(g, { focus: '^f\\.ts$' })), ['a.ts -> f.ts', 'f.ts -> b.ts']);
+  assert.deepEqual(arrows(query(g, { focus: '^f\\.ts$', depth: 2 })), ['a.ts -> b.ts', 'a.ts -> f.ts', 'b.ts -> c.ts', 'f.ts -> b.ts']);
+});
+
 test('--collapse N folds files into their first N folders, merging edges and dropping those inside a folder', () => {
   const g = graphOf([
     ['src/app/main.ts', 'src/lib/util.ts'],
