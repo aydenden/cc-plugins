@@ -155,6 +155,39 @@ function expand(spec, sep) {
 
 const typeOnly = (n) => n.children.some((c) => !c.isNamed && c.type === 'type');
 
+// `pub` written on the item itself; a visibility nested deeper belongs to something inside it
+const isPublic = (n) => n.namedChildren.some((c) => c.type === 'visibility_modifier' && /^pub\b/.test(c.text));
+
+/** The names an `export … from` passes on, each with the name it has where it comes from. */
+function reexported(n, from) {
+  const clause = n.namedChildren.find((c) => c.type === 'export_clause');
+  if (clause) {
+    return clause.namedChildren.filter((c) => c.type === 'export_specifier').map((s) => {
+      const name = s.childForFieldName('name')?.text;
+      const alias = s.childForFieldName('alias')?.text;
+      return alias && alias !== name ? { name: alias, from, orig: name } : { name, from };
+    });
+  }
+  const ns = n.namedChildren.find((c) => c.type === 'namespace_export');
+  const nsName = ns?.namedChildren.find((c) => REF.test(c.type))?.text;
+  return [nsName ? { name: nsName, from, orig: '*' } : { name: '*', from }];
+}
+
+/** The names an `export` with no source makes public: a declaration's, a list's, or `default`. */
+function localExports(n) {
+  if (n.childForFieldName('source')) return [];
+  if (n.children.some((c) => !c.isNamed && c.type === 'default')) return [{ name: 'default' }];
+  const decl = n.childForFieldName('declaration');
+  if (decl) {
+    const name = decl.childForFieldName('name');
+    if (name) return [{ name: name.text }];
+    return declared(decl).map((d) => ({ name: d.name }));
+  }
+  const clause = n.namedChildren.find((c) => c.type === 'export_clause');
+  return (clause?.namedChildren ?? []).filter((c) => c.type === 'export_specifier')
+    .map((s) => ({ name: (s.childForFieldName('alias') ?? s.childForFieldName('name')).text }));
+}
+
 function callee(n) {
   const f = n.childForFieldName('function') ?? n.childForFieldName('name') ?? n.namedChildren[0];
   return f ? f.text : '';
@@ -256,6 +289,9 @@ function defName(n) {
  * @property {string[]} refs
  * @property {Array<[string, string]>} binds
  * @property {Array<{grammar: string, text: string, at: number}>} embeds code of another language the tree carries
+ * @property {Array<{name: string, from?: string, orig?: string}>} exports names the file makes public,
+ *   in source order; `from` is the specifier of a re-export, `orig` its name there when renamed
+ *   (`*` for a whole module); name `*` passes on everything a module exports
  */
 
 /**
@@ -265,7 +301,7 @@ function defName(n) {
  * @returns {SyntaxFacts}
  */
 export function readSyntax(root, pack = {}) {
-  const out = { imports: [], modules: [], uses: [], tags: [], defs: [], refs: [], binds: [], embeds: [] };
+  const out = { imports: [], modules: [], uses: [], tags: [], defs: [], refs: [], binds: [], embeds: [], exports: [] };
   // The C side finds the nodes of the types any rule reads, in document order (parents before
   // their children); visiting only those, rather than every node from JS, is most of the speed.
   // What a walk from the root would skip — the inside of an import — is skipped by its span, and a
@@ -349,8 +385,15 @@ function visit(n, t, k, top, out, { pack, raw, sep, asPath }) {
     if (strings.length) {
       out.imports.push(...strings.map(asPath));
       if (strings.length === 1) for (const name of boundNames(n)) out.binds.push([name, strings[0]]);
+      if (source) out.exports.push(...reexported(n, asPath(strings[0])));
     } else {
-      out.imports.push(...modulePaths(n, sep).flatMap((x) => expand(x, sep)).map(squash));
+      const specs = modulePaths(n, sep).flatMap((x) => expand(x, sep)).map(squash);
+      out.imports.push(...specs);
+      // `pub use a::B` passes B on to whoever imports this module
+      if (isPublic(n)) {
+        const wildcard = WILDCARD.test(n.childForFieldName('argument')?.type ?? '');
+        out.exports.push(...specs.map((s) => ({ name: wildcard ? '*' : s.split(sep).pop(), from: s })));
+      }
     }
     // nothing inside an import is another import, but the names it mentions are references
     out.refs.push(...leaves(n));
@@ -368,6 +411,8 @@ function visit(n, t, k, top, out, { pack, raw, sep, asPath }) {
     }
   }
 
+  if (t === 'export_statement') out.exports.push(...localExports(n));
+
   if (k & K.MODULE) {
     // a declared module only matters to a resolver that looks names up in an index
     const name = n.childForFieldName('name') ?? n.namedChildren.find((c) => PATHY.test(c.type));
@@ -376,7 +421,10 @@ function visit(n, t, k, top, out, { pack, raw, sep, asPath }) {
     // a tagged type written only to be used, `struct Shape *s`, declares nothing
     const usedOnly = /_specifier$/.test(t) && !n.childForFieldName('body');
     const name = usedOnly ? null : lastSegment(defName(n));
-    if (name && name.text.length < 200) out.defs.push({ name: name.text, kind: k & K.TYPE_DEF ? 'type' : 'function' });
+    if (name && name.text.length < 200) {
+      out.defs.push({ name: name.text, kind: k & K.TYPE_DEF ? 'type' : 'function' });
+      if (top && isPublic(n)) out.exports.push({ name: name.text });
+    }
   } else if (top && k & K.VAR_DECL) {
     out.defs.push(...declared(n));
   } else if (top && k & K.DECLARATOR) {

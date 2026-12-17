@@ -403,6 +403,37 @@ test('a map over its arrow limit proposes one sheet per busiest box, as commands
   assert.ok(JSON.parse(next.stdout).edges.length < 12);
 });
 
+test('a re-export-only file is a barrel; --fold-barrels sends each importer to the files its names come from', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const { repo } = committedRepo(tmp, {
+    'src/ui/index.ts': "export { Button } from './button';\nexport { Card } from './card';\nexport * from './icons';\nexport { Tab as Tabs } from './tab';\n",
+    'src/ui/button.ts': 'export const Button = 1;\n',
+    'src/ui/card.ts': 'export const Card = 1;\n',
+    'src/ui/icons.ts': 'export const Icon = 1;\n',
+    'src/ui/tab.ts': 'export const Tab = 1;\n',
+    'src/app/page.ts': "import { Button, Icon, Tabs } from '../ui';\n",
+    'src/app/side.ts': "import '../ui';\n",
+  });
+  const cache = path.join(tmp, 'cache');
+  const json = (argv) => {
+    const r = cm([...argv, '--format', 'json', '--repo', repo], cache);
+    assert.equal(r.status, 0, r.stderr);
+    return { out: JSON.parse(r.stdout), stderr: r.stderr };
+  };
+  const plain = json(['hubs']);
+  assert.match(plain.stderr, /barrel.*src\/ui\/index\.ts.*--fold-barrels/);
+
+  const from = (out, file) => out.edges.filter((e) => e.from === file).map((e) => e.to).sort();
+  const page = json(['focus', '--file', 'src/app/page.ts', '--fold-barrels']).out;
+  assert.deepEqual(from(page, 'src/app/page.ts'), ['src/ui/button.ts', 'src/ui/icons.ts', 'src/ui/tab.ts']);
+  // an import that binds no name may use anything the barrel passes on
+  const side = json(['focus', '--file', 'src/app/side.ts', '--fold-barrels']).out;
+  assert.deepEqual(from(side, 'src/app/side.ts'), ['src/ui/button.ts', 'src/ui/card.ts', 'src/ui/icons.ts', 'src/ui/tab.ts']);
+  assert.equal(json(['path', '--from', 'src/app/page.ts', '--to', 'src/ui/button.ts', '--fold-barrels']).out.edges.length, 1);
+  assert.equal(json(['path', '--from', 'src/app/page.ts', '--to', 'src/ui/button.ts']).out.edges.length, 2);
+});
+
 test('a graph extracted by another build of code-map is extracted again even at the same commit', (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));

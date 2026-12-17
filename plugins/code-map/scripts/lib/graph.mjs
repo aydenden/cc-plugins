@@ -618,5 +618,64 @@ export function buildGraph({ facts, extractors }, ctx) {
     }
   }
   for (const [name, set] of users) externals[name] = [...set];
-  return { files: facts.map((f) => f.path), edges: [...edges.values()], externals, langs, extractors };
+  const barrels = barrelsOf(facts, (fact, spec) => resolve(fact.lang, fact.path, spec, langCtxOf(fact.lang))?.files ?? []);
+  for (const e of edges.values()) {
+    const via = barrels.via(e.from, e.to);
+    if (via) e.via = via;
+  }
+  return { files: facts.map((f) => f.path), edges: [...edges.values()], externals, langs, extractors, barrels: [...barrels.files] };
+}
+
+// eslint-plugin-barrel-files' rule: more exports than declarations, and more than this many exports
+const BARREL_MIN_EXPORTS = 3;
+
+/**
+ * Barrel files — re-export hubs — and, for an import of one, the files the imported names come
+ * from, followed through further barrels as knip walks a re-export chain to its definition.
+ * @param {import('./facts.mjs').Fact[]} facts
+ * @param {(fact: import('./facts.mjs').Fact, spec: string) => string[]} filesOf resolves a specifier written in a file
+ * @returns {{files: Set<string>, via: (from: string, barrel: string) => string[]|null}}
+ */
+function barrelsOf(facts, filesOf) {
+  const byPath = new Map(facts.map((f) => [f.path, f]));
+  const files = new Set(facts
+    .filter((f) => f.exports?.length > BARREL_MIN_EXPORTS && f.exports.length > f.defs.length)
+    .map((f) => f.path));
+  const passedOn = (f) => f.exports.filter((e) => e.from).flatMap((e) => filesOf(f, e.from));
+
+  // everything a barrel passes on, through nested barrels
+  const everything = (file, seen = new Set()) => {
+    if (seen.has(file)) return [];
+    seen.add(file);
+    return files.has(file) ? passedOn(byPath.get(file)).flatMap((t) => everything(t, seen)) : [file];
+  };
+  // the files defining `name` as `file` exports it; [] when the facts cannot tell
+  const origin = (file, name, seen = new Set()) => {
+    const key = `${file}\0${name}`;
+    if (seen.has(key)) return [];
+    seen.add(key);
+    if (!files.has(file)) return [file];
+    const f = byPath.get(file);
+    const named = f.exports.filter((e) => e.name === name);
+    if (named.some((e) => !e.from)) return [file];
+    if (named.length) {
+      return named.flatMap((e) => filesOf(f, e.from).flatMap((t) => (e.orig === '*' ? [t] : origin(t, e.orig ?? name, seen))));
+    }
+    const stars = f.exports.filter((e) => e.name === '*' && e.from).flatMap((e) => filesOf(f, e.from));
+    return stars.filter((t) => provides(byPath.get(t), name)).flatMap((t) => origin(t, name, seen));
+  };
+  const provides = (f, name) => Boolean(f) && (f.defs.some((d) => d.name === name) || f.exports.some((e) => e.name === name || (e.name === '*' && files.has(f.path))));
+
+  return {
+    files,
+    via(from, barrel) {
+      if (!files.has(barrel)) return null;
+      const u = byPath.get(from);
+      const names = Object.entries(u?.binds ?? {}).filter(([, spec]) => filesOf(u, spec).includes(barrel)).map(([n]) => n);
+      // an import that binds no name — a side effect, or a name the facts cannot follow — may use anything
+      const found = names.map((n) => origin(barrel, n));
+      const out = !names.length || found.some((r) => !r.length) ? everything(barrel) : found.flat();
+      return [...new Set(out)].filter((t) => t !== from);
+    },
+  };
 }

@@ -58,6 +58,8 @@ function injectionMatches(query, root) {
  * @property {Array<{name: string, kind: string}>} defs names the file declares; kind is type, function or var
  * @property {string[]} refs names the file's code mentions outside strings and comments, unique
  * @property {Record<string, string>} binds local name → the import specifier that brings it in
+ * @property {Array<{name: string, from?: string, orig?: string}>} exports names the file makes public;
+ *   a re-export carries the specifier it passes on (syntax.mjs SyntaxFacts). Empty when regex read it
  */
 
 /**
@@ -114,7 +116,7 @@ export async function extractFacts(sources, { grammars = null } = {}) {
     const viaTree = readable(grammar);
     const read = viaTree
       ? await readTree(grammar, text, packOf(lang) ?? {}, 0)
-      : { imports: regexSpecs(lang, text), modules: [], uses: [], tags: [], defs: [], refs: [], binds: [] };
+      : { imports: regexSpecs(lang, text), modules: [], uses: [], tags: [], defs: [], refs: [], binds: [], exports: [] };
     const extractor = viaTree ? 'tree-sitter' : 'regex';
     const unique = (xs) => [...new Set(xs.filter(Boolean))];
     const fileTag = fileTagOf(path);
@@ -126,6 +128,7 @@ export async function extractFacts(sources, { grammars = null } = {}) {
       defs: [...new Map(read.defs.map((d) => [`${d.kind}:${d.name}`, d])).values()],
       refs: unique(read.refs),
       binds: Object.fromEntries(read.binds),
+      exports: read.exports,
     });
   }
   return { facts, extractors: extractorsOf(facts) };

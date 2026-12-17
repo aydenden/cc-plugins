@@ -69,6 +69,24 @@ test('files named in `unfolded` stay themselves when the rest collapse', () => {
   assert.deepEqual(arrows(q), ['app/ -> core/b.ts', 'core/ -> core/b.ts']);
 });
 
+test('--fold-barrels sends each edge into a barrel on to the files its imported names come from, and drops the barrel', () => {
+  const g = {
+    files: ['app/page.ts', 'app/side.ts', 'ui/index.ts', 'ui/button.ts', 'ui/card.ts'],
+    edges: [
+      { from: 'app/page.ts', to: 'ui/index.ts', kind: 'import', via: ['ui/button.ts'] },
+      { from: 'app/side.ts', to: 'ui/index.ts', kind: 'import', via: ['ui/button.ts', 'ui/card.ts'] },
+      { from: 'app/page.ts', to: 'ui/button.ts', kind: 'import' },
+      { from: 'ui/index.ts', to: 'ui/button.ts', kind: 'import' },
+      { from: 'ui/index.ts', to: 'ui/card.ts', kind: 'import' },
+    ],
+    barrels: ['ui/index.ts'],
+  };
+  const q = query(g, { foldBarrels: true });
+  assert.deepEqual([...q.files].sort(), ['app/page.ts', 'app/side.ts', 'ui/button.ts', 'ui/card.ts']);
+  assert.deepEqual(arrows(q), ['app/page.ts -> ui/button.ts', 'app/side.ts -> ui/button.ts', 'app/side.ts -> ui/card.ts']);
+  assert.deepEqual(arrows(query(g)), arrows(g));
+});
+
 test('--reaches keeps the matching files and every file that depends on them, however far', () => {
   const g = graphOf([['a.ts', 'b.ts'], ['b.ts', 'c.ts'], ['c.ts', 'd.ts'], ['e.ts', 'd.ts']]);
   const q = query(g, { reaches: '^c\\.ts$' });

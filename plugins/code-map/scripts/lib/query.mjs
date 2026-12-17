@@ -10,6 +10,8 @@ import { langOf } from './packs.mjs';
 
 /**
  * @typedef {object} QueryOptions
+ * @property {boolean} [foldBarrels] drop barrel files (graph.barrels), sending each edge into one on
+ *   to the files its `via` lists
  * @property {string[]} [prefix] keep only files under one of these path prefixes
  * @property {string[]} [lang] keep only files of these languages (the ids extract lists in `langs`)
  * @property {string} [exclude] drop files matching this regular expression
@@ -31,13 +33,15 @@ import { langOf } from './packs.mjs';
  *   after --collapse, files are folders, an edge counts the file edges it stands for, and members
  *   lists the files folded into each
  */
-export function query(graph, { prefix, lang, exclude, focus, depth = 1, reaches, collapse, unfolded = [] } = {}) {
+export function query(graph, { foldBarrels, prefix, lang, exclude, focus, depth = 1, reaches, collapse, unfolded = [] } = {}) {
+  // folded before any filter, so a consumer keeps its edge to a definition whatever cuts the barrel
+  const source = foldBarrels && graph.barrels?.length ? folded(graph) : graph;
   const excluded = exclude ? new RegExp(exclude) : null;
   const langs = lang?.length ? new Set(lang) : null;
-  let files = graph.files.filter((f) => (!prefix?.length || prefix.some((p) => f.startsWith(p)))
+  let files = source.files.filter((f) => (!prefix?.length || prefix.some((p) => f.startsWith(p)))
     && (!langs || langs.has(langOf(f)))
     && !excluded?.test(f));
-  let edges = between(graph.edges, new Set(files));
+  let edges = between(source.edges, new Set(files));
   if (focus) {
     const hop = walk(files.filter((f) => new RegExp(focus).test(f)), edges, depth, 'both');
     files = files.filter((f) => hop.has(f));
@@ -49,7 +53,27 @@ export function query(graph, { prefix, lang, exclude, focus, depth = 1, reaches,
     files = files.filter((f) => users.has(f));
     edges = between(edges, users);
   }
-  return collapse ? collapsed({ ...graph, files, edges }, collapse, new Set(unfolded)) : { ...graph, files, edges };
+  return collapse ? collapsed({ ...source, files, edges }, collapse, new Set(unfolded)) : { ...source, files, edges };
+}
+
+/**
+ * The graph without its barrels: an edge into one goes on to the files its `via` names — where
+ * the imported names are defined — and the barrel's own edges go with it.
+ */
+function folded(graph) {
+  const barrels = new Set(graph.barrels);
+  const edges = new Map();
+  const add = (e) => {
+    const key = `${e.from}\0${e.to}`;
+    if (e.from !== e.to && !edges.has(key)) edges.set(key, e);
+  };
+  for (const e of graph.edges) {
+    if (barrels.has(e.from)) continue;
+    if (!barrels.has(e.to)) { add(e); continue; }
+    const { via = [], ...rest } = e;
+    for (const to of via) if (!barrels.has(to)) add({ ...rest, to });
+  }
+  return { ...graph, files: graph.files.filter((f) => !barrels.has(f)), edges: [...edges.values()] };
 }
 
 /**

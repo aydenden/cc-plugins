@@ -48,8 +48,8 @@ test('a query pattern names its root node type unless the root is a wildcard, a 
 test('without grammars every language is read by regex', async () => {
   const { facts, extractors } = await extractFacts(sources);
   assert.deepEqual(facts, [
-    { path: 'src/a.ts', lang: 'js', extractor: 'regex', imports: ['./b', 'c-lib'], modules: [], uses: [], tags: [], defs: [], refs: [], binds: {} },
-    { path: 'pkg/m.py', lang: 'py', extractor: 'regex', imports: ['os'], modules: [], uses: [], tags: [], defs: [], refs: [], binds: {} },
+    { path: 'src/a.ts', lang: 'js', extractor: 'regex', imports: ['./b', 'c-lib'], modules: [], uses: [], tags: [], defs: [], refs: [], binds: {}, exports: [] },
+    { path: 'pkg/m.py', lang: 'py', extractor: 'regex', imports: ['os'], modules: [], uses: [], tags: [], defs: [], refs: [], binds: {}, exports: [] },
   ]);
   assert.deepEqual(extractors, { js: 'regex', py: 'regex' });
 });

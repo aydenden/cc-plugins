@@ -51,6 +51,7 @@ const FILTER_OPTIONS = [
   ['--focus RE', 'only files matching RE and their neighbours'],
   ['--focus-depth N', 'hops of neighbours --focus keeps (default 1)'],
   ['--reaches RE', 'only files matching RE and everything that depends on them'],
+  ['--fold-barrels', 'skip re-export-only files: an import of one goes to the files its names come from'],
 ];
 const COLLAPSE_OPTION = ['--collapse N|RE', 'fold files into their first N folders, or into what RE matches'];
 
@@ -162,6 +163,7 @@ function filtered(graph, args, { withCollapse = false } = {}) {
   for (const name of ['exclude', 'focus', 'reaches', ...(withCollapse ? ['collapse'] : [])]) checkPattern(args, name);
   if (!withCollapse && args.collapse !== undefined) throw new UsageError(`--collapse works in focus --file and hubs only`);
   return query(graph, {
+    foldBarrels: Boolean(args['fold-barrels']),
     prefix: listArg(args.prefix),
     lang: listArg(args.lang),
     exclude: args.exclude,
@@ -610,7 +612,12 @@ async function cmdHubs(args) {
   const { graph } = await extract(args.repo ?? process.cwd());
   const top = hubs(filtered(graph, args, { withCollapse: true }), intArg(args.top, 'top') ?? 10);
   const nodes = [...top.in.map((h) => ({ id: h.file, role: 'in', count: h.count })), ...top.out.map((h) => ({ id: h.file, role: 'out', count: h.count }))];
-  return output({ title: 'Files most depended on (in) and depending on most (out)', nodes, edges: [] }, args, provenanceOf(args, graph.stamp, graph.builtAt), { defaultFormat: 'json' });
+  const barrels = new Set(graph.barrels ?? []);
+  const shown = [...new Set(nodes.map((n) => n.id).filter((f) => barrels.has(f)))];
+  const { text } = output({ title: 'Files most depended on (in) and depending on most (out)', nodes, edges: [] }, args, provenanceOf(args, graph.stamp, graph.builtAt), { defaultFormat: 'json' });
+  // a barrel is a hub only because every importer passes through it
+  const notes = shown.length ? [`barrel (re-exports only): ${shown.join(', ')} — --fold-barrels counts its importers at the files they reach`] : [];
+  return { text, notes };
 }
 
 async function cmdCheck(args) {
