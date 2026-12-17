@@ -28,16 +28,26 @@ const FAMILIES = {
 };
 
 /**
- * The node types each family spells a site's pieces with. Rules go by these names within one
- * family only: the same name means another thing in another grammar.
+ * Everything one family spells its own way, so the site readers stay the same for all: the node
+ * types of a site's pieces, the fields of a member access, and the hooks below "Family hooks".
+ * Rules go by these names within one family only: the same name means another thing in another
+ * grammar.
+ *
+ * - `call(c, T)` what a call calls and its argument list
+ * - `ann(a, T)` an annotation's name, its argument list, or the one node standing as its argument
+ * - `host(a)` the declaration an annotation sits on
+ * - `member(m, T, consts)` a class member's own fields; only a family that reads members has it
+ * - `exports(root)` the names a module exports; only a family that reads exports has it
  */
-const SYNTAX = {
+const ADAPTERS = {
   js: {
     strings: ['string', 'template_string'], subst: ['template_substitution'], content: ['string_fragment', 'escape_sequence'],
     concat: 'binary_expression', names: ['identifier', 'member_expression', 'this'],
     arrays: ['array'], objects: ['object'], fns: ['arrow_function', 'function_expression', 'function'],
     classes: ['class_declaration', 'class', 'abstract_class_declaration'], calls: ['call_expression'], anns: ['decorator'],
     vars: ['variable_declarator', 'assignment_expression'], keys: ['pair', 'method_definition', 'shorthand_property_identifier'],
+    access: { type: 'member_expression', obj: 'object', name: 'property' },
+    call: fieldCall, ann: decoratorAnn, host: jsHost, exports: exportSites,
   },
   cs: {
     strings: ['string_literal', 'verbatim_string_literal', 'raw_string_literal', 'interpolated_string_expression'],
@@ -46,12 +56,16 @@ const SYNTAX = {
     arrays: [], objects: [], fns: ['lambda_expression'],
     classes: ['class_declaration', 'record_declaration', 'struct_declaration'], calls: ['invocation_expression'], anns: ['attribute'],
     members: ['property_declaration', 'method_declaration'],
+    access: { type: 'member_access_expression', obj: 'expression', name: 'name' },
+    // C# drops the Attribute suffix when it is written
+    call: fieldCall, ann: (a) => namedAnn(a, /Attribute$/), host: listHost, member: csMember,
   },
   java: {
     strings: ['string_literal'], subst: [], content: ['string_fragment', 'escape_sequence'],
     concat: 'binary_expression', names: ['identifier', 'field_access'],
     arrays: ['element_value_array_initializer'], objects: [], fns: ['lambda_expression'],
     classes: ['class_declaration', 'interface_declaration', 'record_declaration'], calls: ['method_invocation'], anns: ['annotation', 'marker_annotation'],
+    call: javaCall, ann: (a) => namedAnn(a), host: listHost,
   },
   kt: {
     strings: ['string_literal', 'multiline_string_literal'], subst: ['interpolated_expression', 'interpolated_identifier'],
@@ -59,12 +73,17 @@ const SYNTAX = {
     concat: 'additive_expression', names: ['simple_identifier', 'navigation_expression', 'this_expression'],
     arrays: ['collection_literal'], objects: [], fns: ['lambda_literal'],
     classes: ['class_declaration', 'object_declaration'], calls: ['call_expression'], anns: ['annotation'],
+    // a call with a trailing lambda wraps the call written before the lambda
+    wrapsCalls: true,
+    call: ktCall, ann: ktAnn, host: ktHost,
   },
   py: {
     strings: ['string'], subst: ['interpolation'], content: ['string_content', 'escape_sequence'],
     concat: 'binary_operator', names: ['identifier', 'attribute'],
     arrays: ['list', 'tuple'], objects: [], fns: ['lambda'],
     classes: ['class_definition'], calls: ['call'], anns: ['decorator'], members: ['assignment'],
+    access: { type: 'attribute', obj: 'object', name: 'attribute' },
+    call: fieldCall, ann: decoratorAnn, host: (a) => a.parent?.childForFieldName('definition'), member: pyMember,
   },
 };
 
@@ -201,7 +220,7 @@ function enclosing(n, T) {
 }
 
 /** A callee's own name and what it is called on. */
-function calleeOf(f, family) {
+function calleeOf(f, T) {
   if (!f) return null;
   if (f.type === 'identifier' || f.type === 'simple_identifier') return { name: f.text, recv: '' };
   if (f.type === 'generic_name') return { name: f.namedChildren[0].text, recv: '' };
@@ -209,24 +228,10 @@ function calleeOf(f, family) {
     const name = f.namedChildren.at(-1)?.namedChildren.find((c) => c.type === 'simple_identifier')?.text;
     return name ? { name, recv: flat(f.namedChildren[0].text) } : null;
   }
-  const objField = { js: 'object', cs: 'expression', py: 'object' }[family];
-  const nameField = { js: 'property', cs: 'name', py: 'attribute' }[family];
-  if (!['member_expression', 'member_access_expression', 'attribute'].includes(f.type)) return null;
-  const nameNode = f.childForFieldName(nameField);
+  if (f.type !== T.access?.type) return null;
+  const nameNode = f.childForFieldName(T.access.name);
   const name = nameNode?.type === 'generic_name' ? nameNode.namedChildren[0].text : nameNode?.text;
-  return name ? { name, recv: flat(f.childForFieldName(objField)?.text ?? '') } : null;
-}
-
-/**
- * What a call calls and its argument list. A Kotlin call with a trailing lambda wraps the call
- * written before the lambda; the wrapper reads as that call.
- */
-function callOf(c, family) {
-  if (family === 'java') return { who: { name: c.childForFieldName('name').text, recv: flat(c.childForFieldName('object')?.text ?? '') }, list: c.childForFieldName('arguments') };
-  if (family !== 'kt') return { who: calleeOf(c.childForFieldName('function'), family), list: c.childForFieldName('arguments') };
-  const [f, suffix] = c.namedChildren;
-  if (f?.type === 'call_expression') return callOf(f, family);
-  return { who: calleeOf(f, family), list: suffix?.namedChildren.find((x) => x.type === 'value_arguments') ?? null };
+  return name ? { name, recv: flat(f.childForFieldName(T.access.obj)?.text ?? '') } : null;
 }
 
 /**
@@ -240,10 +245,10 @@ const candidates = (gate, who) => {
   return rows.length ? rows : false;
 };
 
-function callSite(c, T, family, consts, gate, around) {
-  // a Kotlin trailing-lambda wrapper: its call is read where it is written
-  if (family === 'kt' && c.namedChildren[0]?.type === 'call_expression') return null;
-  const { who, list } = callOf(c, family);
+function callSite(c, T, consts, gate, around) {
+  // a wrapper around a call: that call is read where it is written
+  if (T.wrapsCalls && c.namedChildren[0]?.type === 'call_expression') return null;
+  const { who, list } = T.call(c, T);
   if (who) around.callees.add(callee(who));
   if (c.parent?.type === 'decorator') return null; // read as the annotation it is
   const rows = who && candidates(gate, who);
@@ -257,7 +262,7 @@ function callSite(c, T, family, consts, gate, around) {
     site: 'call', ...who, ...args, line: line(c), rows,
     get as() { return (as ??= [boundName(c)])[0]; },
     get cls() { return (cls ??= [enclosing(c, T)])[0]; },
-    outer: (want) => outerCalls(c, T, family, consts, around, want),
+    outer: (want) => outerCalls(c, T, consts, around, want),
   };
 }
 
@@ -265,14 +270,14 @@ function callSite(c, T, family, consts, gate, around) {
  * The calls a call is passed into, however deep in their arguments, innermost first — the routes
  * a nested route config entry sits under. Read only when a row asks.
  */
-function outerCalls(c, T, family, consts, around, want) {
+function outerCalls(c, T, consts, around, want) {
   // asked for calls of one pattern: a file that makes none has none around any site
   if (want && !around.makes(want)) return [];
   const out = [];
   for (let p = c.parent; p; p = p.parent) {
     if (!T.calls.includes(p.type)) continue;
     // the sites of one file share the calls around them: each is read once
-    if (!around.calls.has(p.id)) around.calls.set(p.id, aroundCall(p, T, family, consts));
+    if (!around.calls.has(p.id)) around.calls.set(p.id, aroundCall(p, T, consts));
     const a = around.calls.get(p.id);
     // a Kotlin wrapper around a call this one sits in: that call was met already
     if (a.wraps !== undefined && c.startIndex < a.wraps) continue;
@@ -303,9 +308,9 @@ function aroundOf(readsCalls) {
 }
 
 /** A call as the calls inside its arguments see it; its own arguments are read on demand. */
-function aroundCall(p, T, family, consts) {
+function aroundCall(p, T, consts) {
   const first = p.namedChildren[0];
-  const { who, list } = callOf(p, family);
+  const { who, list } = T.call(p, T);
   let got;
   const read = () => (got ??= argsOf(list, T, consts));
   return {
@@ -316,89 +321,128 @@ function aroundCall(p, T, family, consts) {
 }
 
 /** What an annotation sits on: the class it marks, or the member and the class around it. */
-function targetOf(a, family, T) {
-  let host = a.parent;
-  if (family === 'cs' || family === 'java') host = host?.parent; // attribute_list, modifiers
-  if (family === 'py') host = host?.childForFieldName('definition');
-  if (family === 'kt') {
-    // annotations before a top-level declaration may parse as an expression ahead of it
-    if (host?.type === 'prefix_expression') {
-      while (host.parent?.type === 'prefix_expression') host = host.parent;
-      host = host.nextNamedSibling;
-    } else host = host?.parent; // modifiers
-    if (!/^(class|object|function|property)_declaration$/.test(host?.type ?? '')) return null;
-  }
-  // `@Controller() export class …`: the decorator belongs to the exported class
-  if (family === 'js' && host?.type === 'export_statement') host = host.childForFieldName('declaration');
-  if (family === 'js' && host?.type === 'class_body') {
-    let next = a.nextNamedSibling;
-    while (next?.type === 'decorator') next = next.nextNamedSibling;
-    host = next;
-  }
+function targetOf(a, T) {
+  const host = T.host(a);
   if (!host) return null;
   const name = declName(host);
   if (T.classes.includes(host.type)) return { on: 'class', cls: name };
   return { on: 'member', fn: name, cls: enclosing(host, T) };
 }
 
-function annSite(a, T, family, consts, gate) {
-  let who;
-  let list = null;
-  if (family === 'js' || family === 'py') {
-    const inner = a.namedChildren.find((c) => c.type !== 'comment');
-    if (!inner) return null;
-    if (T.calls.includes(inner.type)) {
-      who = calleeOf(inner.childForFieldName('function'), family);
-      list = inner.childForFieldName('arguments');
-    } else who = calleeOf(inner, family);
-  } else if (family === 'kt') {
-    const inv = a.namedChildren.find((c) => c.type === 'constructor_invocation');
-    const type = (inv ?? a).namedChildren.find((c) => c.type === 'user_type');
-    who = { name: type?.namedChildren.filter((c) => c.type === 'type_identifier').at(-1)?.text ?? '', recv: '' };
-    list = inv?.namedChildren.find((c) => c.type === 'value_arguments') ?? null;
-    // `@RequestMapping("/x")` misparsed ahead of a top-level class: its argument is the parenthesized expression after it
-    const next = a.nextNamedSibling;
-    const rows = candidates(gate, who);
-    if (rows === false) return null;
-    if (!list && a.parent?.type === 'prefix_expression' && next?.type === 'parenthesized_expression') {
-      const target = targetOf(a, family, T);
-      return target && { site: 'ann', ...who, args: [argOfNode(next, T, consts)], named: {}, line: line(a), rows, ...target };
-    }
-  } else {
-    // C# drops the Attribute suffix when it is written; Java names may be qualified
-    const name = lastName(a.childForFieldName('name')?.text ?? '');
-    who = { name: family === 'cs' ? name.replace(/Attribute$/, '') : name, recv: '' };
-    list = a.childForFieldName('arguments') ?? a.namedChildren.find((c) => c.type === 'attribute_argument_list');
-  }
-  const rows = who && candidates(gate, who);
-  if (!who || rows === false) return null;
-  const target = targetOf(a, family, T);
+function annSite(a, T, consts, gate) {
+  const got = T.ann(a, T);
+  if (!got?.who) return null;
+  const rows = candidates(gate, got.who);
+  if (rows === false) return null;
+  const target = targetOf(a, T);
   if (!target) return null;
-  return { site: 'ann', ...who, ...argsOf(list, T, consts), line: line(a), rows, ...target };
+  const args = got.arg ? { args: [argOfNode(got.arg, T, consts)], named: {} } : argsOf(got.list, T, consts);
+  return { site: 'ann', ...got.who, ...args, line: line(a), rows, ...target };
 }
 
-function memberSite(m, T, family, consts) {
+function memberSite(m, T, consts) {
   const cls = enclosing(m, T);
   if (!cls) return null;
-  if (family === 'py') {
-    // only an assignment written straight in the class body
-    if (m.parent?.parent?.parent?.type !== 'class_definition') return null;
-    const left = m.childForFieldName('left');
-    const right = m.childForFieldName('right');
-    if (left?.type !== 'identifier' || !right) return null;
-    return { site: 'member', on: 'field', name: left.text, recv: '', args: [argOfNode(right, T, consts)], named: {}, line: line(m), cls };
+  const got = T.member(m, T, consts);
+  return got && { site: 'member', recv: '', args: [], named: {}, ...got, line: line(m), cls };
+}
+
+// --- Family hooks ---
+
+/** A call naming its callee in a `function` field and its arguments in `arguments`. */
+function fieldCall(c, T) {
+  return { who: calleeOf(c.childForFieldName('function'), T), list: c.childForFieldName('arguments') };
+}
+
+function javaCall(c) {
+  return { who: { name: c.childForFieldName('name').text, recv: flat(c.childForFieldName('object')?.text ?? '') }, list: c.childForFieldName('arguments') };
+}
+
+/** A Kotlin call; the wrapper a trailing lambda makes reads as the call written before the lambda. */
+function ktCall(c, T) {
+  const [f, suffix] = c.namedChildren;
+  if (f?.type === 'call_expression') return ktCall(f, T);
+  return { who: calleeOf(f, T), list: suffix?.namedChildren.find((x) => x.type === 'value_arguments') ?? null };
+}
+
+/** A decorator: a call, or a bare name. */
+function decoratorAnn(a, T) {
+  const inner = a.namedChildren.find((c) => c.type !== 'comment');
+  if (!inner) return null;
+  return T.calls.includes(inner.type) ? fieldCall(inner, T) : { who: calleeOf(inner, T), list: null };
+}
+
+/** An annotation with a `name` field, maybe qualified, and its arguments in a field or a list. */
+function namedAnn(a, suffix) {
+  const name = lastName(a.childForFieldName('name')?.text ?? '');
+  return {
+    who: { name: suffix ? name.replace(suffix, '') : name, recv: '' },
+    list: a.childForFieldName('arguments') ?? a.namedChildren.find((c) => c.type === 'attribute_argument_list'),
+  };
+}
+
+function ktAnn(a) {
+  const inv = a.namedChildren.find((c) => c.type === 'constructor_invocation');
+  const type = (inv ?? a).namedChildren.find((c) => c.type === 'user_type');
+  const list = inv?.namedChildren.find((c) => c.type === 'value_arguments') ?? null;
+  // `@RequestMapping("/x")` misparsed ahead of a top-level class: its argument is the parenthesized expression after it
+  const next = a.nextNamedSibling;
+  const misparsed = !list && a.parent?.type === 'prefix_expression' && next?.type === 'parenthesized_expression';
+  return {
+    who: { name: type?.namedChildren.filter((c) => c.type === 'type_identifier').at(-1)?.text ?? '', recv: '' },
+    list,
+    ...(misparsed && { arg: next }),
+  };
+}
+
+/** An attribute sits in an attribute_list, an annotation in modifiers: the declaration is above that. */
+function listHost(a) {
+  return a.parent?.parent;
+}
+
+function jsHost(a) {
+  let host = a.parent;
+  // `@Controller() export class …`: the decorator belongs to the exported class
+  if (host?.type === 'export_statement') host = host.childForFieldName('declaration');
+  if (host?.type === 'class_body') {
+    let next = a.nextNamedSibling;
+    while (next?.type === 'decorator') next = next.nextNamedSibling;
+    host = next;
   }
+  return host;
+}
+
+function ktHost(a) {
+  let host = a.parent;
+  // annotations before a top-level declaration may parse as an expression ahead of it
+  if (host?.type === 'prefix_expression') {
+    while (host.parent?.type === 'prefix_expression') host = host.parent;
+    host = host.nextNamedSibling;
+  } else host = host?.parent; // modifiers
+  return /^(class|object|function|property)_declaration$/.test(host?.type ?? '') ? host : null;
+}
+
+/** Only an assignment written straight in the class body. */
+function pyMember(m, T, consts) {
+  if (m.parent?.parent?.parent?.type !== 'class_definition') return null;
+  const left = m.childForFieldName('left');
+  const right = m.childForFieldName('right');
+  if (left?.type !== 'identifier' || !right) return null;
+  return { on: 'field', name: left.text, args: [argOfNode(right, T, consts)] };
+}
+
+function csMember(m) {
   if (m.type === 'method_declaration') {
     // what other code can reach: a C# method is private unless it says otherwise
     if (!m.children.some((c) => c.type === 'modifier' && c.text === 'public')) return null;
-    return { site: 'member', on: 'method', name: m.childForFieldName('name')?.text, recv: '', args: [], named: {}, line: line(m), cls };
+    return { on: 'method', name: m.childForFieldName('name')?.text };
   }
   const type = m.childForFieldName('type');
   const typeName = type?.type === 'generic_name' ? type.namedChildren[0].text : lastName(type?.text ?? '');
   const typeArgs = type?.type === 'generic_name'
     ? (type.namedChildren.find((c) => c.type === 'type_argument_list')?.namedChildren ?? []).map((c) => lastName(c.text))
     : [];
-  return { site: 'member', on: 'field', name: m.childForFieldName('name')?.text, recv: '', args: [], named: {}, line: line(m), cls, type: typeName, typeArgs };
+  return { on: 'field', name: m.childForFieldName('name')?.text, type: typeName, typeArgs };
 }
 
 /** The names a JS module exports at its top level — `default` for its default export. */
@@ -441,7 +485,7 @@ function constsOf(declarators, T) {
  * the value is — the called name for a call, `name` for a bare name, `fn` for a function — and
  * `cls` the key of the object it sits in (`Query` in `{ Query: { user() {} } }`).
  */
-function keySite(n, T, family, consts, gate, around) {
+function keySite(n, T, consts, gate, around) {
   let name;
   let value = null;
   let type;
@@ -456,7 +500,7 @@ function keySite(n, T, family, consts, gate, around) {
     name = T.strings.includes(k?.type) ? k.text.slice(1, -1) : k?.text;
     value = n.childForFieldName('value');
     if (!value) return null;
-    if (T.calls.includes(value.type)) type = calleeOf(value.childForFieldName('function'), family)?.name ?? '';
+    if (T.calls.includes(value.type)) type = calleeOf(value.childForFieldName('function'), T)?.name ?? '';
     else if (value.type === 'identifier') type = 'name';
     else if (T.fns.includes(value.type)) type = 'fn';
     else type = value.type;
@@ -466,11 +510,11 @@ function keySite(n, T, family, consts, gate, around) {
   const rows = candidates(gate, { name, recv: '', type, cls: holder });
   if (rows === false) return null;
   const args = [type === 'name' && !value ? { parts: [{ ref: 'const', name }] } : value ? argOfNode(value, T, consts) : { fn: true }];
-  return { site: 'key', name, recv: '', args, named: {}, line: line(n), type, cls: holder, rows, outer: (want) => outerCalls(n, T, family, consts, around, want) };
+  return { site: 'key', name, recv: '', args, named: {}, line: line(n), type, cls: holder, rows, outer: (want) => outerCalls(n, T, consts, around, want) };
 }
 
 /** A JS variable given a value where it is declared or assigned: `let url_ = base + "/x"`. */
-function varSite(n, T, family, consts, gate) {
+function varSite(n, T, consts, gate) {
   const name = n.childForFieldName(n.type === 'variable_declarator' ? 'name' : 'left');
   let value = n.childForFieldName(n.type === 'variable_declarator' ? 'value' : 'right');
   const rows = name?.type === 'identifier' && value ? candidates(gate, { name: name.text, recv: '' }) : false;
@@ -488,7 +532,7 @@ function varSite(n, T, family, consts, gate) {
  *   site no row could take is dropped before its arguments are read
  */
 function sitesOf(root, family, kinds, gates) {
-  const T = SYNTAX[family];
+  const T = ADAPTERS[family];
   const readers = [['call', T.calls, callSite], ['ann', T.anns, annSite], ['member', T.members, memberSite], ['var', T.vars, varSite], ['key', T.keys, keySite]]
     .filter(([kind, types]) => kinds.has(kind) && types?.length);
   const byType = new Map();
@@ -502,11 +546,11 @@ function sitesOf(root, family, kinds, gates) {
   const found = [];
   nodes.forEach((n, at) => {
     for (const { rank, fn, gate } of byType.get(n.type) ?? []) {
-      const s = fn(n, T, family, consts, gate, around);
+      const s = fn(n, T, consts, gate, around);
       if (s) found.push({ s, rank, at });
     }
   });
-  const exports = kinds.has('export') && family === 'js' ? exportSites(root).map((s, at) => ({ s, rank: readers.length, at })) : [];
+  const exports = kinds.has('export') && T.exports ? T.exports(root).map((s, at) => ({ s, rank: readers.length, at })) : [];
   // by line, then in the order the kinds were once read one after another
   return [...found, ...exports].sort((a, b) => a.s.line - b.s.line || a.rank - b.rank || a.at - b.at).map((x) => x.s);
 }
