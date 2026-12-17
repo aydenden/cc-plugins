@@ -587,7 +587,7 @@ export function buildGraph({ facts, extractors }, ctx) {
     const langCtx = langCtxOf(lang);
     // refs exist only where a grammar read the file; without them a namespace keeps all its files
     const narrow = packOf(lang)?.resolve?.narrow === 'types' && fact.extractor === 'tree-sitter';
-    const refs = narrow ? new Set(fact.refs) : null;
+    const refs = narrow ? new Set(fact.typeRefs ?? fact.refs) : null;
     const specs = narrow ? [...imports, ...enclosing(fact.modules, packOf(lang).resolve.sep)] : imports;
     for (const spec of specs) {
       const r = resolve(lang, from, spec, langCtx);

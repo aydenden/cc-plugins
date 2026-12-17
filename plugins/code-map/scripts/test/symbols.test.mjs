@@ -71,8 +71,8 @@ test('hubs: the files most depended on and the files that depend on most, ties b
 
 // --- namespace imports narrowed to the types a file mentions ---
 
-const cs = (path, { modules = [], imports = [], types = [], refs = [], extractor = 'tree-sitter' } = {}) =>
-  ({ path, lang: 'cs', extractor, imports, modules, uses: [], tags: [], defs: types.map((name) => ({ name, kind: 'type' })), refs });
+const cs = (path, { modules = [], imports = [], types = [], refs = [], typeRefs, extractor = 'tree-sitter' } = {}) =>
+  ({ path, lang: 'cs', extractor, imports, modules, uses: [], tags: [], defs: types.map((name) => ({ name, kind: 'type' })), refs, ...(typeRefs && { typeRefs }) });
 const edgesOf = (facts) => buildGraph({ facts, extractors: {} }, makeContext(facts.map((f) => f.path))).edges.map((x) => `${x.from} → ${x.to}`);
 
 test('a C# using reaches only the files declaring a type the file mentions, and its own and enclosing namespaces need no using', () => {
@@ -86,6 +86,18 @@ test('a C# using reaches only the files declaring a type the file mentions, and 
     'Web/Api.cs → Core/Invoice.cs',
     'Web/Api.cs → Root.cs',
   ]);
+});
+
+test('a C# using reaches a type the file names where a type stands, not one named only as a member or namespace piece', () => {
+  assert.deepEqual(edgesOf([
+    cs('Core/Invoice.cs', { modules: ['Acme.Core'], types: ['Invoice'] }),
+    cs('Core/Extensions.cs', { modules: ['Acme.Core'], types: ['Extensions'] }),
+    cs('Core/Audio.cs', { modules: ['Acme.Core'], types: ['Audio'] }),
+    cs('Web/Api.cs', {
+      modules: ['Acme.Web'], imports: ['Acme.Core', 'Acme.Extensions'],
+      refs: ['Invoice', 'Extensions', 'Audio', 'item'], typeRefs: ['Invoice', 'item'],
+    }),
+  ]), ['Web/Api.cs → Core/Invoice.cs']);
 });
 
 test('a C# namespace no file declares reaches nothing through its parent, unless it names a type of it', () => {
@@ -177,6 +189,23 @@ test('C# declares classes, structs, interfaces, enums, records and delegates as 
   ]));
   for (const name of ['IPayable', 'Tax', 'Of', 'Invoice']) assert.ok(f.refs.includes(name), name);
   assert.ok(!f.refs.includes('Ledger'));
+});
+
+test('C# type references leave out member names, namespace pieces and the names the file declares', needsInstall, async () => {
+  const f = await factOf('Media/Player.cs', [
+    'using Acme.Extensions;',
+    'namespace Acme.Media.Audio;',
+    'public class Player : IPlayer {',
+    '  Track Play(Acme.Core.Video v) {',
+    '    var x = item.Audio ?? item?.Extensions;',
+    '    Helpers.Run<Clip>();',
+    '    return new Track();',
+    '  }',
+    '}',
+  ]);
+  for (const name of ['IPlayer', 'Track', 'Video', 'Helpers', 'Clip', 'item']) assert.ok(f.typeRefs.includes(name), name);
+  for (const name of ['Acme', 'Extensions', 'Media', 'Audio', 'Player', 'Play', 'Run']) assert.ok(!f.typeRefs.includes(name), name);
+  for (const name of ['Audio', 'Run', 'Extensions']) assert.ok(f.refs.includes(name), `refs keep ${name}`);
 });
 
 test('a C# using statement disposes a resource: the strings in its block import nothing', needsInstall, async () => {

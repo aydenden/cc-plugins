@@ -294,6 +294,8 @@ function defName(n) {
  * @property {string[]} tags
  * @property {Array<{name: string, kind: string}>} defs
  * @property {string[]} refs
+ * @property {string[]} [typeRefs] the refs where a type can stand — not a member after a dot, a
+ *   namespace piece or a name being declared; only for a pack that narrows imports to types
  * @property {Array<[string, string]>} binds
  * @property {Array<{grammar: string, text: string, at: number}>} embeds code of another language the tree carries
  * @property {Array<{name: string, from?: string, orig?: string}>} exports names the file makes public,
@@ -313,11 +315,14 @@ export function readSyntax(root, pack = {}) {
   // their children); visiting only those, rather than every node from JS, is most of the speed.
   // What a walk from the root would skip — the inside of an import — is skipped by its span, and a
   // node is top-level when it starts outside the last top-level body.
-  const { wanted, twins } = typesOf(root.tree.language);
+  const narrow = pack.resolve?.narrow === 'types';
+  const { wanted, twins } = typesOf(root.tree.language, narrow);
   const found = root.descendantsOfType(wanted);
   const raw = Boolean(pack.keepQuotes);
+  // where a type name can stand: every name but the spans `notHead` collects, swept at the end
+  const heads = narrow ? { names: [], spans: [] } : null;
   const how = {
-    pack, raw, sep: pack.sep ?? '.',
+    pack, raw, sep: pack.sep ?? '.', heads,
     // a quoted import in a language with a rule resolver names a file, not a module
     asPath: (s) => (pack.resolve && !raw ? `path:${s}` : s),
   };
@@ -333,12 +338,49 @@ export function readSyntax(root, pack = {}) {
     const k = kindOf(t);
     if (k === K.REF) {
       // a plain name, the most common node: only its text is wanted
-      if (n.childCount === 0) out.refs.push(n.text);
+      if (n.childCount === 0) {
+        out.refs.push(n.text);
+        heads?.names.push(n.startIndex, n.text);
+      }
+      continue;
+    }
+    if (heads && NOT_HEAD.has(t)) {
+      notHead(n, t, heads);
       continue;
     }
     const top = n.startIndex >= bodyEnd;
     if (visit(n, t, k, top, out, how)) skipEnd = Math.max(skipEnd, n.endIndex);
     else if (top && k & K.BODY) bodyEnd = n.endIndex;
+  }
+  if (heads) out.typeRefs = sweepHeads(heads);
+  return out;
+}
+
+// --- Type references: names where a type can stand ---
+
+// `a.B`, `a?.B`: the member is no type; `A.B.C` written as a type: the qualifier is a namespace or
+// an outer type, the last piece the type
+const NOT_HEAD = new Set(['member_access_expression', 'member_binding_expression', 'qualified_name']);
+
+function notHead(n, t, heads) {
+  let span = t === 'qualified_name' ? n.childForFieldName('qualifier') : n.childForFieldName('name');
+  // `x.Get<Clip>()`: the member is `Get`; its type arguments are types
+  if (span?.type === 'generic_name') span = span.namedChildren[0];
+  if (span) heads.spans.push(span.startIndex, span.endIndex);
+}
+
+/** The names outside every collected span; names and spans are flat [start, value, …] lists. */
+function sweepHeads({ names, spans }) {
+  const cuts = [];
+  for (let i = 0; i < spans.length; i += 2) cuts.push([spans[i], spans[i + 1]]);
+  cuts.sort((a, b) => a[0] - b[0]);
+  const out = [];
+  let c = 0;
+  let end = -1;
+  for (let i = 0; i < names.length; i += 2) {
+    const at = names[i];
+    while (c < cuts.length && cuts[c][0] <= at) end = Math.max(end, cuts[c++][1]);
+    if (at >= end) out.push(names[i + 1]);
   }
   return out;
 }
@@ -363,26 +405,27 @@ const ROLE_TYPES = new Set(['script_element', 'pair', 'tag_name', 'element']);
 const READ = K.EXPORT | K.SPECIAL | K.FUTURE | K.IMPORT | K.CALL | K.MODULE | K.TYPE_DEF | K.FN_DEF | K.VAR_DECL | K.DECLARATOR | K.BODY | K.REF;
 
 /** The node types of a grammar that some rule reads, and those of them a keyword token also bears. */
-const typeTables = new WeakMap();
-function typesOf(language) {
-  if (!typeTables.has(language)) {
+const typeTables = [new WeakMap(), new WeakMap()];
+function typesOf(language, narrow) {
+  const tables = typeTables[narrow ? 1 : 0];
+  if (!tables.has(language)) {
     const named = new Set();
     const anonymous = new Set();
     for (let id = 0; id < language.nodeTypeCount; id++) {
       const name = language.types[id];
       if (name) (language.nodeTypeIsNamed(id) ? named : anonymous).add(name);
     }
-    const wanted = [...named].filter((t) => kindOf(t) & READ || ROLE_TYPES.has(t));
-    typeTables.set(language, { wanted: TypeList.of(wanted), twins: new Set(wanted.filter((t) => anonymous.has(t))) });
+    const wanted = [...named].filter((t) => kindOf(t) & READ || ROLE_TYPES.has(t) || (narrow && NOT_HEAD.has(t)));
+    tables.set(language, { wanted: TypeList.of(wanted), twins: new Set(wanted.filter((t) => anonymous.has(t))) });
   }
-  return typeTables.get(language);
+  return tables.get(language);
 }
 
 /**
  * Read one node into `out`.
  * @returns {boolean} true when nothing inside the node is to be read: an import, or a `from __future__` line
  */
-function visit(n, t, k, top, out, { pack, raw, sep, asPath }) {
+function visit(n, t, k, top, out, { pack, raw, sep, asPath, heads }) {
   const source = k & K.EXPORT ? n.childForFieldName('source') : null;
   if (k & K.SPECIAL) out.imports.push(...SPECIAL[t](n));
   else if (k & K.FUTURE) return true;
@@ -424,10 +467,12 @@ function visit(n, t, k, top, out, { pack, raw, sep, asPath }) {
     // a declared module only matters to a resolver that looks names up in an index
     const name = n.childForFieldName('name') ?? n.namedChildren.find((c) => PATHY.test(c.type));
     if (name && pack.resolve?.index) out.modules.push(squash(name.text));
+    if (name) heads?.spans.push(name.startIndex, name.endIndex);
   } else if (k & (K.TYPE_DEF | K.FN_DEF)) {
     // a tagged type written only to be used, `struct Shape *s`, declares nothing
     const usedOnly = /_specifier$/.test(t) && !n.childForFieldName('body');
     const name = usedOnly ? null : lastSegment(defName(n));
+    if (name) heads?.spans.push(name.startIndex, name.endIndex);
     if (name && name.text.length < 200) {
       out.defs.push({ name: name.text, kind: k & K.TYPE_DEF ? 'type' : 'function' });
       if (top && isPublic(n)) out.exports.push({ name: name.text });
@@ -459,7 +504,10 @@ function visit(n, t, k, top, out, { pack, raw, sep, asPath }) {
   const tag = t === 'tag_name' ? n.text
     : t === 'element' && !n.namedChildren.some((c) => /tag/.test(c.type)) ? /^<([A-Za-z][\w.-]*)/.exec(n.text)?.[1] : null;
   if (tag && /-|^[A-Z]/.test(tag) && !BUILTIN_TAGS.has(tag)) out.uses.push(tag);
-  if (k & K.REF && n.childCount === 0) out.refs.push(n.text);
+  if (k & K.REF && n.childCount === 0) {
+    out.refs.push(n.text);
+    heads?.names.push(n.startIndex, n.text);
+  }
   return false;
 }
 

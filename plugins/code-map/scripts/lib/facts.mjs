@@ -57,6 +57,8 @@ function injectionMatches(query, root) {
  * @property {string[]} tags tag names by which templates render the components this file defines
  * @property {Array<{name: string, kind: string}>} defs names the file declares; kind is type, function or var
  * @property {string[]} refs names the file's code mentions outside strings and comments, unique
+ * @property {string[]} [typeRefs] of the refs, those where a type can stand, unique; only for a
+ *   language whose namespace imports are narrowed to types (syntax.mjs SyntaxFacts)
  * @property {Record<string, string>} binds local name → the import specifier that brings it in
  * @property {Array<{name: string, from?: string, orig?: string}>} exports names the file makes public;
  *   a re-export carries the specifier it passes on (syntax.mjs SyntaxFacts). Empty when regex read it
@@ -127,6 +129,7 @@ export async function extractFacts(sources, { grammars = null } = {}) {
       tags: unique(fileTag ? [fileTag, ...read.tags] : read.tags),
       defs: [...new Map(read.defs.map((d) => [`${d.kind}:${d.name}`, d])).values()],
       refs: unique(read.refs),
+      ...(read.typeRefs && { typeRefs: unique(read.typeRefs) }),
       binds: Object.fromEntries(read.binds),
       exports: read.exports,
     });
