@@ -1,6 +1,6 @@
 # code-map
 
-코드 분석 스킬 하나 — tree-sitter 로 결정적으로 뽑은 import·선언·참조 그래프 위에 Claude 가 의미 단위 그룹을 붙이고, 질문에 맞는 렌즈 하나(구조도·변경 겹쳐 보기·영향 범위·상태 흐름 검사)를 Mermaid 로 그린다. 모든 렌즈가 같은 그래프 필터(경로·언어·제외·초점·폴더 접기)를 거치고, 재수출 전용 barrel 파일은 정의 파일까지 건너뛸 수 있다. 결과는 text·json 으로도 내고, 어느 명령·커밋·그래프에서 나왔는지 출처 머리줄을 단다. 상태 흐름은 XState v5 머신을 Java 없이 node BFS 로 끝까지 돌려 규칙별 최단 반례(상태 라벨마다 하나)와 statechart 를 내고, 교착의 원인(전이 없음·가드가 막음)과 공허한 통과를 가려 말하며, 기록한 이벤트 열을 재생하거나 기대 판정 파일과 비교해 모델을 회귀 테스트로 쓴다. C# 은 파일이 타입 자리에 쓴 이름과 .csproj 참조 범위로 using 을 좁히고, partial 부분은 멤버 참조로 잇는다. 내용이 그대로인 파일은 다시 파싱하지 않는다. PR 변경은 git 또는 gh(REST, 최대 3000파일)로 읽는다. 캐시는 `~/.claude/code-map/cache` 에 두고 기본 2G(`CODE_MAP_CACHE_MAX`)를 넘으면 오래 안 쓴 저장소부터 지운다. 의존 패키지 3개(web-tree-sitter·tree-sitter-wasm·xstate)는 플러그인 설치 때 자동으로 깔리고, 문법이 없으면 정규식 추출로 내려간다.
+코드 분석 스킬 하나 — tree-sitter 로 결정적으로 뽑은 import·선언·참조 그래프 위에 Claude 가 의미 단위 그룹을 붙이고, 질문에 맞는 렌즈 하나(구조도·변경 겹쳐 보기·영향 범위·상태 흐름 검사)를 Mermaid 로 그린다. 모든 렌즈가 같은 그래프 필터(경로·언어·제외·초점·폴더 접기)를 거치고, 재수출 전용 barrel 파일은 정의 파일까지 건너뛸 수 있다. 파일 사이의 통합 지점(HTTP 호출↔라우트, RPC·이벤트, ORM 테이블, 프론트 상태 키)은 import 와 따로 링크로 잇고, path·focus 가 그 링크를 건너가며 확인된 것과 추정한 것을 선 모양으로 가른다(환경 변수로 만든 URL 은 --env 로 값을 준다). 한 파일에서 시작한 흐름의 통합 지점으로 상태 모델 뼈대(영역·이벤트, 규칙은 비움)를 만든다. 결과는 text·json 으로도 내고, 어느 명령·커밋·그래프에서 나왔는지 출처 머리줄을 단다. 상태 흐름은 XState v5 머신을 Java 없이 node BFS 로 끝까지 돌려 규칙별 최단 반례(상태 라벨마다 하나)와 statechart 를 내고, 교착의 원인(전이 없음·가드가 막음)과 공허한 통과를 가려 말하며, 기록한 이벤트 열을 재생하거나 기대 판정 파일과 비교해 모델을 회귀 테스트로 쓴다. C# 은 파일이 타입 자리에 쓴 이름과 .csproj 참조 범위로 using 을 좁히고, partial 부분은 멤버 참조로 잇는다. 내용이 그대로인 파일은 다시 파싱하지 않는다. PR 변경은 git 또는 gh(REST, 최대 3000파일)로 읽는다. 캐시는 `~/.claude/code-map/cache` 에 두고 기본 2G(`CODE_MAP_CACHE_MAX`)를 넘으면 오래 안 쓴 저장소부터 지운다. 의존 패키지 3개(web-tree-sitter·tree-sitter-wasm·xstate)는 플러그인 설치 때 자동으로 깔리고, 문법이 없으면 정규식 추출로 내려간다.
 
 ## 설치
 
@@ -25,12 +25,24 @@
 |---|---|
 | structure | 시스템 → 컨테이너 → 의미 그룹. 그룹 하나를 열어 그 안만 다시 그린다 |
 | change | `--range`·`--working`·`--pr` 의 변경 파일을 그룹 위에 +추가 −삭제로 겹친다 |
-| focus | 파일의 의존자(역 import), 심볼의 선언·사용처, 두 파일 사이 가장 짧은 사슬, 허브 파일 |
-| states | XState v5 머신 설정으로 쓴 모델을 BFS 로 끝까지 돌려 규칙별 최단 반례와 stateDiagram 을 낸다. `--replay` 로 이벤트 열을 재생하고 `--expect` 로 판정을 고정한다 |
+| focus | 파일의 의존자(역 import·통합 링크), 심볼의 선언·사용처, 두 파일 사이 가장 짧은 사슬(통합 링크를 건너감), 허브 파일 |
+| states | XState v5 머신 설정으로 쓴 모델을 BFS 로 끝까지 돌려 규칙별 최단 반례와 stateDiagram 을 낸다. `skeleton --from` 으로 흐름의 통합 지점에서 뼈대를 만들고, `--replay` 로 이벤트 열을 재생하고 `--expect` 로 판정을 고정한다 |
+
+### 통합 지점
+
+import 가 잇지 않는 파일 사이의 연결 — 프론트 호출과 그 요청을 받는 서버 라우트, RPC·이벤트 발행과 구독, 같은 테이블을 쓰는 ORM 엔티티·쿼리, 같은 키를 쓰고 읽는 프론트 상태 — 를 `graph.json` 의 `links` 에 따로 둔다. 각 링크는 양 끝 파일·줄, 종류(`http`·`rpc`·`event`·`table`·`state`), 키, 신뢰도(`fact`: 키가 코드에 적혀 있음, `inferred`: 규약으로 채움)를 갖고, 받는 쪽이 둘 이상이면 `ambiguous` 다. 짝을 못 찾은 지점은 이유와 함께 `unresolved` 에, 문법이 못 읽어 지점을 놓쳤을 수 있는 파일은 종류별 `coverage` 의 gaps 에 남는다.
+
+- `extract --env VITE_API=/api,…` 는 URL·키를 만드는 환경 변수 값을 준다. `.env` 파일은 읽지 않는다. 준 값은 `graph.json` 에 남아 다음 실행이 그대로 쓰고, 값이 바뀌면 그래프를 다시 만든다.
+- path 와 focus --file 은 import 간선과 통합 링크를 함께 건너간다. Mermaid 에서 import 는 `-->`, 확인된 링크는 `==>`, 추정 링크는 `-.->` 이고 라벨은 `종류 키`(동점이면 끝에 `?`)다. `--kinds http,state` 는 그 종류만, `--kinds import` 는 import 간선만 따라간다. map·hubs 는 의존 간선만 본다.
+- `skeleton --from <파일> --out flow.model.mjs` 는 그 파일에서 `--depth`(기본 3) 홉 안에 건너는 링크마다 `SEND_…`·`RECEIVE_…` 이벤트를 model.json 그룹별 병렬 영역에 넣은 states 모델을 쓴다. 규칙은 비워 둔다 — 쓰는 법은 `skills/code-map/references/states-model.md` "통합 지점에서 시작하기".
+
+무엇과도 맞아 버리는 것은 잇지 않는다: 경로가 매개변수뿐인 라우트(prefix 를 못 찾은 `/:id`, 루트 `/`)는 `no-literal` 로 unresolved 에 남고, 런타임이 모든 객체에 주는 이벤트(`close`·`error`·`data`·`exit` 등)는 이름이 같아도 잇지 않으며, 클라이언트를 모르는 `x.get('key')` 는 문자열에 `/` 가 있을 때만 HTTP 호출로 본다. EF 가 마이그레이션마다 쓰는 스냅샷 파일의 테이블 매핑은 읽지 않는다.
+
+지원하는 라이브러리·프레임워크 목록과 행 형식은 `scripts/lib/point-packs.mjs` 머리 주석이 정한다.
 
 map·focus·path·hubs 는 `--format mermaid|text|json` 과 `--out FILE` 을 받는다. text 는 공통 폴더를 뗀 경로 목록, json 은 전체 경로다. 모든 결과에 출처 머리줄 `code-map@<판> <명령> <인자> | HEAD <커밋>(dirty) | graph <추출 시각> | at <실행 시각>` 이 붙는다 — Mermaid 는 선언 다음 줄 `%%` 주석, text·`report.txt` 는 첫 줄 `#`, json 은 `provenance`. 그림을 근거로 쓰는 후속 작업이 "지금 코드에서 실제로 돌린 결과인가"를 기계적으로 판정할 수 있게 한다.
 
-map·focus·path·hubs 는 같은 그래프 필터를 받는다: `--prefix`·`--lang`·`--exclude`·`--focus`(+`--focus-depth`)·`--reaches`·`--fold-barrels`, focus --file 과 hubs 는 `--collapse N|RE` 도. 뜻은 `scripts/lib/query.mjs` 한 곳에서 정해지므로 명령마다 다르지 않다.
+map·focus·path·hubs·skeleton 은 같은 그래프 필터를 받는다: `--prefix`·`--lang`·`--exclude`·`--focus`(+`--focus-depth`)·`--reaches`·`--fold-barrels`, focus --file 과 hubs 는 `--collapse N|RE` 도. 뜻은 `scripts/lib/query.mjs` 한 곳에서 정해지므로 명령마다 다르지 않다.
 
 CLI 는 직접 돌릴 수도 있다: `node scripts/code-map.mjs --help`, 명령별 옵션은 `node scripts/code-map.mjs <명령> --help`.
 
@@ -60,4 +72,4 @@ cd plugins/code-map && npm ci --ignore-scripts   # 로컬에서는 자동 설치
 node --test "plugins/code-map/scripts/test/*.test.mjs"
 ```
 
-결정 로직(`scripts/lib/` 의 graph·syntax·facts·fact-cache·packs·resolve·model·render·emit·query·check·changes·focus·cache-policy)은 파일시스템을 만지지 않는다. I/O 는 `scripts/code-map.mjs` 와 어댑터(`cache.mjs`·`grammars.mjs`·`machine.mjs`·`fact-pool.mjs`·`fact-worker.mjs`)가 맡는다. 라이브러리는 어댑터에서만 import 한다.
+결정 로직(`scripts/lib/` 의 graph·syntax·facts·fact-cache·packs·resolve·points·point-packs·link·skeleton·model·render·emit·query·check·changes·focus·cache-policy)은 파일시스템을 만지지 않는다. I/O 는 `scripts/code-map.mjs` 와 어댑터(`cache.mjs`·`grammars.mjs`·`machine.mjs`·`fact-pool.mjs`·`fact-worker.mjs`)가 맡는다. 라이브러리는 어댑터에서만 import 한다.

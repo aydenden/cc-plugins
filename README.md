@@ -12,7 +12,7 @@
 | [llm-wiki](./plugins/llm-wiki) | 조사한 내용을 [Obsidian](https://obsidian.md) 노트 폴더(볼트)에 쌓고 다시 찾는다 | 조사한 것을 다음 작업에서 다시 쓰고 싶을 때 | Obsidian 볼트 |
 | [long-run](./plugins/long-run) | 며칠 걸리는 작업을 세션이 바뀌어도, 여러 워커로 나눠서도 끝까지 민다 | 세션이 «다음으로 갈까요?»에서 멈출 때 | [bd](https://github.com/steveyegge/beads)(CLI 이슈 트래커), [orca](https://www.onorca.dev/)(Claude 세션을 worktree·터미널 탭으로 띄우는 도구) |
 | [wf](./plugins/wf) | 작업 흐름을 설명하면 그에 맞는 워크플로우 플러그인을 설계한다 | 같은 진행 방식을 매번 처음부터 설명할 때 | `bd`, 플러그인 [long-run](./plugins/long-run)·[plugin-dev](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/plugin-dev)·[beads](https://github.com/steveyegge/beads) |
-| [code-map](./plugins/code-map) | 저장소 구조·변경·영향 범위·상태 흐름을 Mermaid 그림 한 장으로 보여 준다 | 처음 보는 코드, 큰 PR, 상태 버그를 글이 아니라 그림으로 보고 싶을 때 | 없음(`git`·`gh` 있으면 변경도 읽음) |
+| [code-map](./plugins/code-map) | 저장소 구조·변경·영향 범위·모듈 사이 통합 지점·상태 흐름을 Mermaid 그림 한 장으로 보여 준다 | 처음 보는 코드, 큰 PR, 상태 버그를 글이 아니라 그림으로 보고 싶을 때 | 없음(`git`·`gh` 있으면 변경도 읽음) |
 
 설정 없이 바로 붙는 것은 위의 둘(statusline, memory-guard)이다.
 
@@ -104,7 +104,7 @@ wf는 세션 안에 끼어들지 않는다. wf가 설계해 만든 플러그인�
 
 - 정의 단계에 「무엇을 정의해야 하는가」의 목록(축)을 두고, 답하지 않은 축이 있으면 `bd close` 를 훅으로 막는다
 
-### [code-map](./plugins/code-map) · v0.3.2
+### [code-map](./plugins/code-map) · v0.4.0
 **코드 분석 스킬 하나.** tree-sitter 로 결정적으로 뽑은 import 그래프 위에 Claude 가 의미 단위 그룹을 붙이고, 질문에 맞는 렌즈 하나(구조도·변경·영향 범위·상태 흐름 검사)를 Mermaid 로 그린다.
 
 모델이 그림까지 지어내면 매번 다르게 나오고 맞는지도 모른다. 그래서 엣지·변경 파일·상태 공간은 스크립트가 뽑고,
@@ -112,6 +112,7 @@ wf는 세션 안에 끼어들지 않는다. wf가 설계해 만든 플러그인�
 
 - 언어별 쿼리 파일 없이 tree-sitter 문법 하나로 30여 개 언어와 Angular·Vue·Svelte 템플릿을 읽는다
 - 상태 흐름은 XState v5 머신을 Java 없이 node BFS 로 검사해 규칙별 최단 반례를 낸다
+- 모듈 사이 통합 지점(HTTP·RPC·이벤트·테이블·상태 키)은 import 와 따로 잇고, 확인된 링크와 추정한 링크를 그림에서 가른다
 
 ## 설치
 

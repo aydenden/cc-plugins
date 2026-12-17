@@ -29,7 +29,8 @@ CLI 는 `${CLAUDE_PLUGIN_ROOT}/scripts/code-map.mjs` 하나다. 아래에서는 
 | PR·커밋·지금 고친 것이 어디에 닿나 | change | `CM changes …` → `CM map --changes --open-changes` |
 | 이 파일·함수를 바꾸면 어디가 흔들리나 | focus | `CM focus --file P` / `--symbol N` |
 | A 는 어떻게 B 에 닿나, 어디가 중심인가 | focus | `CM path --from A --to B` / `CM hubs [--top N]` |
-| 흐름이 규칙을 깨는 경로가 있나 | states | `CM check flow.model.mjs` |
+| 화면의 호출이 어느 라우트·테이블·상태로 가나 | focus | `CM path --from 화면 --to 테이블파일` / `CM focus --file 서버파일` (`--kinds http,state`) |
+| 흐름이 규칙을 깨는 경로가 있나 | states | `CM check flow.model.mjs` (모듈을 건너면 `CM skeleton --from 파일` 로 뼈대부터) |
 
 **한 번에 렌즈 하나만 쓴다.** 그림은 "어디를 봐야 하나"를 줄일 때 값을 한다. 여러 그림을 한꺼번에 붙이거나 그래프를 통째로 넘기면 독자와 에이전트 모두 더 헤맨다. 근거는 볼트의 `code-graph-context-effect-on-coding-agents`에 있다.
 
@@ -83,6 +84,7 @@ node "$CM" focus --symbol chargeCard                        # 선언 파일 + �
 node "$CM" path --from src/web/app.ts --to src/db/pool.ts   # 엣지 방향을 따라 가장 짧은 사슬(없으면 반대 방향)
 node "$CM" hubs --top 10                                    # 가장 많이 의존받는(in)·의존하는(out) 파일, 기본 JSON
 ```
+path 와 focus --file 은 import 간선과 함께 **통합 링크**(호출 ↔ 라우트, RPC·이벤트, 같은 테이블, 프론트 상태 키)를 건너간다. 그림에서 확인된 링크는 굵은 선(`==>`), 규약으로 추정한 링크는 점선(`-.->`)이고 라벨은 `종류 키`다. 라벨 끝 `?` 는 받는 쪽 후보가 둘 이상이라는 뜻이니 답에 그렇게 적는다. `--kinds http,state` 로 종류를 좁히고 `--kinds import` 로 링크를 뺀다. URL 이 환경 변수로 만들어져 링크가 비면 `extract --env NAME=value` 로 값을 준다. `graph.json` 의 `unresolved` 는 짝을 못 찾은 지점, `coverage` 의 gaps 는 문법이 못 읽어 지점을 놓쳤을 수 있는 파일이다 — "링크 없음"을 "연결 없음"으로 답하기 전에 둘을 본다.
 **그래프 필터** — map·focus·path·hubs 가 같은 필터를 거친 그래프를 읽는다(dependency-cruiser 옵션 이름).
 ```bash
 node "$CM" hubs --prefix src/ --exclude '\.(spec|test)\.'    # 테스트를 빼고 src/ 안에서만 센다
@@ -98,11 +100,12 @@ node "$CM" path --from A --to B --fold-barrels                # index.ts 같은 
 **states**: `references/states-model.md` 를 읽고 모델을 XState v5 머신 설정으로 쓴다.
 
 1. 대상 흐름을 정하고, 독자(그 흐름의 동작이 맞는지 판단하는 사람)가 동의하는 규칙을 문장으로 받는다. 규칙은 코드에서 읽지 않는다 — 코드를 옮긴 모델에 코드에서 읽은 규칙을 걸면 반례는 코드를 다시 말할 뿐이다(`references/states-model.md` "모델이 증거가 되려면").
-2. 전이가 코드에 명시돼 있으면(enum+switch, reducer, XState 정의) 그것을 그대로 옮긴다. 아니면 코드를 읽고 쓴다. **네가 추론한 전이는 검사 전에 독자에게 보여 확인받는다.** LLM 추출은 시작 상태 누락과 지어낸 전이가 보고돼 있다.
-3. 모델은 캐시의 `states/` 나 스크래치 폴더에 `<이름>.model.mjs` 로 쓴다. 대상 저장소에는 쓰지 않는다.
-4. `node "$CM" check <이름>.model.mjs [--out DIR]` 를 돌린다. 종료코드 1 은 규칙이 깨졌다는 뜻이다. holds 는 "이 모델·이 상수에서 반례 없음"이지 안전 증명이 아니다. `vacuously` 가 붙은 holds 는 규칙이 말하는 일이 모델에서 일어나지 않은 것이고, `not proven` 은 상한에서 멈춘 것이다 — 둘 다 "성립"으로 답하지 않는다. 교착의 `stuck:` 줄은 빠진 전이인지 가드 조합인지를 가른다.
-5. **버그 경로는 실제 코드에 재생한다.** 테스트나 재현으로, 이벤트 하나에 한 단계씩 따라간다. 재현되지 않으면 모델이 틀렸다고 보고 고친다. 실제로 관찰한 이벤트 순서가 있으면 `--replay trace.json` 으로 모델에 재생해 모델이 그 순서를 허락하는지부터 본다.
-6. 판정을 확인했으면 `<이름>.expect.json` 에 적어 두고 다음부터 `--expect` 로 돌린다. 모델이 회귀 테스트가 된다.
+2. 흐름이 모듈을 건너면(화면 → 서버 → 테이블, 응답 → 화면 상태) `node "$CM" skeleton --from <시작 파일> --out <이름>.model.mjs` 로 영역·이벤트 뼈대부터 만든다. 이벤트 옆 주석이 코드 위치라 6단계 재생 때 어디를 부를지 알려 준다(`references/states-model.md` "통합 지점에서 시작하기").
+3. 전이가 코드에 명시돼 있으면(enum+switch, reducer, XState 정의) 그것을 그대로 옮긴다. 아니면 코드를 읽고 쓴다. **네가 추론한 전이는 검사 전에 독자에게 보여 확인받는다.** LLM 추출은 시작 상태 누락과 지어낸 전이가 보고돼 있다.
+4. 모델은 캐시의 `states/` 나 스크래치 폴더에 `<이름>.model.mjs` 로 쓴다. 대상 저장소에는 쓰지 않는다.
+5. `node "$CM" check <이름>.model.mjs [--out DIR]` 를 돌린다. 종료코드 1 은 규칙이 깨졌다는 뜻이다. holds 는 "이 모델·이 상수에서 반례 없음"이지 안전 증명이 아니다. `vacuously` 가 붙은 holds 는 규칙이 말하는 일이 모델에서 일어나지 않은 것이고, `not proven` 은 상한에서 멈춘 것이다 — 둘 다 "성립"으로 답하지 않는다. 교착의 `stuck:` 줄은 빠진 전이인지 가드 조합인지를 가른다.
+6. **버그 경로는 실제 코드에 재생한다.** 테스트나 재현으로, 이벤트 하나에 한 단계씩 따라간다(통합 지점 재생 순서는 `references/states-model.md` "반례를 코드에서 재생하기"). 재현되지 않으면 모델이 틀렸다고 보고 고친다. 실제로 관찰한 이벤트 순서가 있으면 `--replay trace.json` 으로 모델에 재생해 모델이 그 순서를 허락하는지부터 본다.
+7. 판정을 확인했으면 `<이름>.expect.json` 에 적어 두고 다음부터 `--expect` 로 돌린다. 모델이 회귀 테스트가 된다.
 
 상태가 상한(기본 50,000)에 닿으면 상수를 줄이거나 `maxStates` 를 올린다. `detect` 에 `fizz` 가 있으면 FizzBee 스펙으로 옮기는 것을 제안한다. FizzBee 는 자체 스킬을 `fizz install-skills` 로 설치한다. Java 를 써도 되고 정식 TLA+ 가 필요하면 사용자에게 `/pstack:statechart` 를 안내한다. 그 스킬은 위임 호출이 막혀 있어서 대신 부를 수 없다.
 
