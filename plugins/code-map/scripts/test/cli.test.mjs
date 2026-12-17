@@ -639,6 +639,41 @@ test('extract --env fills the environment values integration keys name; the grap
   assert.deepEqual(keys(changed.graph), []);
 });
 
+test('path and focus cross integration links, drawn apart from imports; --kinds keeps only the kinds named', needsInstall, (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const { repo } = committedRepo(tmp, {
+    'web/page.ts': "import { load } from './api';\nload();\n",
+    'web/api.ts': "export const load = () => fetch('/api/users');\n",
+    'srv/app.ts': "import { list } from './db';\nconst app = express();\napp.get('/api/users', list);\n",
+    'srv/db.ts': 'export const list = () => [];\n',
+  });
+  const cache = path.join(tmp, 'cache');
+  const run = (argv) => cm([...argv, '--repo', repo], cache);
+  const json = (argv) => {
+    const r = run([...argv, '--format', 'json']);
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout);
+  };
+
+  const route = json(['path', '--from', 'web/page.ts', '--to', 'srv/db.ts']);
+  assert.deepEqual(route.edges.map((e) => `${e.from} -> ${e.to}${e.label ? ` ${e.label}` : ''}`), [
+    'web/page.ts -> web/api.ts', 'web/api.ts -> srv/app.ts http GET /api/users', 'srv/app.ts -> srv/db.ts',
+  ]);
+  assert.deepEqual(route.edges[1], { from: 'web/api.ts', to: 'srv/app.ts', label: 'http GET /api/users', kind: 'http', key: 'GET /api/users', conf: 'fact', lines: [1, 3] });
+  assert.match(run(['path', '--from', 'web/page.ts', '--to', 'srv/db.ts']).stdout, /f_web_api_ts ==>\|http GET \/api\/users\| f_srv_app_ts/);
+  const cut = run(['path', '--from', 'web/page.ts', '--to', 'srv/db.ts', '--kinds', 'import']);
+  assert.match(cut.stdout + cut.stderr, /no chain of edges joins/);
+
+  const users = json(['focus', '--file', 'srv/app.ts']);
+  assert.deepEqual(users.nodes.map((n) => `${n.role} ${n.id}`).sort(), ['dependency srv/db.ts', 'focus srv/app.ts', 'user web/api.ts', 'user web/page.ts']);
+  assert.deepEqual(json(['focus', '--file', 'srv/app.ts', '--kinds', 'import']).nodes.map((n) => n.id).sort(), ['srv/app.ts', 'srv/db.ts']);
+
+  const bad = run(['path', '--from', 'web/page.ts', '--to', 'srv/db.ts', '--kinds', 'grpc']);
+  assert.equal(bad.status, 2);
+  assert.match(bad.stderr, /--kinds.*"grpc".*import, http, rpc, event, table, state/);
+});
+
 test('outside git, an unchanged file is recognised by its content', (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));

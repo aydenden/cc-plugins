@@ -22,7 +22,13 @@ import { langOf } from './packs.mjs';
  * @property {string} [collapse] fold files into folders, last: a folder depth (`2`) or a regular
  *   expression whose match names the folder (`^packages/[^/]+/`)
  * @property {string[]} [unfolded] files --collapse leaves as themselves, such as a lens's focus
+ * @property {boolean} [joinLinks] add graph.links — a call and what serves it, a write and its
+ *   readers — as edges of their own kind, so a walk crosses them; off where edges must mean imports
+ * @property {string[]} [kinds] keep only edges of these kinds; `import` stands for every dependency
+ *   edge (import, template, partial), the rest name link kinds
  */
+
+const DEPENDENCY_KINDS = new Set(['import', 'template', 'partial']);
 
 /**
  * The part of a graph the options ask for: its files, and the edges between them. Files are cut
@@ -33,9 +39,9 @@ import { langOf } from './packs.mjs';
  *   after --collapse, files are folders, an edge counts the file edges it stands for, and members
  *   lists the files folded into each
  */
-export function query(graph, { foldBarrels, prefix, lang, exclude, focus, depth = 1, reaches, collapse, unfolded = [] } = {}) {
+export function query(graph, { foldBarrels, prefix, lang, exclude, focus, depth = 1, reaches, collapse, unfolded = [], joinLinks, kinds } = {}) {
   // folded before any filter, so a consumer keeps its edge to a definition whatever cuts the barrel
-  const source = foldBarrels && Object.keys(graph.barrels ?? {}).length ? folded(graph) : graph;
+  const source = withKinds(foldBarrels && Object.keys(graph.barrels ?? {}).length ? folded(graph) : graph, joinLinks, kinds);
   const excluded = exclude ? new RegExp(exclude) : null;
   const langs = lang?.length ? new Set(lang) : null;
   let files = source.files.filter((f) => (!prefix?.length || prefix.some((p) => f.startsWith(p)))
@@ -54,6 +60,15 @@ export function query(graph, { foldBarrels, prefix, lang, exclude, focus, depth 
     edges = between(edges, users);
   }
   return collapse ? collapsed({ ...source, files, edges }, collapse, new Set(unfolded)) : { ...source, files, edges };
+}
+
+/** The graph with its links among the edges when asked, cut to the kinds asked for. */
+function withKinds(graph, joinLinks, kinds) {
+  if (!joinLinks && !kinds?.length) return graph;
+  const keep = kinds?.length ? new Set(kinds) : null;
+  const edges = [...graph.edges, ...(joinLinks ? graph.links ?? [] : [])]
+    .filter((e) => !keep || keep.has(DEPENDENCY_KINDS.has(e.kind) ? 'import' : e.kind));
+  return { ...graph, edges };
 }
 
 /**

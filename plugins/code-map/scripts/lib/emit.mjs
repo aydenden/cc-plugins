@@ -23,7 +23,8 @@ export const FORMATS = ['mermaid', 'text', 'json'];
  * @typedef {object} Result
  * @property {string} [title]
  * @property {Array<{id: string, role?: string, group?: string|null, count?: number, label?: string}>} nodes ids are repo paths unless a label is given
- * @property {Array<{from: string, to: string, label?: string}>} edges
+ * @property {Array<{from: string, to: string, label?: string, conf?: 'fact'|'inferred'}>} edges an edge with a
+ *   conf is an integration link, drawn apart from imports
  * @property {string} [mermaid] the chart when it was drawn elsewhere; otherwise nodes are drawn boxed by group
  * @property {number} [maxFiles] files a drawn chart may hold before it leaves the rest off
  */
@@ -99,7 +100,10 @@ function textOf({ title, nodes = [], edges = [] }, { line, prefix, short }) {
   }
   if (edges.length) {
     out.push('');
-    for (const e of edges) out.push(`${short(e.from)} -> ${short(e.to)}${e.label ? `  (${e.label})` : ''}`);
+    for (const e of edges) {
+      const notes = [e.label, e.conf === 'inferred' ? 'inferred' : null].filter(Boolean);
+      out.push(`${short(e.from)} -> ${short(e.to)}${notes.length ? `  (${notes.join(', ')})` : ''}`);
+    }
   }
   return out.join('\n');
 }

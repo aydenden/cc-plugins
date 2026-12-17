@@ -24,6 +24,7 @@ import { extractInParallel } from './lib/fact-pool.mjs';
 import { extractFacts } from './lib/facts.mjs';
 import { fileFocus, hubs, pathBetween, symbolFocus, textSymbolFocus } from './lib/focus.mjs';
 import { buildGraph, isManifest, langOf, makeContext } from './lib/graph.mjs';
+import { LINK_KINDS } from './lib/link.mjs';
 import { fromMachine, loadXstate } from './lib/machine.mjs';
 import { openGrammars } from './lib/grammars.mjs';
 import { assignFiles, buildView, busiestBoxes, foldChanges, groupsWithChanges, validateModel, viewWarnings } from './lib/model.mjs';
@@ -54,6 +55,7 @@ const FILTER_OPTIONS = [
   ['--fold-barrels', 'skip re-export-only files: an import of one goes to the files its names come from'],
 ];
 const COLLAPSE_OPTION = ['--collapse N|RE', 'fold files into their first N folders, or into what RE matches'];
+const KINDS_OPTION = ['--kinds import,http,…', 'follow only these edges: import, or a link kind (http, rpc, event, table, state); all by default'];
 
 /** Each command: what it does, and its options in the order a reader needs them. */
 const HELP = {
@@ -91,10 +93,10 @@ const HELP = {
       ['--symbol NAME', 'a name declared somewhere in the repo'],
       ['--depth N', 'hops of importers to follow (default 2)'],
       ['--model FILE', 'a model.json other than the cached one, for group names'],
-      ...FILTER_OPTIONS, COLLAPSE_OPTION, ...OUTPUT_OPTIONS, REPO_OPTION,
+      KINDS_OPTION, ...FILTER_OPTIONS, COLLAPSE_OPTION, ...OUTPUT_OPTIONS, REPO_OPTION,
     ],
   },
-  path: { does: 'the shortest chain of edges between two files', options: [['--from PATH', ''], ['--to PATH', ''], ...FILTER_OPTIONS, ...OUTPUT_OPTIONS, REPO_OPTION] },
+  path: { does: 'the shortest chain of edges between two files, across integration links too', options: [['--from PATH', ''], ['--to PATH', ''], KINDS_OPTION, ...FILTER_OPTIONS, ...OUTPUT_OPTIONS, REPO_OPTION] },
   hubs: { does: 'files with the most incoming and outgoing edges', options: [['--top N', 'how many of each (default 10)'], ...FILTER_OPTIONS, COLLAPSE_OPTION, ...OUTPUT_OPTIONS, REPO_OPTION] },
   check: {
     does: 'explore a state model (MODEL.mjs) for broken rules; exits 1 when one breaks',
@@ -170,14 +172,28 @@ function envArg(args) {
   return Object.fromEntries(pairs.map((p) => [p.slice(0, p.indexOf('=')), p.slice(p.indexOf('=') + 1)]));
 }
 
+const EDGE_KINDS = ['import', ...LINK_KINDS];
+
+function kindsArg(args) {
+  if (args.kinds === undefined) return undefined;
+  const kinds = listArg(args.kinds === true ? '' : args.kinds) ?? [];
+  const bad = kinds.find((k) => !EDGE_KINDS.includes(k));
+  if (bad !== undefined || !kinds.length) throw new UsageError(`--kinds: "${bad ?? args.kinds}" is not one of ${EDGE_KINDS.join(', ')}`);
+  return kinds;
+}
+
 /**
  * The graph a lens reads: the extracted one cut down by the filter options.
- * @param {{withCollapse?: boolean}} [opts] whether --collapse folds this graph too
+ * @param {{withCollapse?: boolean, joinLinks?: boolean}} [opts] whether --collapse folds this graph
+ *   too; whether integration links join the edges, which --kinds then picks from
  */
-function filtered(graph, args, { withCollapse = false } = {}) {
+function filtered(graph, args, { withCollapse = false, joinLinks = false } = {}) {
   for (const name of ['exclude', 'focus', 'reaches', ...(withCollapse ? ['collapse'] : [])]) checkPattern(args, name);
   if (!withCollapse && args.collapse !== undefined) throw new UsageError(`--collapse works in focus --file and hubs only`);
+  if (!joinLinks && args.kinds !== undefined) throw new UsageError(`--kinds works in focus --file and path only`);
   return query(graph, {
+    joinLinks,
+    kinds: kindsArg(args),
     foldBarrels: Boolean(args['fold-barrels']),
     prefix: listArg(args.prefix),
     lang: listArg(args.lang),
@@ -558,9 +574,10 @@ async function cmdFocus(args) {
     if (!graph.files.includes(args.file)) throw new UsageError(`${args.file} is not a source file in the graph (paths are repo-relative)`);
     checkPattern(args, 'collapse');
     // the focus file must stay a node of its own, so folding comes after the lens
-    const view = filtered(graph, { ...args, collapse: undefined });
+    const view = filtered(graph, { ...args, collapse: undefined }, { joinLinks: true });
     requireFile(view, args.file);
-    const { nodes, edges } = fileFocus(view, args.file, intArg(args.depth, 'depth') ?? 2);
+    const { nodes, edges: reached } = fileFocus(view, args.file, intArg(args.depth, 'depth') ?? 2);
+    const edges = reached.map((e) => (e.conf ? shownLink(e) : e));
     const roleOf = (hop) => (hop === 0 ? 'focus' : hop < 0 ? 'dependency' : 'user');
     let list = [...nodes].sort((a, b) => a[1] - b[1]).map(([file, hop]) => ({ id: file, role: roleOf(hop), group: groupName(file) }));
     let shown = edges;
@@ -611,13 +628,18 @@ async function cmdFocus(args) {
   throw new UsageError('focus needs --file PATH or --symbol NAME');
 }
 
+/** A link as a chart edge: labelled by its kind and key, `?` when another end tied with it. */
+const shownLink = ({ from, to, kind, key, conf, lines, ambiguous }) => ({
+  from, to, label: `${kind} ${key}${ambiguous ? ' ?' : ''}`, kind, key, conf, lines, ...(ambiguous && { ambiguous }),
+});
+
 async function cmdPath(args) {
   if (typeof args.from !== 'string' || typeof args.to !== 'string') throw new UsageError('path needs --from PATH --to PATH');
   const { graph } = await extract(args.repo ?? process.cwd(), envArg(args));
   for (const f of [args.from, args.to]) {
     if (!graph.files.includes(f)) throw new UsageError(`${f} is not a source file in the graph (paths are repo-relative)`);
   }
-  const view = filtered(graph, args);
+  const view = filtered(graph, args, { joinLinks: true });
   for (const f of [args.from, args.to]) requireFile(view, f);
   let steps = pathBetween(view, args.from, args.to);
   const notes = [];
@@ -628,7 +650,7 @@ async function cmdPath(args) {
   }
   const files = steps.length ? [steps[0].from, ...steps.map((s) => s.to)] : [args.from];
   const nodes = files.map((file, i) => ({ id: file, role: i === 0 || i === files.length - 1 ? 'focus' : 'dependency' }));
-  const edges = steps.map((s) => ({ from: s.from, to: s.to, ...(s.kind === 'import' ? {} : { label: s.kind }) }));
+  const edges = steps.map((s) => (s.conf ? shownLink(s) : { from: s.from, to: s.to, ...(s.kind === 'import' ? {} : { label: s.kind }) }));
   const { text } = output({ title: `Path ${files[0]} → ${files[files.length - 1]}`, nodes, edges, maxFiles: files.length }, args, provenanceOf(args, graph.stamp, graph.builtAt));
   notes.push(`${steps.length} step(s)`);
   return { text, notes };

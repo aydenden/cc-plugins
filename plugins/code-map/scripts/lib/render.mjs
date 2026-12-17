@@ -97,9 +97,12 @@ export function renderStructure(view, { changes, summaries = false, direction = 
   return lines.join('\n');
 }
 
+// a link (an edge with a confidence) stands apart from imports, and a guessed one looks weaker
+const ARROW = { fact: '==>', inferred: '-.->' };
+
 /**
  * A focus graph of files, boxed by the group that owns them.
- * @param {{nodes: Array<{file: string, role: 'focus'|'user'|'dependency'|'definition'}>, edges: Array<{from: string, to: string, label?: string}>}} focus
+ * @param {{nodes: Array<{file: string, role: 'focus'|'user'|'dependency'|'definition'}>, edges: Array<{from: string, to: string, label?: string, conf?: 'fact'|'inferred'}>}} focus
  * @param {(file: string) => string|null} groupName name of the group a file belongs to, or null
  * @param {{title?: string, maxFiles?: number, labelOf?: (file: string) => string}} [opts] labelOf: box text for a file, the whole path by default
  * @returns {{text: string, dropped: number}}
@@ -121,7 +124,7 @@ export function renderFocus(focus, groupName, { title, maxFiles = 40, labelOf = 
     lines.push('  end');
   }
   for (const e of focus.edges) {
-    if (keep.has(e.from) && keep.has(e.to)) lines.push(`  ${safeId('f', e.from)} -->${e.label ? `|${label(e.label)}|` : ''} ${safeId('f', e.to)}`);
+    if (keep.has(e.from) && keep.has(e.to)) lines.push(`  ${safeId('f', e.from)} ${ARROW[e.conf] ?? '-->'}${e.label ? `|${label(e.label)}|` : ''} ${safeId('f', e.to)}`);
   }
   lines.push('  classDef focus fill:#d0ebff,stroke:#1c7ed6,stroke-width:2.5px');
   for (const n of kept) if (n.role === 'focus' || n.role === 'definition') lines.push(`  class ${safeId('f', n.file)} focus`);

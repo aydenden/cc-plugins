@@ -22,6 +22,34 @@ test('--prefix keeps files under the prefixes and --exclude drops matches, with 
   assert.deepEqual(arrows(q), ['src/app/main.ts -> src/lib/util.ts']);
 });
 
+test('with links joined, a call reaches the file serving it and --focus walks across that link; --kinds keeps only the kinds named', () => {
+  const g = {
+    ...graphOf([['web/page.ts', 'web/api.ts'], ['srv/app.ts', 'srv/db.ts']]),
+    links: [
+      { from: 'web/api.ts', to: 'srv/app.ts', kind: 'http', key: 'GET /users', conf: 'fact', lines: [3, 7] },
+      { from: 'web/store.ts', to: 'web/page.ts', kind: 'state', key: 'user', conf: 'inferred', lines: [1, 2] },
+    ],
+  };
+  g.files.push('web/store.ts');
+  const kinds = (q) => q.edges.map((e) => `${e.from} -> ${e.to} ${e.kind}`).sort();
+
+  assert.deepEqual(kinds(query(g)), ['srv/app.ts -> srv/db.ts import', 'web/page.ts -> web/api.ts import']);
+  const joined = query(g, { joinLinks: true });
+  assert.deepEqual(kinds(joined), [
+    'srv/app.ts -> srv/db.ts import', 'web/api.ts -> srv/app.ts http', 'web/page.ts -> web/api.ts import', 'web/store.ts -> web/page.ts state',
+  ]);
+  assert.deepEqual(joined.edges.find((e) => e.kind === 'http'), { from: 'web/api.ts', to: 'srv/app.ts', kind: 'http', key: 'GET /users', conf: 'fact', lines: [3, 7] });
+  assert.deepEqual([...query(g, { joinLinks: true, focus: '^srv/app', depth: 1 }).files].sort(), ['srv/app.ts', 'srv/db.ts', 'web/api.ts']);
+  assert.deepEqual(kinds(query(g, { joinLinks: true, kinds: ['http'] })), ['web/api.ts -> srv/app.ts http']);
+  assert.deepEqual(kinds(query(g, { joinLinks: true, kinds: ['import'] })), ['srv/app.ts -> srv/db.ts import', 'web/page.ts -> web/api.ts import']);
+});
+
+test('--kinds import keeps every dependency edge — template and partial too', () => {
+  const g = { files: ['a.ts', 'a.html', 'P1.cs', 'P2.cs'], edges: [{ from: 'a.ts', to: 'a.html', kind: 'template' }, { from: 'P1.cs', to: 'P2.cs', kind: 'partial' }], links: [] };
+  assert.equal(query(g, { joinLinks: true, kinds: ['import'] }).edges.length, 2);
+  assert.equal(query(g, { joinLinks: true, kinds: ['http'] }).edges.length, 0);
+});
+
 test('--lang keeps files of the languages extract names in `langs`', () => {
   const g = graphOf([['web/App.tsx', 'web/api.ts'], ['web/api.ts', 'svc/handler.py'], ['svc/handler.py', 'svc/db.py']]);
   assert.deepEqual(arrows(query(g, { lang: ['py'] })), ['svc/handler.py -> svc/db.py']);

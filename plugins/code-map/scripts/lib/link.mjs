@@ -40,6 +40,9 @@ const KINDS = {
   state: { roles: ['write', 'read'], match: 'keys' },
 };
 
+/** The link kinds, as `--kinds` names them. */
+export const LINK_KINDS = Object.keys(KINDS);
+
 const CONF = ['inferred', 'fact'];
 const weaker = (a, b) => CONF[Math.min(CONF.indexOf(a), CONF.indexOf(b))];
 

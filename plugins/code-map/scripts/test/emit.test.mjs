@@ -68,6 +68,24 @@ test('mermaid boxes files by group under the short label and keeps the whole pat
   assert.match(text, /f_src_app_b_ts -->\|template\| f_src_lib_c_ts/);
 });
 
+test('an edge with a confidence is a link: mermaid draws a fact thick and an inferred one dotted, text names the inferred', () => {
+  const linked = {
+    title: 'Path',
+    nodes: [{ id: 'web/a.ts', role: 'focus' }, { id: 'srv/b.ts', role: 'dependency' }, { id: 'srv/c.ts', role: 'focus' }],
+    edges: [
+      { from: 'web/a.ts', to: 'srv/b.ts', label: 'http GET /users', conf: 'fact' },
+      { from: 'srv/b.ts', to: 'srv/c.ts', label: 'state user', conf: 'inferred' },
+    ],
+  };
+  const { text } = emit(linked, { format: 'mermaid', provenance });
+  assert.match(text, /f_web_a_ts ==>\|http GET \/users\| f_srv_b_ts/);
+  assert.match(text, /f_srv_b_ts -\.->\|state user\| f_srv_c_ts/);
+  assert.deepEqual(emit(linked, { format: 'text', provenance }).text.split('\n').slice(-2), [
+    'web/a.ts -> srv/b.ts  (http GET /users)',
+    'srv/b.ts -> srv/c.ts  (state user, inferred)',
+  ]);
+});
+
 test('mermaid draws at most the file limit and says how many it left off; text and json leave none off', () => {
   const many = { title: 't', nodes: Array.from({ length: 45 }, (_, i) => ({ id: `d/f${i}.ts`, role: 'user' })), edges: [] };
   assert.equal(emit(many, { format: 'mermaid', provenance }).dropped, 5);
