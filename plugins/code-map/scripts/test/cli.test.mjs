@@ -228,6 +228,43 @@ test('check --replay walks a recorded trace instead of exploring, and exits 1 wh
   assert.match(bad.stderr, /--replay needs a JSON array/);
 });
 
+test('check --expect turns the model into a regression test: exit 0 when every verdict is as written, 1 when one differs', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  writeTree(tmp, {
+    'pay.model.mjs': `export default ({ assign }) => ({
+  machine: {
+    initial: 'cart',
+    context: { charges: 0 },
+    states: {
+      cart: { on: { PAY: { target: 'paying', actions: assign({ charges: ({ context }) => context.charges + 1 }) } } },
+      paying: { on: { RETRY: { guard: ({ context }) => context.charges < 2, actions: assign({ charges: ({ context }) => context.charges + 1 }) }, OK: 'paid' } },
+      paid: { type: 'final' },
+    },
+  },
+  invariants: { ChargedOnce: (s) => s.context.charges <= 1, NeverNegative: (s) => s.context.charges >= 0 },
+});
+`,
+    'known.expect.json': JSON.stringify({ ChargedOnce: 'breaks', NeverNegative: 'holds' }),
+    'fixed.expect.json': JSON.stringify({ ChargedOnce: 'holds', NeverNegative: 'holds' }),
+    'typo.expect.json': JSON.stringify({ ChargedTwice: 'holds' }),
+  });
+  const cache = path.join(tmp, 'cache');
+  const run = (expect) => cm(['check', path.join(tmp, 'pay.model.mjs'), '--expect', path.join(tmp, expect), '--repo', tmp], cache);
+
+  const known = run('known.expect.json');
+  assert.equal(known.status, 0, known.stderr);
+  assert.match(known.stderr, /expect: 2 of 2 verdict\(s\) as written/);
+
+  const fixed = run('fixed.expect.json');
+  assert.equal(fixed.status, 1, fixed.stderr);
+  assert.match(fixed.stderr, /expect: ChargedOnce should hold but breaks/);
+
+  const typo = run('typo.expect.json');
+  assert.equal(typo.status, 1, typo.stderr);
+  assert.match(typo.stderr, /expect: ChargedTwice is not a rule of this model/);
+});
+
 test('the request template in states-model.md runs and breaks its rule the way the text says', (t) => {
   const doc = fs.readFileSync(new URL('../../skills/code-map/references/states-model.md', import.meta.url), 'utf8');
   const section = doc.slice(doc.indexOf('## 요청·응답·취소 템플릿'));

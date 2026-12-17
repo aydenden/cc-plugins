@@ -283,6 +283,28 @@ export function report(model, result) {
 }
 
 /**
+ * Compare each rule's verdict with what the model's author wrote down, so a model can stand as a
+ * regression test. A rule unbroken at the state limit is `unproven`, which never matches `holds`.
+ * @param {object} model
+ * @param {ReturnType<typeof explore>} result
+ * @param {Record<string, 'holds'|'breaks'>} expected
+ * @returns {{total: number, mismatches: string[]}} one sentence per verdict that differs
+ */
+export function compareExpect(model, result, expected) {
+  const rules = new Set([...Object.keys(model.invariants ?? {}), ...(model.checkDeadlock === false ? [] : ['NoDeadlock'])]);
+  const mismatches = [];
+  for (const [rule, want] of Object.entries(expected)) {
+    if (!rules.has(rule)) { mismatches.push(`${rule} is not a rule of this model`); continue; }
+    const got = result.broken.has(rule) ? 'breaks' : result.limitReached ? 'unproven' : 'holds';
+    if (got === want) continue;
+    mismatches.push(got === 'unproven'
+      ? `${rule} should ${want === 'holds' ? 'hold' : 'break'} but the search stopped at the limit without deciding`
+      : `${rule} should ${want === 'holds' ? 'hold' : 'break'} but ${got}`);
+  }
+  return { total: Object.keys(expected).length, mismatches };
+}
+
+/**
  * What the rule read of a state, as ` {key: value, …}`, so a path line shows the cause and not the
  * whole state. A model whose rules read something other than the state's own keys (the xstate
  * adapter reads the snapshot's context) supplies `view.reads(rule, s)`.
