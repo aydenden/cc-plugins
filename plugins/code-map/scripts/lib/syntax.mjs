@@ -155,6 +155,13 @@ function expand(spec, sep) {
 
 const typeOnly = (n) => n.children.some((c) => !c.isNamed && c.type === 'type');
 
+// C#'s `using (var r = …) { }` disposes a resource: its body is a statement, where an import's
+// body (PHP's `use A\{B, C}`) is a group of import pieces
+const disposes = (n) => {
+  const body = n.childForFieldName('body');
+  return Boolean(body) && !IMPORT_PART.test(body.type);
+};
+
 // `pub` written on the item itself; a visibility nested deeper belongs to something inside it
 const isPublic = (n) => n.namedChildren.some((c) => c.type === 'visibility_modifier' && /^pub\b/.test(c.text));
 
@@ -379,7 +386,7 @@ function visit(n, t, k, top, out, { pack, raw, sep, asPath }) {
   const source = k & K.EXPORT ? n.childForFieldName('source') : null;
   if (k & K.SPECIAL) out.imports.push(...SPECIAL[t](n));
   else if (k & K.FUTURE) return true;
-  else if (k & K.IMPORT || (source && kindOf(source.type) & K.STRING)) {
+  else if ((k & K.IMPORT && !disposes(n)) || (source && kindOf(source.type) & K.STRING)) {
     if (typeOnly(n)) return true;
     const strings = stringsIn(n, raw);
     if (strings.length) {

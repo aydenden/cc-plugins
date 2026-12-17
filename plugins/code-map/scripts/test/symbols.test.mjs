@@ -167,3 +167,18 @@ test('C# declares classes, structs, interfaces, enums, records and delegates as 
   for (const name of ['IPayable', 'Tax', 'Of', 'Invoice']) assert.ok(f.refs.includes(name), name);
   assert.ok(!f.refs.includes('Ledger'));
 });
+
+test('a C# using statement disposes a resource: the strings in its block import nothing', needsInstall, async () => {
+  const f = await factOf('Core/Job.cs', [
+    'namespace Acme.Core;',
+    'class Job {',
+    '  void Run() {',
+    '    using (var scope = Open()) { Log("saved {Id}"); }',
+    '    using var lease = Take("lease");',
+    '  }',
+    '}',
+  ]);
+  assert.deepEqual(f.imports, []);
+  assert.deepEqual(f.binds, {});
+  for (const name of ['Open', 'Log', 'Take']) assert.ok(f.refs.includes(name), name);
+});
