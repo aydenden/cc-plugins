@@ -25,8 +25,9 @@ and the rest drift silently — the README once sat at v0.6.0 against a v0.28.0 
 skills. Ask before adding the first subagent.
 
 **4. A description is written in four places.** `plugin.json`, `marketplace.json`,
-the plugin's `README.md`, the root `README.md`. Discarded features have survived in
-descriptions more than once (Orama, hermes, OpenCode).
+the plugin's `README.md` carry the full description; the root `README.md` card and its
+table row carry a short summary of it. When a feature goes, check all four — discarded
+features have survived in descriptions more than once (Orama, hermes, OpenCode).
 
 ## Source of truth
 
@@ -69,7 +70,10 @@ What they don't know:
 
 1. Register in `marketplace.json` with `source: "./plugins/{name}"` — create-plugin
    assumes a standalone plugin.
-2. Add a card to the root `README.md`: motivation, design judgment, components.
+2. Add a card to the root `README.md`: a bold one-line summary, the motivation in a line
+   or two, and at most three design judgments. Everything else — options, numbers,
+   components, edge cases — goes in the plugin's own `README.md`, so the root stays a
+   map of the marketplace rather than a second copy of each plugin's docs.
 3. Match the version in all three places.
 
 Use `commands/` only for direct human invocation with arguments
