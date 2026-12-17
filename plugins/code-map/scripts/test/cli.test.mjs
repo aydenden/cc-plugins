@@ -610,6 +610,35 @@ test('a graph extracted by another build of code-map is extracted again even at 
   assert.equal(extractIn(repo, cache).out.reused, false);
 });
 
+test('extract --env fills the environment values integration keys name; the graph keeps them until other values are given', needsInstall, (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const { repo } = committedRepo(tmp, {
+    'web/users.ts': 'export const load = () => fetch(`${import.meta.env.VITE_API}/users`);\n',
+    'srv/app.ts': "const app = express();\napp.get('/api/users', list);\n",
+  });
+  const cache = path.join(tmp, 'cache');
+  const run = (...env) => {
+    const r = cm(['extract', '--repo', repo, ...env], cache);
+    assert.equal(r.status, 0, r.stderr);
+    const out = JSON.parse(r.stdout);
+    return { out, graph: JSON.parse(fs.readFileSync(path.join(out.cache.dir, 'graph.json'), 'utf8')) };
+  };
+  const keys = (g) => g.links.map((l) => `${l.from} -> ${l.to} ${l.key}`);
+
+  assert.deepEqual(run().graph.unresolved, [{ file: 'web/users.ts', line: 1, kind: 'http', why: 'env-missing' }]);
+  const given = run('--env', 'VITE_API=/api');
+  assert.equal(given.out.reused, false);
+  assert.deepEqual(keys(given.graph), ['web/users.ts -> srv/app.ts GET /api/users']);
+  assert.equal(given.out.links, 1);
+  const kept = run();
+  assert.equal(kept.out.reused, true);
+  assert.deepEqual(keys(kept.graph), ['web/users.ts -> srv/app.ts GET /api/users']);
+  const changed = run('--env', 'VITE_API=/v2');
+  assert.equal(changed.out.reused, false);
+  assert.deepEqual(keys(changed.graph), []);
+});
+
 test('outside git, an unchanged file is recognised by its content', (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));

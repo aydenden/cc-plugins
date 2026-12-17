@@ -58,7 +58,10 @@ const COLLAPSE_OPTION = ['--collapse N|RE', 'fold files into their first N folde
 /** Each command: what it does, and its options in the order a reader needs them. */
 const HELP = {
   detect: { does: 'tools on PATH and the cache settings', options: [] },
-  extract: { does: 'read the repo into <cache>/graph.json, reused while HEAD, the tree and code-map are unchanged', options: [REPO_OPTION] },
+  extract: {
+    does: 'read the repo into <cache>/graph.json, reused while HEAD, the tree and code-map are unchanged',
+    options: [['--env NAME=value,…', 'values for the environment variables a URL or key is built from; kept for later runs until others are given'], REPO_OPTION],
+  },
   map: {
     does: 'the structure map of the groups in model.json',
     options: [
@@ -157,6 +160,15 @@ const intArg = (v, name) => {
 };
 
 const listArg = (v) => (typeof v === 'string' ? v.split(',').map((s) => s.trim()).filter(Boolean) : undefined);
+
+/** `--env A=x,B=y` as an object; undefined when not given. */
+function envArg(args) {
+  if (args.env === undefined) return undefined;
+  const pairs = listArg(args.env === true ? '' : args.env) ?? [];
+  const bad = pairs.find((p) => !/^[A-Za-z_]\w*=/.test(p));
+  if (bad !== undefined || !pairs.length) throw new UsageError(`--env needs NAME=value pairs separated by commas, got "${args.env}"`);
+  return Object.fromEntries(pairs.map((p) => [p.slice(0, p.indexOf('=')), p.slice(p.indexOf('=') + 1)]));
+}
 
 /**
  * The graph a lens reads: the extracted one cut down by the filter options.
@@ -364,7 +376,13 @@ function cmdDetect() {
   return { tools, cache: { root: cache.root, maxBytes: cache.maxBytes } };
 }
 
-async function extract(repoDir) {
+const sameEnv = (a = {}, b = {}) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
+
+/**
+ * The cached graph, extracted again when the tree, code-map or the environment values differ.
+ * @param {Record<string, string>} [given] `--env` values; the cached graph's when not given
+ */
+async function extract(repoDir, given) {
   const { root, git } = repoRootOf(repoDir);
   const cache = openRepoCache(root);
   const stamp = treeStamp(root, git);
@@ -375,16 +393,17 @@ async function extract(repoDir) {
   let factCache = null;
   let work = NO_WORK;
   const salt = extractorSalt();
+  const env = given ?? prev?.env ?? {};
   // a graph from another build of code-map may hold edges this build would not draw
-  if (prev && stamp && !stamp.dirty && prev.stamp?.head === stamp.head && !prev.stamp?.dirty && prev.salt === salt) reused = true;
+  if (prev && stamp && !stamp.dirty && prev.stamp?.head === stamp.head && !prev.stamp?.dirty && prev.salt === salt && sameEnv(prev.env, env)) reused = true;
   else {
     const { files, oids } = listFiles(root, stamp);
     const manifests = Object.fromEntries(files.filter(isManifest).map((f) => [f, fs.readFileSync(path.join(root, f), 'utf8')]));
     const { stats, work: done, ...facts } = await extractWithCache(root, files, oids, cache, salt);
     factCache = stats;
     work = done;
-    const g = buildGraph(facts, makeContext(files, manifests));
-    graph = { repo: root, stamp: stamp && { head: stamp.head, dirty: stamp.dirty }, salt, builtAt: new Date().toISOString(), ...g, allFiles: files };
+    const g = buildGraph(facts, makeContext(files, manifests), { env });
+    graph = { repo: root, stamp: stamp && { head: stamp.head, dirty: stamp.dirty }, salt, env, builtAt: new Date().toISOString(), ...g, allFiles: files };
     writeAtomic(graphFile, JSON.stringify(graph));
   }
   touch(cache);
@@ -393,7 +412,7 @@ async function extract(repoDir) {
 }
 
 async function cmdExtract(args) {
-  const { root, cache, graph, reused, factCache, work, eviction } = await extract(args.repo ?? process.cwd());
+  const { root, cache, graph, reused, factCache, work, eviction } = await extract(args.repo ?? process.cwd(), envArg(args));
   const modelFile = path.join(cache.dir, 'model.json');
   const externals = Object.entries(graph.externals).sort((a, b) => b[1].length - a[1].length).slice(0, 20).map(([k, v]) => `${k} (${v.length})`);
   const folders = {};
@@ -410,6 +429,8 @@ async function cmdExtract(args) {
     langs: graph.langs,
     extractors: graph.extractors,
     edges: graph.edges.length,
+    links: graph.links?.length ?? 0,
+    unresolved: graph.unresolved?.length ?? 0,
     folders: Object.fromEntries(Object.entries(folders).sort((a, b) => b[1] - a[1]).slice(0, 30)),
     topExternals: externals,
     // .NET projects and what each references: where the model's containers usually lie
@@ -429,7 +450,7 @@ function loadModel(cache, args) {
 }
 
 async function cmdMap(args) {
-  const { cache, graph: extracted } = await extract(args.repo ?? process.cwd());
+  const { cache, graph: extracted } = await extract(args.repo ?? process.cwd(), envArg(args));
   const { model } = loadModel(cache, args);
   const graph = filtered(extracted, args);
   const changes = args.changes || args['open-changes'] ? readJson(path.join(cache.dir, 'changes.json')) : null;
@@ -468,7 +489,7 @@ async function cmdMap(args) {
 }
 
 async function cmdChanges(args) {
-  const { root, git, cache, graph } = await extract(args.repo ?? process.cwd());
+  const { root, git, cache, graph } = await extract(args.repo ?? process.cwd(), envArg(args));
   let files;
   let source;
   if (args.pr) {
@@ -514,7 +535,7 @@ const CHANGES_LISTED = 50;
 const lineCount = (text) => (text === '' ? 0 : text.split('\n').length - (text.endsWith('\n') ? 1 : 0));
 
 async function cmdFocus(args) {
-  const { root, cache, graph } = await extract(args.repo ?? process.cwd());
+  const { root, cache, graph } = await extract(args.repo ?? process.cwd(), envArg(args));
   // group names are a help here, not a need: without --model a missing or broken cached model is skipped
   const model = args.model ? loadModel(cache, args).model : readJson(path.join(cache.dir, 'model.json'));
   const assigned = model && !validateModel(model).length ? assignFiles(model, graph.files) : { owner: new Map(), excluded: [] };
@@ -592,7 +613,7 @@ async function cmdFocus(args) {
 
 async function cmdPath(args) {
   if (typeof args.from !== 'string' || typeof args.to !== 'string') throw new UsageError('path needs --from PATH --to PATH');
-  const { graph } = await extract(args.repo ?? process.cwd());
+  const { graph } = await extract(args.repo ?? process.cwd(), envArg(args));
   for (const f of [args.from, args.to]) {
     if (!graph.files.includes(f)) throw new UsageError(`${f} is not a source file in the graph (paths are repo-relative)`);
   }
@@ -614,7 +635,7 @@ async function cmdPath(args) {
 }
 
 async function cmdHubs(args) {
-  const { graph } = await extract(args.repo ?? process.cwd());
+  const { graph } = await extract(args.repo ?? process.cwd(), envArg(args));
   const top = hubs(filtered(graph, args, { withCollapse: true }), intArg(args.top, 'top') ?? 10);
   const nodes = [...top.in.map((h) => ({ id: h.file, role: 'in', count: h.count })), ...top.out.map((h) => ({ id: h.file, role: 'out', count: h.count }))];
   const barrels = new Set(Object.keys(graph.barrels ?? {}));

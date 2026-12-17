@@ -673,10 +673,11 @@ function templateTargets(from, tag, index, imported) {
  * component tag to the file that defines it where no import already joins the two.
  * @param {{facts: import('./facts.mjs').Fact[], extractors: Record<string, string>}} extraction from extractFacts()
  * @param {ReturnType<typeof makeContext>} ctx
+ * @param {{env?: Record<string, string>}} [opts] values for the environment variables integration keys name
  * @returns {{files: string[], edges: Array<{from: string, to: string, kind: 'import'|'template'|'partial', ambiguous?: true, via?: string[]}>, externals: Record<string, string[]>, langs: Record<string, number>, extractors: Record<string, string>}}
  *   `partial` joins parts of one C# partial type; `ambiguous` marks a C# type name two usings both bring in
  */
-export function buildGraph({ facts, extractors }, ctx) {
+export function buildGraph({ facts, extractors }, ctx, { env = {} } = {}) {
   const edges = new Map();
   const externals = {};
   const langs = {};
@@ -767,7 +768,7 @@ export function buildGraph({ facts, extractors }, ctx) {
   const barrelTargets = Object.fromEntries([...barrels.files].map((b) => [b, barrels.everything(b)]));
   return {
     files: facts.map((f) => f.path), edges: [...edges.values()], externals, langs, extractors, barrels: barrelTargets,
-    projects: ctx.projects?.refs ?? {}, ...integrationOf(facts, filesOf),
+    projects: ctx.projects?.refs ?? {}, ...integrationOf(facts, filesOf, env),
   };
 }
 
@@ -779,12 +780,12 @@ export function buildGraph({ facts, extractors }, ctx) {
  * @returns {{links: Array<{from: string, to: string, kind: string, key: string, conf: string, lines: [number, number], ambiguous?: true}>,
  *   coverage: Record<string, {complete: boolean, gaps: object[]}>, unresolved: Array<{file: string, line: number, kind: string, why: string}>}}
  */
-function integrationOf(facts, filesOf) {
+function integrationOf(facts, filesOf, env) {
   const points = globalNames(facts, filesOf);
   const unread = facts.filter((f) => f.extractor === 'regex')
     .map((f) => ({ file: f.path, kinds: pointKinds(grammarOf(f.path)) }))
     .filter((u) => u.kinds.length);
-  const r = link(points, { unread });
+  const r = link(points, { env, unread });
   return {
     links: r.links.map((l) => ({
       from: l.from.file, to: l.to.file, kind: l.kind, key: l.key, conf: l.conf, lines: [l.from.line, l.to.line], ...(l.ambiguous && { ambiguous: true }),

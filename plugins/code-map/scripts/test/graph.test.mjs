@@ -253,6 +253,16 @@ test('a file a grammar did not read leaves a gap in the kinds its language could
   assert.deepEqual(g.coverage.table.gaps, [{ file: 'srv/legacy.py', why: 'unread' }]);
 });
 
+test('an environment value a key names is filled from the values given; without it the key is unresolved', () => {
+  const facts = [
+    fact('web/a.ts', [{ kind: 'http', role: 'call', method: 'GET', parts: [{ env: 'VITE_API' }, lit('/users')], line: 2 }]),
+    fact('srv/r.ts', [{ kind: 'http', role: 'serve', method: 'GET', parts: [lit('/api/users')], line: 9 }]),
+  ];
+  const build = (env) => buildGraph({ facts, extractors: { js: 'tree-sitter' } }, ctxOf(facts.map((f) => f.path)), { env });
+  assert.deepEqual(build({ VITE_API: '/api' }).links.map((l) => l.key), ['GET /api/users']);
+  assert.deepEqual(build(undefined).unresolved, [{ file: 'web/a.ts', line: 2, kind: 'http', why: 'env-missing' }]);
+});
+
 test('the graph records which extractor read each language', async () => {
   const sources = [{ path: 'a.ts', text: '' }, { path: 'm.py', text: '' }];
   const g = buildGraph(await extractFacts(sources), ctxOf(['a.ts', 'm.py']));
