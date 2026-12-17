@@ -289,6 +289,54 @@ test('events and hub calls: an emitted name and a listened one; a SignalR client
   ])), ['event emit joined @1', 'event on join @2']);
 });
 
+test('tRPC: a router is a prefix, each procedure key serves under it, a router key mounts another; a client call is keyed by its property path', needsInstall, async () => {
+  assert.deepEqual(brief(await pointsOf('srv/routers/user.ts', [
+    'export const userRouter = router({',
+    '  get: publicProcedure.input(z.string()).query(({ input }) => db.find(input)),',
+    '  rename: protectedProcedure.mutation(async () => {}),',
+    '});',
+  ])), ['rpc prefix id=userRouter @1', 'rpc serve get base=userRouter @2', 'rpc serve rename base=userRouter @3']);
+  assert.deepEqual(brief(await pointsOf('srv/root.ts', [
+    'export const appRouter = createTRPCRouter({ user: userRouter, health: publicProcedure.query(() => "ok") });',
+    'const other = { user: userRouter };',
+  ])), ['rpc prefix id=appRouter @1', 'rpc mount user base=appRouter onto=userRouter @1', 'rpc serve health base=appRouter @1']);
+  assert.deepEqual(brief(await pointsOf('web/a.tsx', [
+    'const q = trpc.user.get.useQuery("1");',
+    'const m = api.user.rename.useMutation();',
+    'await client.health.query();',
+    'const res = await db.query("select 1");',
+  ])), ['rpc call user/get inferred @1', 'rpc call user/rename inferred @2', 'rpc call health inferred @3']);
+});
+
+test('GraphQL: an operation is keyed by its type and first root field; a resolver map or a resolver decorator serves that key', needsInstall, async () => {
+  assert.deepEqual(brief(await pointsOf('web/q.ts', [
+    'const GET_USER = gql`',
+    '  query GetUser($id: ID!) {',
+    '    me: user(id: $id) { name }',
+    '  }',
+    '`;',
+    'const ADD = gql`mutation { addUser(name: "x") { id } }`;',
+    'const F = gql`fragment U on User { id }`;',
+  ])), ['rpc call Query.user @1', 'rpc call Mutation.addUser @6']);
+  assert.deepEqual(brief(await pointsOf('srv/resolvers.ts', [
+    'export const resolvers = {',
+    '  Query: {',
+    '    user: (_, { id }) => users.get(id),',
+    '    users() { return []; },',
+    '  },',
+    '  Mutation: { addUser },',
+    '};',
+  ])), ['rpc serve Query.user @3', 'rpc serve Query.users @4', 'rpc serve Mutation.addUser @6']);
+  assert.deepEqual(brief(await pointsOf('srv/user.resolver.ts', [
+    '@Resolver(() => User)',
+    'export class UserResolver {',
+    '  @Query(() => User) user(@Args("id") id: string) {}',
+    '  @Mutation(() => User) addUser() {}',
+    '}',
+    'class C { find(@Query() q) {} }',
+  ])), ['rpc serve Query.user @3', 'rpc serve Mutation.addUser @4']);
+});
+
 test('Express: an app or router is a prefix, a handler route serves under it, `use` mounts a router', needsInstall, async () => {
   const ps = await pointsOf('srv/app.js', [
     'const app = express();',

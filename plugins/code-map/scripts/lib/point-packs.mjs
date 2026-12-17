@@ -10,7 +10,8 @@
  *   rather than a program:
  *   - `site` call | ann (decorator, attribute, annotation) | member (class field or property) |
  *     export (a name a JS module exports, `default` for its default export) | var (a JS variable
- *     given a value, the value its one argument; a `.replace` on it is looked through)
+ *     given a value, the value its one argument; a `.replace` on it is looked through) | key (a
+ *     property of a JS object literal; `type` what its value is, `within` the key of its object)
  *   - `callee` regex on the callee as written, receiver included (`axios.get`, `router.get`); on an
  *     export, its name
  *   - `file` regex on the file's path; its `path` and `verb` groups are what `$file` takes
@@ -21,7 +22,8 @@
  * - `take` where the point's pieces are:
  *   - `key` argument index, or the name(s) of a named argument or option; absent for an empty key;
  *     `$file` the URL the file's path spells, an `index` file naming its directory; any other
- *     `$`-text spells the key from the site's names `$name`, `$cls`, `$fn` (`$cls.$name`)
+ *     `$`-text spells the key from the site's names `$name`, `$cls`, `$fn` (`$cls.$name`) and
+ *     `$tail`, the receiver past its root with `/` between; a missing name drops the row
  *   - `nest` regex on the names of the calls around this one whose first argument is a key it
  *     sits under (a nested route config)
  *   - `optional` a missing key is an empty one (`@Get()`); `literal` the key must have written
@@ -36,7 +38,7 @@
  *     A row needing `$argN`, `$opt:` or `$outer:` does not apply where that name is missing
  * - `mounted` a prefix reached only through its mounts — a router
  * - `tokens` `aspnet`: route tokens and rooted templates; `sveltekit`: a rest parameter that also
- *   matches no segment
+ *   matches no segment; `graphql`: an operation document keyed by its root type and first root field
  * - `conf` inferred when a convention, not the code, supplies the key
  * - role `escape` marks where a kind's keys leave the code (raw SQL, conventional routing): it makes
  *   no link but keeps the kind's coverage from claiming an absence
@@ -56,6 +58,8 @@ const VERBS = 'get|post|put|patch|delete|head|options';
 const EXPRESS = ['express-app', 'express-router'];
 const FASTAPI = ['fastapi-app', 'fastapi-router'];
 const ROUTE_KEY = { key: [0, 'value', 'path'], optional: true };
+const TRPC_ROUTER = '^([\\w$]+\\.)?(router|createTRPCRouter)$';
+const GQL_ROOT = '^(Query|Mutation|Subscription)$';
 
 export const ROWS = [
   // --- Annotated routes: a class prefix, method routes under it ---
@@ -112,6 +116,17 @@ export const ROWS = [
   { rule: 'signalr-invoke', langs: JS, kind: 'rpc', role: 'call', match: { site: 'call', callee: '\\.invoke$' }, take: { key: 0, literal: true } },
   { rule: 'signalr-hub-method', langs: CS, kind: 'rpc', role: 'serve', conf: 'inferred', match: { site: 'member', on: 'method', within: 'Hub$' }, take: { key: '$name' } },
   { rule: 'signalr-send', langs: CS, kind: 'event', role: 'emit', match: { site: 'call', callee: '(^|\\.)Clients\\..+\\.SendAsync$' }, take: { key: 0, literal: true } },
+
+  // --- tRPC: procedure keys of a router object, a client by its property path ---
+  { rule: 'trpc-router', langs: JS, kind: 'rpc', role: 'prefix', match: { site: 'call', callee: TRPC_ROUTER }, take: { id: '$as' } },
+  { rule: 'trpc-procedure', langs: JS, kind: 'rpc', role: 'serve', match: { site: 'key', type: '^(query|mutation|subscription)$' }, take: { key: '$name', base: `$outer:${TRPC_ROUTER}` } },
+  { rule: 'trpc-mount', langs: JS, kind: 'rpc', role: 'mount', match: { site: 'key', type: '^name$' }, take: { key: '$name', base: `$outer:${TRPC_ROUTER}`, onto: '$arg0' } },
+  { rule: 'trpc-client', langs: JS, kind: 'rpc', role: 'call', conf: 'inferred', match: { site: 'call', callee: '^[\\w$]+(\\.[\\w$]+)+\\.(useQuery|useSuspenseQuery|useInfiniteQuery|useSuspenseInfiniteQuery|useMutation|useSubscription|query|mutate|subscribe|queryOptions|mutationOptions)$' }, take: { key: '$tail' } },
+
+  // --- GraphQL: Type.field ---
+  { rule: 'graphql-operation', langs: JS, kind: 'rpc', role: 'call', tokens: 'graphql', match: { site: 'call', callee: '^(gql|graphql)$' }, take: { key: 0, literal: true } },
+  { rule: 'graphql-resolver-map', langs: JS, kind: 'rpc', role: 'serve', match: { site: 'key', within: GQL_ROOT }, take: { key: '$cls.$name' } },
+  { rule: 'graphql-resolver-decorator', langs: JS, kind: 'rpc', role: 'serve', match: { site: 'ann', callee: GQL_ROOT, on: 'member' }, take: { key: '$name.$fn' } },
 
   // --- FE HTTP clients ---
   { rule: 'fetch', langs: JS, kind: 'http', role: 'call', match: { site: 'call', callee: '^(fetch|\\$fetch|ofetch|useFetch|useLazyFetch)$' }, take: { key: 0, method: 'opt:method|GET' } },

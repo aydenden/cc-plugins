@@ -12,7 +12,7 @@ import { ROWS } from './point-packs.mjs';
 /**
  * @typedef {{parts: import('./link.mjs').Part[]}|{obj: Record<string, Arg>}|{fn: true, ret?: Arg}|{arr: Arg[]}|{other: true}} Arg
  * @typedef {object} Site
- * @property {'call'|'ann'|'member'|'export'|'var'} site
+ * @property {'call'|'ann'|'member'|'export'|'var'|'key'} site
  * @property {string} name the callee's, annotation's or member's own name
  * @property {string} recv what the callee is called on, as written; '' for none
  * @property {Arg[]} args positional arguments
@@ -37,7 +37,7 @@ const SYNTAX = {
     concat: 'binary_expression', names: ['identifier', 'member_expression', 'this'],
     arrays: ['array'], objects: ['object'], fns: ['arrow_function', 'function_expression', 'function'],
     classes: ['class_declaration', 'class', 'abstract_class_declaration'], calls: ['call_expression'], anns: ['decorator'],
-    vars: ['variable_declarator', 'assignment_expression'],
+    vars: ['variable_declarator', 'assignment_expression'], keys: ['pair', 'method_definition', 'shorthand_property_identifier'],
   },
   cs: {
     strings: ['string_literal', 'verbatim_string_literal', 'raw_string_literal', 'interpolated_string_expression'],
@@ -209,7 +209,9 @@ function callSite(c, T, family, consts) {
     list = c.childForFieldName('arguments');
   }
   if (!who) return null;
-  return { site: 'call', ...who, ...argsOf(list, T, consts), line: line(c), as: boundName(c), cls: enclosing(c, T), outer: () => outerCalls(c, T, family, consts) };
+  // a tagged template, gql`…`: the template is the one argument
+  const args = T.strings.includes(list?.type) ? { args: [argOfNode(list, T, consts)], named: {} } : argsOf(list, T, consts);
+  return { site: 'call', ...who, ...args, line: line(c), as: boundName(c), cls: enclosing(c, T), outer: () => outerCalls(c, T, family, consts) };
 }
 
 /**
@@ -328,6 +330,37 @@ function constsOf(root, T) {
   return consts;
 }
 
+/**
+ * A property of a JS object literal: its key is the name, its value the one argument, `type` what
+ * the value is — the called name for a call, `name` for a bare name, `fn` for a function — and
+ * `cls` the key of the object it sits in (`Query` in `{ Query: { user() {} } }`).
+ */
+function keySite(n, T, family, consts) {
+  let name;
+  let value = null;
+  let type;
+  if (n.type === 'shorthand_property_identifier') {
+    name = n.text;
+    type = 'name';
+  } else if (n.type === 'method_definition') {
+    name = n.childForFieldName('name')?.text;
+    type = 'fn';
+  } else {
+    const k = n.childForFieldName('key');
+    name = T.strings.includes(k?.type) ? k.text.slice(1, -1) : k?.text;
+    value = n.childForFieldName('value');
+    if (!value) return null;
+    if (T.calls.includes(value.type)) type = calleeOf(value.childForFieldName('function'), family)?.name ?? '';
+    else if (value.type === 'identifier') type = 'name';
+    else if (T.fns.includes(value.type)) type = 'fn';
+    else type = value.type;
+  }
+  if (!name || n.parent?.type !== 'object') return null;
+  const holder = n.parent.parent?.type === 'pair' ? n.parent.parent.childForFieldName('key')?.text : undefined;
+  const args = [type === 'name' && !value ? { parts: [{ ref: 'const', name }] } : value ? argOfNode(value, T, consts) : { fn: true }];
+  return { site: 'key', name, recv: '', args, named: {}, line: line(n), type, cls: holder, outer: () => outerCalls(n, T, family, consts) };
+}
+
 /** A JS variable given a value where it is declared or assigned: `let url_ = base + "/x"`. */
 function varSite(n, T, family, consts) {
   const name = n.childForFieldName(n.type === 'variable_declarator' ? 'name' : 'left');
@@ -347,7 +380,7 @@ function sitesOf(root, family, kinds) {
   const read = (kind, types, fn) => (kinds.has(kind) && types?.length ? root.descendantsOfType(types).map((n) => fn(n, T, family, consts)) : []);
   return [
     ...read('call', T.calls, callSite), ...read('ann', T.anns, annSite), ...read('member', T.members, memberSite),
-    ...read('var', T.vars, varSite), ...(kinds.has('export') && family === 'js' ? exportSites(root) : []),
+    ...read('var', T.vars, varSite), ...read('key', T.keys, keySite), ...(kinds.has('export') && family === 'js' ? exportSites(root) : []),
   ].filter(Boolean).sort((a, b) => a.line - b.line);
 }
 
@@ -451,6 +484,19 @@ function fileRoute(row, path) {
   return { parts: [lit(url)], method: g.verb?.toUpperCase() };
 }
 
+/**
+ * The root type and first root field of a GraphQL operation, `Query.user`; null for a document
+ * with no operation (fragments only). An alias names the result, not the field.
+ */
+function graphqlRoot(text) {
+  const doc = text.replace(/#[^\n]*/g, '');
+  const op = /(?:^|[^\w$])(query|mutation|subscription)\b[^{]*\{\s*(?:\w+\s*:\s*)?(\w+)/.exec(doc);
+  if (op) return `${op[1][0].toUpperCase()}${op[1].slice(1)}.${op[2]}`;
+  // `{ user { id } }`: the shorthand query
+  const bare = /^\s*\{\s*(?:\w+\s*:\s*)?(\w+)/.exec(doc);
+  return bare ? `Query.${bare[1]}` : null;
+}
+
 /** A key joined under the first-argument keys of the calls around it that `nest` names. */
 function nested(parts, s, nest) {
   const chain = s.outer().filter((o) => re(nest).test(o.name)).map((o) => first(o.args[0])?.parts).filter((p) => p?.length);
@@ -470,8 +516,11 @@ function pointOf(row, s, path) {
   if (route) parts = route.parts;
   else if (typeof t.key === 'string' && t.key.startsWith('$')) {
     // a key spelled from the site's own names: `$name`, `$cls.$name`
-    const text = t.key.replace(/\$(name|cls|fn)/g, (_, k) => s[k] ?? '');
-    if (!text) return null;
+    // `$tail` the receiver past its root: `trpc.user.get` → `user/get`
+    const names = { ...s, tail: s.recv.split('.').slice(1).join('/') };
+    let missing = false;
+    const text = t.key.replace(/\$(name|cls|fn|tail)/g, (_, k) => names[k] || ((missing = true), ''));
+    if (missing) return null;
     parts = [lit(text)];
   } else if (t.key !== undefined) {
     const found = first(argOf(from, t.key))?.parts;
@@ -482,6 +531,11 @@ function pointOf(row, s, path) {
     if (t.tail) parts = parts.slice(Math.max(0, parts.findIndex((p) => 'lit' in p)));
   }
   if (t.nest) parts = nested(parts, s, t.nest);
+  if (row.tokens === 'graphql') {
+    const field = graphqlRoot(parts.map((p) => p.lit ?? '').join(''));
+    if (!field) return null;
+    parts = [lit(field)];
+  }
   if (row.tokens === 'aspnet') parts = aspnetTokens(parts, s);
   // a SvelteKit rest parameter matches zero segments too: the optional catch-all's spelling
   if (row.tokens === 'sveltekit') parts = parts.map((p) => ('lit' in p ? lit(p.lit.replace(/(^|\/)\[(\.\.\.[^\]]+)\](?=\/|$)/g, '$1[[$2]]')) : p));
