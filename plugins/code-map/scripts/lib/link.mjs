@@ -1,0 +1,246 @@
+/**
+ * Integration links — the joins an import graph cannot see: an HTTP call to the route serving it,
+ * an event to its listeners, a table two files map, a state key to its readers.
+ *
+ * Points come from each file (facts.mjs); this module joins them across files. It is pure: the
+ * environment values a key needs are passed in.
+ */
+
+/**
+ * @typedef {{lit: string}|{param: string}|{ref: string, name: string}|{env: string}} Part
+ * @typedef {object} Point
+ * @property {'http'|'rpc'|'event'|'table'|'state'} kind
+ * @property {string} role which end of the join: a call or the route serving it, and so on (ROLES)
+ * @property {Part[]} parts the key as written, in pieces
+ * @property {string} [method] HTTP method; `*` for any
+ * @property {string} file
+ * @property {number} line
+ * @property {'fact'|'inferred'} conf fact when the key is written out, inferred when a convention supplies it
+ * @property {string} rule the pattern that found it
+ * @property {string} [id] a prefix's name, by which the points under it and its mounts find it
+ * @property {string} [base] id of the prefix the point sits under
+ * @property {string} [onto] a mount's: id of the prefix it mounts
+ * @property {true} [mounted] a prefix that is reached only through its mounts — a router
+ * @property {'prefix'} [match] a state write that reaches every key under its own
+ * @property {string} [entity] a table mapping's class, whose explicit table name overrides a convention
+ */
+
+/**
+ * The kinds, fixed: the end a link starts from, the end it reaches, and how keys compare —
+ * `path` by URL segments and method, `name` whole, `keys` by segments with prefix writes.
+ * A kind whose ends are one role joins its points with each other. `single`: a call is served by
+ * one handler, so several candidates are a tie the reader must settle.
+ */
+const KINDS = {
+  http: { roles: ['call', 'serve'], match: 'path', single: true },
+  rpc: { roles: ['call', 'serve'], match: 'name', single: true },
+  event: { roles: ['emit', 'on'], match: 'name' },
+  // database identifiers compare without case on the common engines' defaults
+  table: { roles: ['map', 'map'], match: 'name', fold: true },
+  state: { roles: ['write', 'read'], match: 'keys' },
+};
+
+const CONF = ['inferred', 'fact'];
+const weaker = (a, b) => CONF[Math.min(CONF.indexOf(a), CONF.indexOf(b))];
+
+// --- Keys ---
+
+// stands for a substituted value inside the text of a key while it is cut into segments
+const HOLE = '\u0001';
+
+// one spelling per segment meaning across routers: `{id}` `:id` `[id]` `${id}`, catch-alls, groups
+function segmentOf(s) {
+  if (s.includes(HOLE)) return ':param';
+  if (/^\(.*\)$/.test(s)) return null; // a route group names no URL segment
+  if (/^\[\[\.\.\..+\]\]$/.test(s) || /^\{\*\*?[^}]*\?\}$/.test(s)) return ':rest?';
+  if (/^\[\.\.\..+\]$/.test(s) || /^\{\*\*?[^}]*\}$/.test(s) || s === '*') return ':rest';
+  if (/^\[\[[^\]]+\]\]$/.test(s) || /^\{[^}]*\?\}$/.test(s) || /^:\w+\?$/.test(s)) return ':param?';
+  if (/^\[[^\]]+\]$/.test(s) || /^\{[^}]*\}$/.test(s) || /^:\w+$/.test(s)) return ':param';
+  return s;
+}
+
+/**
+ * The segments of a path key, normalized; an origin, `/` and `~/` alone or doubled slashes add none.
+ * @param {string} text
+ */
+function segmentsOf(text) {
+  return text.replace(/^[a-z][\w+.-]*:\/\/[^/]*/i, '').replace(/^~/, '')
+    .split('/').filter(Boolean).map(segmentOf).filter(Boolean);
+}
+
+/**
+ * Spell keys out: every prefix a point sits under — an instance base, a class route, a router and
+ * each place it is mounted — joined to its own parts.
+ * @returns {(p: Point) => {texts: string[], why?: string}}
+ */
+function speller(points, env) {
+  const prefixes = new Map(points.filter((p) => p.role === 'prefix' && p.id).map((p) => [p.id, p]));
+  const mounts = new Map();
+  for (const m of points) {
+    if (m.role !== 'mount') continue;
+    if (!mounts.has(m.onto)) mounts.set(m.onto, []);
+    mounts.get(m.onto).push(m);
+  }
+  const own = (parts) => {
+    let text = '';
+    for (const p of parts) {
+      if ('lit' in p) text += p.lit;
+      else if ('param' in p) text += HOLE;
+      else if ('env' in p) {
+        if (env[p.env] === undefined) return { why: 'env-missing' };
+        text += env[p.env];
+      } else return { why: 'dynamic-key' };
+    }
+    return { texts: [text] };
+  };
+  const join = (heads, tails) => heads.flatMap((h) => tails.map((t) => (h ? `${h}/${t}` : t)));
+  // a prefix can sit under itself only through a mistake; the cycle ends the walk
+  const under = (p, seen) => (p.base ? prefixOf(p.base, seen) : { texts: [''] });
+  const prefixOf = (id, seen = new Set()) => {
+    const pre = prefixes.get(id);
+    if (!pre || seen.has(id)) return { why: 'base-unknown' };
+    const next = new Set(seen).add(id);
+    const mine = own(pre.parts);
+    if (mine.why) return mine;
+    const ms = mounts.get(id) ?? [];
+    if (!ms.length && pre.mounted) return { why: 'base-unknown' };
+    const heads = [];
+    let why;
+    for (const m of ms.length ? ms : [pre]) {
+      const above = under(m, next);
+      const at = m === pre ? { texts: [''] } : own(m.parts);
+      if (above.why || at.why) why ??= above.why ?? at.why;
+      else heads.push(...join(above.texts, at.texts));
+    }
+    return heads.length ? { texts: join(heads, mine.texts) } : { why };
+  };
+  return (p) => {
+    const above = under(p, new Set());
+    if (above.why) return above;
+    const mine = own(p.parts);
+    return mine.why ? mine : { texts: join(above.texts, mine.texts) };
+  };
+}
+
+const methodOf = (p) => (p.method ?? '*').toUpperCase();
+const keyText = (method, segments) => `${method} /${segments.join('/')}`;
+
+/**
+ * Whether a call's segments reach a route's: `exact` when they are spelled the same once
+ * normalized, `fill` when a literal of the call stands where the route takes a parameter.
+ * @returns {'exact'|'fill'|null}
+ */
+function reach(call, route, i = 0, j = 0, filled = false) {
+  if (j === route.length) return i === call.length ? (filled ? 'fill' : 'exact') : null;
+  const r = route[j];
+  if (r === ':rest' || r === ':rest?') {
+    const min = r === ':rest' ? 1 : 0;
+    for (let k = call.length; k >= i + min; k--) {
+      const got = reach(call, route, k, j + 1, filled || call.slice(i, k).some((s) => s !== ':param'));
+      if (got) return got;
+    }
+    return null;
+  }
+  if (r === ':param?') return reach(call, route, i, j + 1, filled) ?? (i < call.length ? reach(call, [':param', ...route.slice(j + 1)], i, 0, filled) : null);
+  if (i === call.length) return null;
+  const c = call[i];
+  if (c === r) return reach(call, route, i + 1, j + 1, filled);
+  if (r === ':param' && c !== ':param') return reach(call, route, i + 1, j + 1, true);
+  return null;
+}
+
+/**
+ * Join points across files.
+ * @param {Point[]} points
+ * @returns {{links: Array<{from: Point, to: Point, kind: string, key: string, conf: string}>, unresolved: Array<{point: Point, why: string}>}}
+ */
+export function link(points, { env = {}, unread = [] } = {}) {
+  const links = [];
+  const unresolved = [];
+  const spell = speller(points, env);
+  const index = new Map(points.map((p, i) => [p, i]));
+  const named = explicitTables(points, spell);
+  for (const [kind, { roles: [source, sink], match, fold, single }] of Object.entries(KINDS)) {
+    // each end with every way its key is spelled; an end that cannot be spelled joins nothing
+    const endsOf = (role) => points.filter((p) => p.kind === kind && p.role === role).flatMap((p) => {
+      const over = p.entity !== undefined && p.conf !== 'fact' && kind === 'table' ? named.get(p.entity) : null;
+      const { texts, why } = over ? { texts: [over.text] } : spell(p);
+      const dynamic = match === 'name' && texts?.some((t) => t.includes(HOLE));
+      if (why || dynamic) {
+        unresolved.push({ point: p, why: why ?? 'dynamic-key' });
+        return [];
+      }
+      const conf = over ? over.conf : p.conf;
+      return texts.map((t) => ({
+        p, conf, method: methodOf(p),
+        text: fold ? t.toLowerCase() : t,
+        segments: match === 'name' ? null : segmentsOf(t),
+      }));
+    });
+    const starts = endsOf(source);
+    const goals = source === sink ? starts : endsOf(sink);
+    const seen = new Set();
+    for (const s of starts) {
+      const met = meet(match, s, goals);
+      const tie = single && new Set(met.map((m) => m.to.p.file)).size > 1;
+      for (const { to, key } of met) {
+        const [from, end] = [s, to];
+        if (source === sink && from.p.file >= end.p.file) continue; // each pair once, never a file with itself
+        const id = `${index.get(from.p)}\0${index.get(end.p)}\0${key}`;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        links.push({ from: from.p, to: end.p, kind, key, conf: weaker(from.conf, end.conf), ...(tie && { ambiguous: true }) });
+      }
+    }
+  }
+  return { links, unresolved, coverage: coverageOf(points, unresolved, unread) };
+}
+
+/**
+ * Whether each kind's absences can be trusted: a missing link is evidence only when every file
+ * that could hold the kind was read, every key spelled out and no escape — raw SQL, reflection, a
+ * dynamic dispatch — seen. A link's uncertainty does not stop the claim; a gap does.
+ */
+function coverageOf(points, unresolved, unread) {
+  const coverage = {};
+  for (const kind of Object.keys(KINDS)) {
+    const gaps = [
+      ...unread.filter((u) => u.kinds.includes(kind)).map((u) => ({ file: u.file, why: 'unread' })),
+      ...unresolved.filter((u) => u.point.kind === kind).map((u) => ({ file: u.point.file, why: u.why })),
+      ...points.filter((p) => p.kind === kind && p.role === 'escape')
+        .map((p) => ({ file: p.file, why: 'escape', what: p.parts.map((x) => x.lit ?? '').join('') })),
+    ].sort((a, b) => a.file.localeCompare(b.file) || a.why.localeCompare(b.why));
+    coverage[kind] = { complete: !gaps.length, gaps };
+  }
+  return coverage;
+}
+
+/** The ends a start reaches, by the kind's comparison, with the key each link carries. */
+function meet(match, s, goals) {
+  if (match === 'name') return goals.filter((g) => g.text === s.text).map((to) => ({ to, key: s.text }));
+  if (match === 'keys') {
+    const n = s.segments.length;
+    return goals.filter((g) => {
+      const head = s.p.match === 'prefix' ? g.segments.slice(0, n) : g.segments;
+      return head.length === n && head.every((x, i) => x === s.segments[i]);
+    }).map((to) => ({ to, key: to.segments.join('/') }));
+  }
+  const found = { exact: [], fill: [] };
+  for (const g of goals) {
+    if (s.method !== '*' && g.method !== '*' && s.method !== g.method) continue;
+    const how = reach(s.segments, g.segments);
+    if (how) found[how].push(g);
+  }
+  return (found.exact.length ? found.exact : found.fill).map((to) => ({ to, key: keyText(to.method, to.segments) }));
+}
+
+/** Each entity's table name where a file writes it out: it overrides a name a convention gives. */
+function explicitTables(points, spell) {
+  const named = new Map();
+  for (const p of points) {
+    if (p.kind !== 'table' || p.entity === undefined || p.conf !== 'fact') continue;
+    const { texts } = spell(p);
+    if (texts?.length === 1) named.set(p.entity, { text: texts[0], conf: p.conf });
+  }
+  return named;
+}

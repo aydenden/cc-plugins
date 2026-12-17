@@ -1,0 +1,147 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { link } from '../lib/link.mjs';
+
+const lit = (s) => ({ lit: s });
+const point = (over) => ({ conf: 'fact', line: 1, rule: 'test', ...over });
+const arrows = (r) => r.links.map((l) => `${l.from.file} -> ${l.to.file} ${l.kind} ${l.key} ${l.conf}`).sort();
+
+test('an HTTP call joins the route serving the same method and path; the link is as sure as its weaker end', () => {
+  const r = link([
+    point({ kind: 'http', role: 'call', method: 'get', parts: [lit('/api/users')], file: 'web/users.ts', conf: 'inferred' }),
+    point({ kind: 'http', role: 'serve', method: 'GET', parts: [lit('api/users/')], file: 'srv/users.js' }),
+    point({ kind: 'http', role: 'serve', method: 'POST', parts: [lit('/api/users')], file: 'srv/create.js' }),
+  ]);
+  assert.deepEqual(arrows(r), ['web/users.ts -> srv/users.js http GET /api/users inferred']);
+  assert.deepEqual(r.unresolved, []);
+});
+
+test('path parameters written any way are one parameter, and a literal segment of a call fills a route parameter', () => {
+  const r = link([
+    point({ kind: 'http', role: 'call', method: 'GET', parts: [lit('/users/'), { param: 'id' }, lit('/posts')], file: 'web/a.ts' }),
+    point({ kind: 'http', role: 'call', method: 'GET', parts: [lit('/users/42/posts')], file: 'web/b.ts' }),
+    point({ kind: 'http', role: 'call', method: 'DELETE', parts: [lit('/users/7')], file: 'web/c.ts' }),
+    point({ kind: 'http', role: 'serve', method: 'GET', parts: [lit('/users/{userId}/posts')], file: 'srv/Posts.cs' }),
+    point({ kind: 'http', role: 'serve', method: '*', parts: [lit('/users/:id')], file: 'srv/any.js' }),
+    point({ kind: 'http', role: 'serve', method: 'GET', parts: [lit('/users/[id]/posts')], file: 'app/route.ts' }),
+  ]);
+  assert.deepEqual(arrows(r), [
+    'web/a.ts -> app/route.ts http GET /users/:param/posts fact',
+    'web/a.ts -> srv/Posts.cs http GET /users/:param/posts fact',
+    'web/b.ts -> app/route.ts http GET /users/:param/posts fact',
+    'web/b.ts -> srv/Posts.cs http GET /users/:param/posts fact',
+    'web/c.ts -> srv/any.js http * /users/:param fact',
+  ]);
+});
+
+test('a prefix joins the keys under it — an instance base from the environment, a router mounted under another prefix', () => {
+  const r = link([
+    point({ kind: 'http', role: 'prefix', id: 'web/api.ts#api', parts: [{ env: 'VITE_API' }, lit('/v1')], file: 'web/api.ts' }),
+    point({ kind: 'http', role: 'call', method: 'GET', base: 'web/api.ts#api', parts: [lit('users/'), { param: 'id' }], file: 'web/users.ts' }),
+    point({ kind: 'http', role: 'prefix', id: 'srv/users.py#router', mounted: true, parts: [lit('/users')], file: 'srv/users.py' }),
+    point({ kind: 'http', role: 'mount', onto: 'srv/users.py#router', parts: [lit('/api')], file: 'srv/main.py' }),
+    point({ kind: 'http', role: 'prefix', id: 'srv/main.py#api', parts: [lit('/api')], file: 'srv/main.py' }),
+    point({ kind: 'http', role: 'mount', onto: 'srv/users.py#router', base: 'srv/main.py#api', parts: [lit('/v1')], file: 'srv/main.py' }),
+    point({ kind: 'http', role: 'serve', method: 'GET', base: 'srv/users.py#router', parts: [lit('/{user_id}')], file: 'srv/users.py' }),
+  ], { env: { VITE_API: 'https://example.test/api/' } });
+  assert.deepEqual(arrows(r), ['web/users.ts -> srv/users.py http GET /api/v1/users/:param fact']);
+});
+
+test('a key that cannot be spelled out is unresolved with the reason, and makes no link', () => {
+  const r = link([
+    point({ kind: 'http', role: 'call', method: 'GET', base: 'web/gone.ts#api', parts: [lit('/a')], file: 'web/1.ts' }),
+    point({ kind: 'http', role: 'call', method: 'GET', parts: [{ env: 'API_URL' }, lit('/a')], file: 'web/2.ts' }),
+    point({ kind: 'http', role: 'call', method: 'GET', parts: [{ ref: 'const', name: 'Routes.A' }], file: 'web/3.ts' }),
+    point({ kind: 'http', role: 'prefix', id: 'srv/r.js#router', mounted: true, parts: [], file: 'srv/r.js' }),
+    point({ kind: 'http', role: 'serve', method: 'GET', base: 'srv/r.js#router', parts: [lit('/a')], file: 'srv/r.js' }),
+    point({ kind: 'http', role: 'serve', method: 'GET', parts: [lit('/a')], file: 'srv/a.js' }),
+  ]);
+  assert.deepEqual(arrows(r), []);
+  assert.deepEqual(r.unresolved.map((u) => `${u.point.file} ${u.why}`).sort(), [
+    'srv/r.js base-unknown', 'web/1.ts base-unknown', 'web/2.ts env-missing', 'web/3.ts dynamic-key',
+  ]);
+});
+
+test('events and RPC procedures join by exact name; a name with a substituted piece is a dynamic key', () => {
+  const r = link([
+    point({ kind: 'event', role: 'emit', parts: [lit('chat:message')], file: 'web/chat.ts' }),
+    point({ kind: 'event', role: 'on', parts: [lit('chat:message')], file: 'srv/chat.js' }),
+    point({ kind: 'event', role: 'on', parts: [lit('chat:Message')], file: 'srv/other.js' }),
+    point({ kind: 'event', role: 'emit', parts: [lit('room:'), { param: 'id' }], file: 'web/room.ts' }),
+    point({ kind: 'rpc', role: 'call', parts: [lit('user.byId')], file: 'web/user.ts' }),
+    point({ kind: 'rpc', role: 'serve', parts: [lit('user.byId')], file: 'srv/router.ts' }),
+  ]);
+  assert.deepEqual(arrows(r), [
+    'web/chat.ts -> srv/chat.js event chat:message fact',
+    'web/user.ts -> srv/router.ts rpc user.byId fact',
+  ]);
+  assert.deepEqual(r.unresolved.map((u) => `${u.point.file} ${u.why}`), ['web/room.ts dynamic-key']);
+});
+
+test('files mapping one table join each other, an explicit table name overriding the convention for its entity', () => {
+  const r = link([
+    point({ kind: 'table', role: 'map', entity: 'User', parts: [lit('Users')], file: 'srv/AppDb.cs', conf: 'inferred' }),
+    point({ kind: 'table', role: 'map', entity: 'User', parts: [lit('app_users')], file: 'srv/User.cs' }),
+    point({ kind: 'table', role: 'map', parts: [lit('APP_USERS')], file: 'jobs/models.py' }),
+    point({ kind: 'table', role: 'map', entity: 'Order', parts: [lit('Orders')], file: 'srv/AppDb.cs', conf: 'inferred' }),
+  ]);
+  assert.deepEqual(arrows(r), [
+    'jobs/models.py -> srv/AppDb.cs table app_users fact',
+    'jobs/models.py -> srv/User.cs table app_users fact',
+    'srv/AppDb.cs -> srv/User.cs table app_users fact',
+  ]);
+});
+
+test('a state key written joins its readers; a prefix write reaches every key under it unless it asks for exact', () => {
+  const r = link([
+    point({ kind: 'state', role: 'write', match: 'prefix', parts: [lit('todos')], file: 'web/add.ts' }),
+    point({ kind: 'state', role: 'write', parts: [lit('todos')], file: 'web/clear.ts' }),
+    point({ kind: 'state', role: 'write', parts: [lit('todos/'), { param: 'id' }], file: 'web/edit.ts' }),
+    point({ kind: 'state', role: 'read', parts: [lit('todos')], file: 'web/List.tsx' }),
+    point({ kind: 'state', role: 'read', parts: [lit('todos/'), { param: 'id' }], file: 'web/Item.tsx' }),
+    point({ kind: 'state', role: 'read', parts: [lit('todosArchive')], file: 'web/Archive.tsx' }),
+  ]);
+  assert.deepEqual(arrows(r), [
+    'web/add.ts -> web/Item.tsx state todos/:param fact',
+    'web/add.ts -> web/List.tsx state todos fact',
+    'web/clear.ts -> web/List.tsx state todos fact',
+    'web/edit.ts -> web/Item.tsx state todos/:param fact',
+  ]);
+});
+
+test('a kind is complete — an absence may be claimed — only when no file went unread, no key unresolved and no escape was seen', () => {
+  const r = link([
+    point({ kind: 'http', role: 'serve', method: 'GET', parts: [lit('/a')], file: 'srv/a.js' }),
+    point({ kind: 'http', role: 'call', method: 'GET', parts: [{ ref: 'const', name: 'URL' }], file: 'web/a.ts' }),
+    point({ kind: 'table', role: 'map', parts: [lit('orders')], file: 'srv/Order.cs' }),
+    point({ kind: 'table', role: 'escape', parts: [lit('FromSqlRaw')], file: 'srv/Report.cs' }),
+    point({ kind: 'event', role: 'emit', parts: [lit('ping')], file: 'web/b.ts' }),
+  ], { unread: [{ file: 'srv/old.rb', kinds: ['http'] }] });
+  assert.deepEqual(r.coverage.http, { complete: false, gaps: [{ file: 'srv/old.rb', why: 'unread' }, { file: 'web/a.ts', why: 'dynamic-key' }] });
+  assert.deepEqual(r.coverage.table, { complete: false, gaps: [{ file: 'srv/Report.cs', why: 'escape', what: 'FromSqlRaw' }] });
+  assert.deepEqual(r.coverage.event, { complete: true, gaps: [] });
+  assert.deepEqual(Object.keys(r.coverage), ['http', 'rpc', 'event', 'table', 'state']);
+});
+
+test('a call reaching routes in several files keeps every candidate, each marked ambiguous', () => {
+  const r = link([
+    point({ kind: 'http', role: 'call', method: 'GET', parts: [lit('/a')], file: 'web/a.ts' }),
+    point({ kind: 'http', role: 'call', method: 'GET', parts: [lit('/b')], file: 'web/b.ts' }),
+    point({ kind: 'http', role: 'serve', method: 'GET', parts: [lit('/a')], file: 'srv/v1.js' }),
+    point({ kind: 'http', role: 'serve', method: 'GET', parts: [lit('/a')], file: 'srv/v2.js' }),
+    point({ kind: 'http', role: 'serve', method: 'GET', parts: [lit('/b')], file: 'srv/v1.js' }),
+  ]);
+  assert.deepEqual(r.links.map((l) => `${l.from.file} -> ${l.to.file}${l.ambiguous ? ' ambiguous' : ''}`).sort(), [
+    'web/a.ts -> srv/v1.js ambiguous', 'web/a.ts -> srv/v2.js ambiguous', 'web/b.ts -> srv/v1.js',
+  ]);
+});
+
+test('an exact route wins over a parameter route for the same call', () => {
+  const r = link([
+    point({ kind: 'http', role: 'call', method: 'GET', parts: [lit('/users/me')], file: 'web/a.ts' }),
+    point({ kind: 'http', role: 'serve', method: 'GET', parts: [lit('/users/me')], file: 'srv/me.js' }),
+    point({ kind: 'http', role: 'serve', method: 'GET', parts: [lit('/users/:id')], file: 'srv/one.js' }),
+  ]);
+  assert.deepEqual(arrows(r), ['web/a.ts -> srv/me.js http GET /users/me fact']);
+});
