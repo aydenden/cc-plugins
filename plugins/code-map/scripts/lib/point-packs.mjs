@@ -59,7 +59,8 @@
  * - `conf` inferred when a convention, not the code, supplies the key
  * - `scope` the first segment of a state key, so one library's keys never meet another's; a point
  *   under a base takes its base's
- * - role `escape` marks where a kind's keys leave the code (raw SQL, conventional routing): it makes
+ * - role `escape` marks where a kind's keys leave the code (raw SQL, conventional routing, a mediator
+ *   dispatch): it is keyed by the callee's name, makes
  *   no link but keeps the kind's coverage from claiming an absence
  *
  * A site becomes the point of the first row that matches it and finds its key, so a specific row
@@ -85,6 +86,7 @@ const STORE = { langs: JS, kind: 'state', scope: 'store' };
 const DOCUMENT = { langs: JS, kind: 'state', scope: 'document', conf: 'inferred' };
 const ACTION_CASE = '^(on|ofType)$|\\.addCase$';
 const DISPATCH = '(^|\\.)dispatch$';
+const ESCAPE = { kind: 'table', role: 'escape', take: {} };
 
 export const ROWS = [
   // --- Annotated routes: a class prefix, method routes under it ---
@@ -164,6 +166,15 @@ export const ROWS = [
   { rule: 'sqlalchemy-table', langs: PY, kind: 'table', role: 'map', match: { site: 'call', callee: '^(sa\\.|sqlalchemy\\.)?Table$' }, take: { key: 0, literal: true } },
   { rule: 'typeorm-entity', langs: JS, kind: 'table', role: 'map', match: { site: 'ann', callee: '^Entity$', on: 'class' }, take: { key: [0, 'name'], entity: '$cls' } },
   { rule: 'drizzle-table', langs: JS, kind: 'table', role: 'map', match: { site: 'call', callee: '^(pg|mysql|sqlite)Table$' }, take: { key: 0, literal: true } },
+
+  // --- Escapes: SQL written as text reaches tables no mapping names; a mediator reaches handlers no call names ---
+  { rule: 'ef-raw-sql', ...ESCAPE, langs: CS, match: { site: 'call', callee: '\\.(FromSql|SqlQuery|ExecuteSql)(Raw|Interpolated)?(Async)?$' } },
+  { rule: 'ado-raw-sql', ...ESCAPE, langs: CS, match: { site: 'call', callee: '\\.(ExecuteNonQuery|ExecuteReader|ExecuteScalar)(Async)?$|(^|\\.)_?[cC]onn(ection)?\\w*\\.(Query|Execute)\\w*$' } },
+  { rule: 'mediatr-send', ...ESCAPE, kind: 'rpc', langs: CS, match: { site: 'call', callee: '(^|\\.)_?[mM]ediator\\.(Send|Publish)$|(^|\\.)_?[sS]ender\\.Send$' } },
+  { rule: 'jdbc-raw-sql', ...ESCAPE, langs: JAVA, match: { site: 'call', callee: '(^|\\.)\\w*[jJ]dbc\\w*\\.(query\\w*|update|batchUpdate|execute)$' } },
+  { rule: 'jpa-native-sql', ...ESCAPE, langs: JAVA, match: { site: 'call', callee: '\\.createNative\\w*Query$' } },
+  { rule: 'py-raw-sql', ...ESCAPE, langs: PY, match: { site: 'call', callee: '^(sa\\.|sqlalchemy\\.)?text$|(^|\\.)cur(sor)?\\.(execute|executemany)$|\\.objects\\.raw$' } },
+  { rule: 'js-raw-sql', ...ESCAPE, langs: JS, match: { site: 'call', callee: '\\.\\$(queryRaw|executeRaw)(Unsafe)?$|^(?!String\\.)[\\w$.]*\\.raw$|(^|\\.)sequelize\\.query$|^sql(\\.raw|\\.unsafe)?$|(^|\\.)([dD]ataSource|[mM]anager|queryRunner)\\.query$' } },
 
   // --- FE state: TanStack Query keys, read by hooks and filled or invalidated through the client ---
   { rule: 'tanstack-read', ...QUERY, role: 'read', match: { site: 'call', callee: '^(useQuery|useSuspenseQuery|useInfiniteQuery|useSuspenseInfiniteQuery|queryOptions|infiniteQueryOptions)$' }, take: { key: 'queryKey', segments: true } },

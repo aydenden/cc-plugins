@@ -379,6 +379,65 @@ test('ORM tables: a written table name is a fact for its entity, a name a conven
   ])), ['table map accounts entity=Account @1', 'table map users @3']);
 });
 
+test('escapes: raw SQL leaves the table mappings and a mediator dispatch leaves the call graph — named so coverage cannot claim an absence', needsInstall, async () => {
+  assert.deepEqual(brief(await pointsOf('Data/Reports.cs', [
+    'public class Reports {',
+    '  public void Run() {',
+    '    db.Users.FromSqlRaw("SELECT * FROM users");',
+    '    db.Database.ExecuteSqlInterpolated($"DELETE FROM logs");',
+    '    _connection.QueryAsync<User>("SELECT 1");',
+    '    cmd.ExecuteNonQuery();',
+    '    _mediator.Send(new GetUser(id));',
+    '    handler.Execute();',
+    '  }',
+    '}',
+  ])), [
+    'table escape FromSqlRaw @3',
+    'table escape ExecuteSqlInterpolated @4',
+    'table escape QueryAsync @5',
+    'table escape ExecuteNonQuery @6',
+    'rpc escape Send @7',
+  ]);
+  assert.deepEqual(brief(await pointsOf('src/main/java/a/Repo.java', [
+    'class Repo {',
+    '  void run() {',
+    '    jdbcTemplate.query("select * from t", mapper);',
+    '    this.jdbc.update("update t set x = 1");',
+    '    em.createNativeQuery("select 1");',
+    '    em.createQuery("from User");',
+    '  }',
+    '}',
+  ])), [
+    'table escape query @3',
+    'table escape update @4',
+    'table escape createNativeQuery @5',
+  ]);
+  assert.deepEqual(brief(await pointsOf('srv/report.py', [
+    'session.execute(text("SELECT 1"))',
+    'cursor.execute("UPDATE t SET x = 1")',
+    'User.objects.raw("SELECT * FROM users")',
+    'queue.execute(job)',
+  ])), [
+    'table escape text @1',
+    'table escape execute @2',
+    'table escape raw @3',
+  ]);
+  assert.deepEqual(brief(await pointsOf('srv/report.ts', [
+    'await prisma.$queryRaw`SELECT 1`;',
+    "await knex.raw('select 1');",
+    "await sequelize.query('SELECT 1');",
+    'await db.execute(sql`select 1`);',
+    "await dataSource.query('SELECT 1');",
+    'String.raw`a\\b`;',
+  ])), [
+    'table escape $queryRaw @1',
+    'table escape raw @2',
+    'table escape query @3',
+    'table escape sql @4',
+    'table escape query @5',
+  ]);
+});
+
 test('TanStack Query: a query key array is the key, segment by segment; invalidating reaches every key under its own unless exact', needsInstall, async () => {
   assert.deepEqual(brief(await pointsOf('web/todos.tsx', [
     "const { data } = useQuery({ queryKey: ['todos'], queryFn });",
