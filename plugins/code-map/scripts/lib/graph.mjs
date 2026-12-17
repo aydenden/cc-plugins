@@ -10,6 +10,7 @@
 
 import path from 'node:path';
 
+import { link } from './link.mjs';
 import { packOf } from './packs.mjs';
 import { resolveByRule } from './resolve.mjs';
 
@@ -755,8 +756,9 @@ export function buildGraph({ facts, extractors }, ctx) {
     }
   }
   for (const [name, set] of users) externals[name] = [...set];
-  const barrels = barrelsOf(facts, (fact, spec) => resolvedSpecs.get(`${fact.path}\0${spec}`)
-    ?? resolve(fact.lang, fact.path, spec, langCtxOf(fact.lang))?.files ?? []);
+  const filesOf = (fact, spec) => resolvedSpecs.get(`${fact.path}\0${spec}`)
+    ?? resolve(fact.lang, fact.path, spec, langCtxOf(fact.lang))?.files ?? [];
+  const barrels = barrelsOf(facts, filesOf);
   for (const e of edges.values()) {
     const via = barrels.via(e.from, e.to);
     if (via) e.via = via;
@@ -764,8 +766,66 @@ export function buildGraph({ facts, extractors }, ctx) {
   const barrelTargets = Object.fromEntries([...barrels.files].map((b) => [b, barrels.everything(b)]));
   return {
     files: facts.map((f) => f.path), edges: [...edges.values()], externals, langs, extractors, barrels: barrelTargets,
-    projects: ctx.projects?.refs ?? {},
+    projects: ctx.projects?.refs ?? {}, ...integrationOf(facts, filesOf),
   };
+}
+
+// --- Integration links ---
+
+/**
+ * The joins between files that no import makes — a call and the route serving it, and so on —
+ * kept apart from `edges`, which every view reads as dependencies.
+ * @returns {{links: Array<{from: string, to: string, kind: string, key: string, conf: string, lines: [number, number], ambiguous?: true}>,
+ *   coverage: Record<string, {complete: boolean, gaps: object[]}>, unresolved: Array<{file: string, line: number, kind: string, why: string}>}}
+ */
+function integrationOf(facts, filesOf) {
+  const points = globalNames(facts, filesOf);
+  const r = link(points);
+  return {
+    links: r.links.map((l) => ({
+      from: l.from.file, to: l.to.file, kind: l.kind, key: l.key, conf: l.conf, lines: [l.from.line, l.to.line], ...(l.ambiguous && { ambiguous: true }),
+    })),
+    coverage: r.coverage,
+    unresolved: r.unresolved.map((u) => ({ file: u.point.file, line: u.point.line, kind: u.point.kind, why: u.why })),
+  };
+}
+
+/**
+ * Every point with its file, its names made repository-wide: a prefix a file defines is
+ * `file#name`; a name it uses is its own file's prefix, else the one the import binding it reaches,
+ * else — through a barrel the import stops at — the only prefix of that name anywhere.
+ */
+function globalNames(facts, filesOf) {
+  const owners = new Map();
+  for (const f of facts) {
+    for (const p of f.points ?? []) {
+      if (!p.id) continue;
+      if (!owners.has(p.id)) owners.set(p.id, new Set());
+      owners.get(p.id).add(f.path);
+    }
+  }
+  const at = (file, name) => `${file}#${name}`;
+  return facts.flatMap((f) => {
+    const nameOf = (name) => {
+      if (owners.get(name)?.has(f.path)) return at(f.path, name);
+      const spec = f.binds?.[name];
+      if (spec === undefined) return name;
+      const reached = filesOf(f, spec).find((to) => owners.get(name)?.has(to));
+      if (reached) return at(reached, name);
+      return owners.get(name)?.size === 1 ? at([...owners.get(name)][0], name) : name;
+    };
+    return (f.points ?? []).map((p) => {
+      const q = { ...p, file: f.path, ...(p.id && { id: at(f.path, p.id) }), ...(p.onto && { onto: nameOf(p.onto) }) };
+      if (!p.base) return q;
+      const base = nameOf(p.base);
+      // a URL is whole without a client handed in from outside; any other key needs its base
+      if (base === p.base && p.kind === 'http' && f.binds?.[p.base] === undefined) {
+        delete q.base;
+        return { ...q, conf: 'inferred' };
+      }
+      return { ...q, base };
+    });
+  });
 }
 
 // eslint-plugin-barrel-files' rule: more exports than declarations, and more than this many exports

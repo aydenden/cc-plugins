@@ -190,6 +190,58 @@ test('🚨 root-absolute and empty JS specifiers make no edge and no outside pac
   assert.deepEqual(g.externals, {});
 });
 
+// --- Integration links ---
+
+const lit = (s) => ({ lit: s });
+// a fact as a grammar read it, with the points the file holds
+const fact = (path, points, extra = {}) => ({
+  path, lang: 'js', extractor: 'tree-sitter', imports: [], modules: [], uses: [], tags: [], defs: [], refs: [], binds: {}, exports: [],
+  points: points.map((p) => ({ conf: 'fact', rule: 'test', ...p })), ...extra,
+});
+const linksOf = (facts) => buildGraph({ facts, extractors: { js: 'tree-sitter' } }, ctxOf(facts.map((f) => f.path))).links
+  .map((l) => `${l.from}:${l.lines[0]} -> ${l.to}:${l.lines[1]} ${l.kind} ${l.key} ${l.conf}${l.ambiguous ? ' ambiguous' : ''}`);
+
+test('integration links join points across files, apart from the import edges', () => {
+  const facts = [
+    fact('web/users.ts', [{ kind: 'http', role: 'call', method: 'GET', parts: [lit('/api/users')], line: 3 }]),
+    fact('srv/users.ts', [{ kind: 'http', role: 'serve', method: 'GET', parts: [lit('/api/users')], line: 5 }]),
+  ];
+  const g = buildGraph({ facts, extractors: { js: 'tree-sitter' } }, ctxOf(facts.map((f) => f.path)));
+  assert.deepEqual(linksOf(facts), ['web/users.ts:3 -> srv/users.ts:5 http GET /api/users fact']);
+  assert.deepEqual(g.edges, []);
+  assert.equal(g.coverage.http.complete, true);
+});
+
+test('a prefix name is its own file\'s; an imported name is the prefix the import reaches, or the one prefix of that name', () => {
+  const GET = { kind: 'http', role: 'call', method: 'GET' };
+  const serve = (key, line) => ({ kind: 'http', role: 'serve', method: 'GET', parts: [lit(key)], line });
+  assert.deepEqual(linksOf([
+    fact('web/a.ts', [{ kind: 'http', role: 'prefix', id: 'api', parts: [lit('/a')], line: 1 }, { ...GET, base: 'api', parts: [lit('x')], line: 2 }]),
+    fact('web/b.ts', [{ kind: 'http', role: 'prefix', id: 'api', parts: [lit('/b')], line: 1 }, { ...GET, base: 'api', parts: [lit('y')], line: 2 }]),
+    fact('web/c.ts', [{ ...GET, base: 'api', parts: [lit('z')], line: 4 }], { imports: ['./a'], binds: { api: './a' } }),
+    fact('web/d.ts', [{ ...GET, base: 'client', parts: [lit('w')], line: 6 }], { imports: ['./gen'], binds: { client: './gen' } }),
+    fact('web/gen/index.ts', [], { exports: ['client'] }),
+    fact('web/gen/client.ts', [{ kind: 'http', role: 'prefix', id: 'client', parts: [lit('/gen')], line: 1 }]),
+    fact('srv/r.ts', [serve('/a/x', 1), serve('/b/y', 2), serve('/a/z', 3), serve('/b/x', 4), serve('/gen/w', 5)]),
+  ]), [
+    'web/a.ts:2 -> srv/r.ts:1 http GET /a/x fact',
+    'web/b.ts:2 -> srv/r.ts:2 http GET /b/y fact',
+    'web/c.ts:4 -> srv/r.ts:3 http GET /a/z fact',
+    'web/d.ts:6 -> srv/r.ts:5 http GET /gen/w fact',
+  ]);
+});
+
+test('an HTTP base no file defines — an injected client, a router passed in — is dropped and the link inferred; elsewhere it stays unknown', () => {
+  const facts = [
+    fact('web/user.service.ts', [{ kind: 'http', role: 'call', method: 'GET', base: 'this.http', parts: [lit('/api/x')], line: 3 }]),
+    fact('srv/r.ts', [{ kind: 'http', role: 'serve', method: 'GET', base: 'app', parts: [lit('/api/x')], line: 1 }]),
+    fact('web/a.ts', [{ kind: 'state', role: 'write', base: 'load', parts: [lit('action/fulfilled')], line: 7 }]),
+  ];
+  assert.deepEqual(linksOf(facts), ['web/user.service.ts:3 -> srv/r.ts:1 http GET /api/x inferred']);
+  const g = buildGraph({ facts, extractors: { js: 'tree-sitter' } }, ctxOf(facts.map((f) => f.path)));
+  assert.deepEqual(g.unresolved, [{ file: 'web/a.ts', line: 7, kind: 'state', why: 'base-unknown' }]);
+});
+
 test('the graph records which extractor read each language', async () => {
   const sources = [{ path: 'a.ts', text: '' }, { path: 'm.py', text: '' }];
   const g = buildGraph(await extractFacts(sources), ctxOf(['a.ts', 'm.py']));
