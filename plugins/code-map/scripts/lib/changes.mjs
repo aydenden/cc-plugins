@@ -101,7 +101,34 @@ export function worktreeFiles(stageZ, statusZ) {
   return { files: [...files, ...untracked], oids };
 }
 
-const GH_STATUS = { added: 'A', removed: 'D', modified: 'M', renamed: 'R', copied: 'A', changed: 'M', unchanged: 'M' };
+/**
+ * Counts that fit a screen however long the change list is: files and lines by status, overall and
+ * per folder (the first two directories; files at the root go under '.').
+ * @param {Change[]} changes
+ * @returns {{total: {files: number, add: number, del: number}, folders: Array<{folder: string, files: number, add: number, del: number}>}}
+ *   both also carry a count per status that occurs (A, M, D, R)
+ */
+export function summarize(changes) {
+  const tally = (into, c) => {
+    into.files += 1;
+    into.add += c.add;
+    into.del += c.del;
+    into[c.status] = (into[c.status] ?? 0) + 1;
+  };
+  const total = { files: 0, add: 0, del: 0 };
+  const byFolder = new Map();
+  for (const c of changes) {
+    tally(total, c);
+    const dirs = c.path.split('/').slice(0, -1);
+    const folder = dirs.length ? dirs.slice(0, 2).join('/') : '.';
+    if (!byFolder.has(folder)) byFolder.set(folder, { folder, files: 0, add: 0, del: 0 });
+    tally(byFolder.get(folder), c);
+  }
+  const folders = [...byFolder.values()].sort((a, b) => b.files - a.files || a.folder.localeCompare(b.folder));
+  return { total, folders };
+}
+
+const GH_STATUS ={ added: 'A', removed: 'D', modified: 'M', renamed: 'R', copied: 'A', changed: 'M', unchanged: 'M' };
 
 /**
  * Lines of `gh api … pulls/{n}/files --jq '.[] | [.status, .filename, .additions, .deletions, (.previous_filename // "")] | @tsv'`.

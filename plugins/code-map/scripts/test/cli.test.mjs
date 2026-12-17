@@ -152,35 +152,144 @@ function cm(argv, cacheDir) {
   return spawnSync(process.execPath, [CLI, ...argv], { encoding: 'utf8', env: { ...process.env, CODE_MAP_CACHE_DIR: cacheDir } });
 }
 
-test('every chart says which code-map drew it from which commit of which repo, right under its diagram line', (t) => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
-  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+function committedRepo(tmp, files) {
   const repo = path.join(tmp, 'shop');
-  writeTree(repo, { 'a.ts': "import './b';\n", 'b.ts': '' });
+  writeTree(repo, files);
   git(repo, 'init', '-q');
   git(repo, 'add', '.');
   git(repo, 'commit', '-q', '-m', 'init');
   const head = spawnSync('git', ['rev-parse', '--short=7', 'HEAD'], { cwd: repo, encoding: 'utf8' }).stdout.trim();
+  return { repo, head };
+}
+
+const ISO = '\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z';
+const header = (command, head, dirty, graph = true) => new RegExp(
+  `^code-map@${VERSION.replaceAll('.', '\\.')} ${command} \\| HEAD ${head}${dirty ? '\\(dirty\\)' : ''} \\| graph ${graph ? ISO : 'none'} \\| at ${ISO}$`,
+);
+const lineAfterDiagram = (stdout) => {
+  const lines = stdout.split('\n');
+  return lines[lines.findIndex((l) => /^(flowchart|stateDiagram-v2)\b/.test(l)) + 1];
+};
+
+test('every chart names the command, commit, graph time and run time right under its diagram line', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const { repo, head } = committedRepo(tmp, { 'a.ts': "import './b';\n", 'b.ts': '' });
   const cache = path.join(tmp, 'cache');
-  const stamp = (dirty) => new RegExp(`^%% code-map ${VERSION.replaceAll('.', '\\.')} · shop @ ${head}${dirty ? '\\+dirty' : ''} · \\d{4}-\\d{2}-\\d{2}$`);
-  const lineAfterDiagram = (stdout) => {
-    const lines = stdout.split('\n');
-    return lines[lines.findIndex((l) => /^(flowchart|stateDiagram-v2)\b/.test(l)) + 1];
-  };
 
   const focus = cm(['focus', '--file', 'b.ts', '--repo', repo], cache);
   assert.equal(focus.status, 0, focus.stderr);
-  assert.match(lineAfterDiagram(focus.stdout), stamp(false));
+  assert.match(lineAfterDiagram(focus.stdout), withMarker('%%', header('focus --file b\\.ts --repo .+', head, false)));
 
   fs.writeFileSync(path.join(repo, 'b.ts'), 'export const b = 1;\n');
   const route = cm(['path', '--from', 'a.ts', '--to', 'b.ts', '--repo', repo], cache);
   assert.equal(route.status, 0, route.stderr);
-  assert.match(lineAfterDiagram(route.stdout), stamp(true));
+  assert.match(lineAfterDiagram(route.stdout), withMarker('%%', header('path --from a\\.ts --to b\\.ts --repo .+', head, true)));
 
   writeTree(repo, { 'flow.model.mjs': "export default { machine: { initial: 'a', states: { a: { on: { GO: 'b' } }, b: { type: 'final' } } } };\n" });
   const check = cm(['check', path.join(repo, 'flow.model.mjs'), '--repo', repo], cache);
   assert.equal(check.status, 0, check.stderr);
-  assert.match(lineAfterDiagram(check.stdout), stamp(true));
+  assert.match(lineAfterDiagram(check.stdout), withMarker('%%', header('check .+', head, true, false)));
+});
+
+function withMarker(marker, re) {
+  return new RegExp(`^${marker} ${re.source.slice(1)}`);
+}
+
+test('--format text and json carry the same provenance as their first line, and --out writes what stdout shows', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const { repo, head } = committedRepo(tmp, { 'src/app/a.ts': "import '../lib/b';\n", 'src/lib/b.ts': '' });
+  const cache = path.join(tmp, 'cache');
+
+  const text = cm(['focus', '--file', 'src/lib/b.ts', '--format', 'text', '--repo', repo], cache);
+  assert.equal(text.status, 0, text.stderr);
+  const lines = text.stdout.split('\n');
+  assert.match(lines[0], withMarker('#', header('focus .+', head, false)));
+  assert.ok(lines.includes('paths under src/'), text.stdout);
+  assert.ok(lines.includes('app/a.ts -> lib/b.ts'), text.stdout);
+
+  const out = path.join(tmp, 'saved', 'path.json');
+  const json = cm(['path', '--from', 'src/app/a.ts', '--to', 'src/lib/b.ts', '--format', 'json', '--out', out, '--repo', repo], cache);
+  assert.equal(json.status, 0, json.stderr);
+  const parsed = JSON.parse(json.stdout);
+  assert.match(parsed.provenance.line, header('path .+', head, false));
+  assert.deepEqual(parsed.edges.map((e) => [e.from, e.to]), [['src/app/a.ts', 'src/lib/b.ts']]);
+  assert.equal(fs.readFileSync(out, 'utf8'), json.stdout);
+
+  const hubs = cm(['hubs', '--format', 'text', '--repo', repo], cache);
+  assert.equal(hubs.status, 0, hubs.stderr);
+  assert.match(hubs.stdout, /^in +1 {2}lib\/b\.ts$/m);
+  assert.match(hubs.stdout, /^out +1 {2}app\/a\.ts$/m);
+
+  const bad = cm(['focus', '--file', 'src/lib/b.ts', '--format', 'svg', '--repo', repo], cache);
+  assert.equal(bad.status, 2);
+  assert.match(bad.stderr, /mermaid \| text \| json/);
+});
+
+test('changes prints counts by status and folder, lists 50 files unless --all, and stamps its output', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const { repo, head } = committedRepo(tmp, { 'keep.ts': '' });
+  writeTree(repo, Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`pkg/mod/f${String(i).padStart(2, '0')}.ts`, 'x\n'])));
+  const cache = path.join(tmp, 'cache');
+
+  const some = cm(['changes', '--working', '--repo', repo], cache);
+  assert.equal(some.status, 0, some.stderr);
+  const out = JSON.parse(some.stdout);
+  assert.deepEqual(out.total, { files: 60, add: 60, del: 0, A: 60 });
+  assert.deepEqual(out.folders, [{ folder: 'pkg/mod', files: 60, add: 60, del: 0, A: 60 }]);
+  assert.equal(out.list.length, 50);
+  assert.match(out.more, /10 more.*--all/);
+  assert.match(out.provenance, header('changes .+', head, true));
+
+  const all = JSON.parse(cm(['changes', '--working', '--all', '--repo', repo], cache).stdout);
+  assert.equal(all.list.length, 60);
+  assert.equal(all.more, undefined);
+});
+
+test('check --out puts the chart and report where asked, the report opening with the provenance', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const { repo, head } = committedRepo(tmp, { 'flow.model.mjs': "export default { machine: { initial: 'a', states: { a: { on: { GO: 'b' } }, b: { type: 'final' } } } };\n" });
+  const dir = path.join(tmp, 'evidence', 'flow');
+  const r = cm(['check', path.join(repo, 'flow.model.mjs'), '--out', dir, '--repo', repo], path.join(tmp, 'cache'));
+  assert.equal(r.status, 0, r.stderr);
+  const report = fs.readFileSync(path.join(dir, 'report.txt'), 'utf8').split('\n');
+  assert.match(report[0], withMarker('#', header('check .+', head, false, false)));
+  assert.match(lineAfterDiagram(fs.readFileSync(path.join(dir, 'chart.mmd'), 'utf8')), withMarker('%%', header('check .+', head, false, false)));
+});
+
+test('help lists every command; a command with --help lists its own options; no command is a usage error that still shows help', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const cache = path.join(tmp, 'cache');
+  const help = cm(['--help'], cache);
+  assert.equal(help.status, 0, help.stderr);
+  for (const c of ['detect', 'extract', 'map', 'changes', 'focus', 'path', 'hubs', 'check', 'cache']) assert.match(help.stdout, new RegExp(`^ {2}${c}\\b`, 'm'));
+  assert.match(help.stdout, /--format/);
+
+  const focus = cm(['focus', '--help'], cache);
+  assert.equal(focus.status, 0, focus.stderr);
+  assert.match(focus.stdout, /--file/);
+  assert.match(focus.stdout, /--symbol/);
+  assert.doesNotMatch(focus.stdout, /--max-states/);
+
+  const none = cm([], cache);
+  assert.equal(none.status, 2);
+  assert.match(none.stderr, /^ {2}extract\b/m);
+});
+
+test('a graph extracted by another build of code-map is extracted again even at the same commit', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const { repo } = committedRepo(tmp, { 'a.ts': "import './b';\n", 'b.ts': '' });
+  const cache = path.join(tmp, 'cache');
+  const first = extractIn(repo, cache);
+  assert.equal(extractIn(repo, cache).out.reused, true);
+  const file = path.join(first.out.cache.dir, 'graph.json');
+  fs.writeFileSync(file, JSON.stringify({ ...first.graph, salt: 'an-older-build' }));
+  assert.equal(extractIn(repo, cache).out.reused, false);
 });
 
 test('outside git, an unchanged file is recognised by its content', (t) => {

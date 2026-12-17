@@ -101,10 +101,10 @@ export function renderStructure(view, { changes, summaries = false, direction = 
  * A focus graph of files, boxed by the group that owns them.
  * @param {{nodes: Array<{file: string, role: 'focus'|'user'|'dependency'|'definition'}>, edges: Array<{from: string, to: string, label?: string}>}} focus
  * @param {(file: string) => string|null} groupName name of the group a file belongs to, or null
- * @param {{title?: string, maxFiles?: number}} [opts]
+ * @param {{title?: string, maxFiles?: number, labelOf?: (file: string) => string}} [opts] labelOf: box text for a file, the whole path by default
  * @returns {{text: string, dropped: number}}
  */
-export function renderFocus(focus, groupName, { title, maxFiles = 40 } = {}) {
+export function renderFocus(focus, groupName, { title, maxFiles = 40, labelOf = (f) => f } = {}) {
   const kept = focus.nodes.slice(0, maxFiles);
   const keep = new Set(kept.map((n) => n.file));
   const lines = ['flowchart LR'];
@@ -117,7 +117,7 @@ export function renderFocus(focus, groupName, { title, maxFiles = 40 } = {}) {
   let gi = 0;
   for (const [g, nodes] of byGroup) {
     lines.push(`  subgraph grp${gi++}["${label(g)}"]`);
-    for (const n of nodes) lines.push(`    ${safeId('f', n.file)}["${label(n.file)}"]`);
+    for (const n of nodes) lines.push(`    ${safeId('f', n.file)}["${label(labelOf(n.file))}"]`);
     lines.push('  end');
   }
   for (const e of focus.edges) {

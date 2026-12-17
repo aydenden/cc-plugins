@@ -3,18 +3,9 @@
  * code-map CLI — the I/O side of the skill. Every decision lives in lib/ as a pure function; this
  * file reads the repo, runs git/gh, and reads and writes the cache.
  *
- * Usage (run from anywhere; --repo defaults to the current directory):
- *   code-map.mjs detect                         tools on PATH and the cache settings
- *   code-map.mjs extract [--repo DIR]           fact layer → <cache>/graph.json (reused while HEAD and the tree are unchanged)
- *   code-map.mjs map [--open a,b] [--changes] [--open-changes] [--summaries] [--max-edges N] [--model FILE]
- *   code-map.mjs changes (--pr N | --range A..B | --working)
- *   code-map.mjs focus (--file PATH | --symbol NAME) [--depth N]
- *   code-map.mjs path --from PATH --to PATH        shortest chain of edges between two files
- *   code-map.mjs hubs [--top N]                    files with the most incoming and outgoing edges
- *   code-map.mjs check MODEL.mjs [--name NAME] [--max-states N]
- *   code-map.mjs cache                          where the cache is, how big, and evict now
+ * Usage: `code-map.mjs --help`, or `code-map.mjs <command> --help` for one command's options (HELP below).
  *
- * stdout carries the result (Mermaid text or JSON); stderr carries warnings for the reader.
+ * stdout carries the result (Mermaid, text or JSON); stderr carries warnings for the reader.
  * Exit codes: 0 ok · 1 a check found a broken rule · 2 usage or input error · 3 a tool or file failed.
  */
 
@@ -26,7 +17,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { evict, openRepoCache, readJson, touch, writeAtomic } from './lib/cache.mjs';
 import { chartOf, explore, report } from './lib/check.mjs';
-import { ghChanges, gitChanges, worktreeFiles } from './lib/changes.mjs';
+import { ghChanges, gitChanges, summarize, worktreeFiles } from './lib/changes.mjs';
+import { emit, provenanceLine } from './lib/emit.mjs';
 import { blobOid, mergeFacts, planFacts } from './lib/fact-cache.mjs';
 import { extractInParallel } from './lib/fact-pool.mjs';
 import { extractFacts } from './lib/facts.mjs';
@@ -35,7 +27,7 @@ import { buildGraph, isManifest, langOf, makeContext } from './lib/graph.mjs';
 import { fromMachine, loadXstate } from './lib/machine.mjs';
 import { openGrammars } from './lib/grammars.mjs';
 import { assignFiles, buildView, foldChanges, groupsWithChanges, validateModel, viewWarnings } from './lib/model.mjs';
-import { renderFocus, renderStates, renderStructure, withComment } from './lib/render.mjs';
+import { renderStates, renderStructure } from './lib/render.mjs';
 
 const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', 'build', 'target', 'vendor', '.venv', 'venv', '__pycache__', '.next', 'out', 'coverage']);
 const MAX_FILE_BYTES = 1024 * 1024;
@@ -43,10 +35,90 @@ const TOOLS = ['git', 'gh', 'rg', 'codegraph', 'depcruise', 'fizz'];
 
 class UsageError extends Error {}
 
+// --- help ---
+
+const OUTPUT_OPTIONS = [
+  ['--format mermaid|text|json', 'mermaid draws a chart; text lists paths under their shared folder; json keeps whole paths'],
+  ['--out FILE', 'also write the output to FILE'],
+];
+const REPO_OPTION = ['--repo DIR', 'the repository to read (default: the current directory)'];
+
+/** Each command: what it does, and its options in the order a reader needs them. */
+const HELP = {
+  detect: { does: 'tools on PATH and the cache settings', options: [] },
+  extract: { does: 'read the repo into <cache>/graph.json, reused while HEAD, the tree and code-map are unchanged', options: [REPO_OPTION] },
+  map: {
+    does: 'the structure map of the groups in model.json',
+    options: [
+      ['--open a,b', 'open these groups to show what is inside'],
+      ['--changes', 'overlay the last `changes` result'],
+      ['--open-changes', 'overlay it and open every group it touches'],
+      ['--summaries', 'add each group summary to its box'],
+      ['--max-edges N', 'warn above N arrows (default 25)'],
+      ['--model FILE', 'a model.json other than the cached one'],
+      ...OUTPUT_OPTIONS, REPO_OPTION,
+    ],
+  },
+  changes: {
+    does: 'record changed files for map --changes; prints counts by status and folder',
+    options: [
+      ['--pr N', 'a GitHub pull request (needs gh)'],
+      ['--range A..B', 'a git range on a local clone'],
+      ['--working', 'the working tree against HEAD'],
+      ['--all', 'list every file, not the first 50'],
+      REPO_OPTION,
+    ],
+  },
+  focus: {
+    does: 'who depends on a file, or who mentions a symbol',
+    options: [
+      ['--file PATH', 'a repo-relative file'],
+      ['--symbol NAME', 'a name declared somewhere in the repo'],
+      ['--depth N', 'hops of importers to follow (default 2)'],
+      ...OUTPUT_OPTIONS, REPO_OPTION,
+    ],
+  },
+  path: { does: 'the shortest chain of edges between two files', options: [['--from PATH', ''], ['--to PATH', ''], ...OUTPUT_OPTIONS, REPO_OPTION] },
+  hubs: { does: 'files with the most incoming and outgoing edges', options: [['--top N', 'how many of each (default 10)'], ...OUTPUT_OPTIONS, REPO_OPTION] },
+  check: {
+    does: 'explore a state model (MODEL.mjs) for broken rules; exits 1 when one breaks',
+    options: [
+      ['--name NAME', 'name of the result folder (default: the model file name)'],
+      ['--out DIR', 'write chart.mmd and report.txt here (default: <cache>/states/<name>/)'],
+      ['--max-states N', 'stop exploring after N states'],
+      REPO_OPTION,
+    ],
+  },
+  cache: { does: 'where the cache is, how big, and evict now', options: [] },
+};
+
+function helpText(cmd) {
+  const optionLines = (options) => {
+    const width = Math.max(0, ...options.map(([flag]) => flag.length)) + 2;
+    return options.map(([flag, what]) => `  ${flag.padEnd(width)}${what}`.trimEnd());
+  };
+  if (cmd) {
+    const h = HELP[cmd];
+    return [`code-map ${cmd}${cmd === 'check' ? ' MODEL.mjs' : ''} — ${h.does}`, ...(h.options.length ? ['', 'options:', ...optionLines(h.options)] : [])].join('\n');
+  }
+  const width = Math.max(...Object.keys(HELP).map((c) => c.length)) + 2;
+  return [
+    'code-map <command> [options]   ·   code-map <command> --help for its options',
+    '',
+    'commands:',
+    ...Object.entries(HELP).map(([c, h]) => `  ${c.padEnd(width)}${h.does}`),
+    '',
+    'output options (map, focus, path, hubs):',
+    ...optionLines(OUTPUT_OPTIONS),
+    '',
+    'exit codes: 0 ok · 1 a check found a broken rule · 2 usage or input error · 3 a tool or file failed',
+  ].join('\n');
+}
+
 // --- arguments ---
 
 function parseArgs(argv) {
-  const args = { _: [] };
+  const args = { _: [], argv };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (!a.startsWith('--')) { args._.push(a); continue; }
@@ -127,10 +199,10 @@ function extractorSalt() {
 /**
  * Facts for every source file, parsing only those whose blob changed since the cached extract.
  * @param {Map<string, string>} known blob ids git already holds, by path
+ * @param {string} salt names the extractor build, from extractorSalt()
  * @returns {Promise<{facts: object[], extractors: Record<string, string>, stats: {parsed: number, reused: number}}>}
  */
-async function extractWithCache(root, files, known, cache) {
-  const salt = extractorSalt();
+async function extractWithCache(root, files, known, cache, salt) {
   const small = (f) => fs.statSync(path.join(root, f)).size <= MAX_FILE_BYTES;
   const bytes = new Map();
   const keyed = [];
@@ -172,10 +244,36 @@ function readSources(root, files) {
 
 const PLUGIN_VERSION = readJson(fileURLToPath(new URL('../.claude-plugin/plugin.json', import.meta.url)))?.version ?? 'unknown';
 
-/** Where a chart came from: this code-map, the repo, its commit and whether the tree was edited, the day. */
-function provenance(root, stamp) {
-  const at = stamp ? ` @ ${stamp.head.slice(0, 7)}${stamp.dirty ? '+dirty' : ''}` : '';
-  return `code-map ${PLUGIN_VERSION} · ${path.basename(root)}${at} · ${new Date().toISOString().slice(0, 10)}`;
+/**
+ * Where an output came from, for emit(): the command as typed, the commit, the graph it read, now.
+ * @param {{_: string[], argv: string[]}} args
+ * @param {{head: string, dirty: boolean}|null} stamp
+ * @param {string|null} builtAt
+ * @returns {import('./lib/emit.mjs').Provenance}
+ */
+function provenanceOf(args, stamp, builtAt) {
+  return {
+    version: PLUGIN_VERSION,
+    command: args._[0],
+    args: args.argv.slice(1),
+    head: stamp?.head ?? null,
+    dirty: stamp?.dirty ?? false,
+    builtAt: builtAt ?? null,
+    at: new Date().toISOString(),
+  };
+}
+
+/** Print a result in the format asked for, and copy it to --out when given. */
+function output(result, args, provenance, { defaultFormat = 'mermaid' } = {}) {
+  let out;
+  try {
+    out = emit(result, { format: typeof args.format === 'string' ? args.format : defaultFormat, provenance });
+  } catch (err) {
+    if (err instanceof RangeError) throw new UsageError(`--format: ${err.message}`);
+    throw err;
+  }
+  if (typeof args.out === 'string') writeAtomic(path.resolve(args.out), `${out.text}\n`);
+  return out;
 }
 
 function treeStamp(root, git) {
@@ -202,14 +300,16 @@ async function extract(repoDir) {
   let graph = prev;
   let reused = false;
   let factCache = null;
-  if (prev && stamp && !stamp.dirty && prev.stamp?.head === stamp.head && !prev.stamp?.dirty) reused = true;
+  const salt = extractorSalt();
+  // a graph from another build of code-map may hold edges this build would not draw
+  if (prev && stamp && !stamp.dirty && prev.stamp?.head === stamp.head && !prev.stamp?.dirty && prev.salt === salt) reused = true;
   else {
     const { files, oids } = listFiles(root, stamp);
     const manifests = Object.fromEntries(files.filter(isManifest).map((f) => [f, fs.readFileSync(path.join(root, f), 'utf8')]));
-    const { stats, ...facts } = await extractWithCache(root, files, oids, cache);
+    const { stats, ...facts } = await extractWithCache(root, files, oids, cache, salt);
     factCache = stats;
     const g = buildGraph(facts, makeContext(files, manifests));
-    graph = { repo: root, stamp: stamp && { head: stamp.head, dirty: stamp.dirty }, builtAt: new Date().toISOString(), ...g, allFiles: files };
+    graph = { repo: root, stamp: stamp && { head: stamp.head, dirty: stamp.dirty }, salt, builtAt: new Date().toISOString(), ...g, allFiles: files };
     writeAtomic(graphFile, JSON.stringify(graph));
   }
   touch(cache);
@@ -251,7 +351,7 @@ function loadModel(cache, args) {
 }
 
 async function cmdMap(args) {
-  const { root, cache, graph } = await extract(args.repo ?? process.cwd());
+  const { cache, graph } = await extract(args.repo ?? process.cwd());
   const { model } = loadModel(cache, args);
   const changes = args.changes || args['open-changes'] ? readJson(path.join(cache.dir, 'changes.json')) : null;
   if ((args.changes || args['open-changes']) && !changes) throw new UsageError('no changes recorded — run `changes` first');
@@ -259,8 +359,17 @@ async function cmdMap(args) {
   if (args['open-changes']) open = [...new Set([...open, ...groupsWithChanges(model, graph.files, changes.files.map((c) => c.path))])];
   const view = buildView(model, graph, { open });
   const folded = changes ? foldChanges(view, changes.files) : undefined;
-  const text = withComment(renderStructure(view, { changes: folded, summaries: Boolean(args.summaries) }), provenance(root, graph.stamp));
-  writeAtomic(path.join(cache.dir, 'map.mmd'), text);
+  const mermaid = renderStructure(view, { changes: folded, summaries: Boolean(args.summaries) });
+  const nameOf = (n) => view.byId.get(n)?.group.name ?? [...(model.actors ?? []), ...(model.outside ?? [])].find((x) => x.id === n)?.name ?? n;
+  const node = (n) => (n.startsWith('file:') ? { id: n.slice(5) } : { id: n, label: nameOf(n), count: view.fileCount.get(n) ?? 0 });
+  const result = {
+    title: model.name ?? 'System',
+    mermaid,
+    nodes: view.nodes.map(node),
+    edges: view.edges.map((e) => ({ from: node(e.from).id, to: node(e.to).id, ...(e.label ? { label: e.label } : {}) })),
+  };
+  const { text } = output(result, args, provenanceOf(args, graph.stamp, graph.builtAt));
+  if (typeof args.format !== 'string' || args.format === 'mermaid') writeAtomic(path.join(cache.dir, 'map.mmd'), text);
   const notes = viewWarnings(view, { maxEdges: intArg(args['max-edges'], 'max-edges') });
   if (view.unplaced.length) notes.push(`unplaced: ${view.unplaced.slice(0, 15).join(', ')}${view.unplaced.length > 15 ? ' …' : ''}`);
   const unmatched = Object.entries(view.unmatchedExternals).sort((a, b) => b[1] - a[1]).slice(0, 10);
@@ -271,7 +380,7 @@ async function cmdMap(args) {
 }
 
 async function cmdChanges(args) {
-  const { root, git, cache } = await extract(args.repo ?? process.cwd());
+  const { root, git, cache, graph } = await extract(args.repo ?? process.cwd());
   let files;
   let source;
   if (args.pr) {
@@ -293,15 +402,28 @@ async function cmdChanges(args) {
     // git diff cannot count lines of a file it does not track; count them here so new files weigh in
     for (const f of files) {
       const abs = path.join(root, f.path);
-      if (untracked.includes(f.path) && fs.statSync(abs).size <= MAX_FILE_BYTES) f.add = fs.readFileSync(abs, 'utf8').split('\n').length;
+      if (untracked.includes(f.path) && fs.statSync(abs).size <= MAX_FILE_BYTES) f.add = lineCount(fs.readFileSync(abs, 'utf8'));
     }
     source = 'working tree vs HEAD';
   } else {
     throw new UsageError('changes needs --pr N, --range BASE..HEAD or --working');
   }
-  writeAtomic(path.join(cache.dir, 'changes.json'), JSON.stringify({ source, files }, null, 2));
-  return { source, files: files.length, added: files.filter((f) => f.status === 'A').length, deleted: files.filter((f) => f.status === 'D').length, list: files.slice(0, 50).map((f) => `${f.status} ${f.path} +${f.add} −${f.del}`) };
+  const line = provenanceLine(provenanceOf(args, graph.stamp, graph.builtAt));
+  writeAtomic(path.join(cache.dir, 'changes.json'), JSON.stringify({ provenance: line, source, files }, null, 2));
+  const shown = args.all ? files : files.slice(0, CHANGES_LISTED);
+  return {
+    provenance: line,
+    source,
+    ...summarize(files),
+    list: shown.map((f) => `${f.status} ${f.path} +${f.add} −${f.del}`),
+    ...(shown.length < files.length ? { more: `${files.length - shown.length} more — pass --all to list every file` } : {}),
+  };
 }
+
+const CHANGES_LISTED = 50;
+
+/** Lines as git counts them: a final newline ends the last line rather than starting another. */
+const lineCount = (text) => (text === '' ? 0 : text.split('\n').length - (text.endsWith('\n') ? 1 : 0));
 
 async function cmdFocus(args) {
   const { root, cache, graph } = await extract(args.repo ?? process.cwd());
@@ -321,15 +443,16 @@ async function cmdFocus(args) {
     return excluded.has(f) ? 'Off the map (excluded, e.g. tests)' : null;
   };
   const notes = [];
+  const provenance = provenanceOf(args, graph.stamp, graph.builtAt);
   if (onPath('codegraph')) notes.push('codegraph is installed — for call-level answers run `codegraph callers|impact <symbol> --json` (after `codegraph init`)');
   if (args.file) {
     if (!graph.files.includes(args.file)) throw new UsageError(`${args.file} is not a source file in the graph (paths are repo-relative)`);
     const { nodes, edges } = fileFocus(graph, args.file, intArg(args.depth, 'depth') ?? 2);
-    const list = [...nodes].sort((a, b) => a[1] - b[1]).map(([file, hop]) => ({ file, role: hop === 0 ? 'focus' : hop < 0 ? 'dependency' : 'user' }));
-    const { text, dropped } = renderFocus({ nodes: list, edges }, groupName, { title: `Who depends on ${args.file}` });
+    const list = [...nodes].sort((a, b) => a[1] - b[1]).map(([file, hop]) => ({ id: file, role: hop === 0 ? 'focus' : hop < 0 ? 'dependency' : 'user', group: groupName(file) }));
+    const { text, dropped } = output({ title: `Who depends on ${args.file}`, nodes: list, edges }, args, provenance);
     if (dropped) notes.push(`${dropped} file(s) left off the chart`);
     notes.push(`importers by hop: ${[...nodes].filter(([, h]) => h > 0).length}, imported by it: ${[...nodes].filter(([, h]) => h < 0).length}`);
-    return { text: withComment(text, provenance(root, graph.stamp)), notes };
+    return { text, notes };
   }
   if (args.symbol) {
     const name = args.symbol;
@@ -348,20 +471,20 @@ async function cmdFocus(args) {
     const approximate = facts.some((f) => f.extractor === 'regex');
     if (!defs.length) notes.push(`no declaration of "${name}" found`);
     const edges = users.flatMap((u) => defs.map((d) => ({ from: u.file, to: d, label: u.suspect ? 'no import — same name?' : undefined })));
-    const nodes = [...defs.map((file) => ({ file, role: 'definition' })), ...users.map((u) => ({ file: u.file, role: 'user' }))];
-    const { text, dropped } = renderFocus({ nodes, edges }, groupName, { title: `Who mentions ${name}${approximate ? ' (some files by text match)' : ''}` });
+    const nodes = [...defs.map((file) => ({ id: file, role: 'definition', group: groupName(file) })), ...users.map((u) => ({ id: u.file, role: 'user', group: groupName(u.file) }))];
+    const { text, dropped } = output({ title: `Who mentions ${name}${approximate ? ' (some files by text match)' : ''}`, nodes, edges }, args, provenance);
     if (dropped) notes.push(`${dropped} file(s) left off the chart`);
     const suspects = users.filter((u) => u.suspect);
     notes.push(`declared in: ${defs.join(', ') || 'none'}; mentioned in ${users.length} file(s), ${suspects.length} with no edge to a declaring file`);
     if (suspects.length) notes.push(`no edge (maybe a different ${name}): ${suspects.slice(0, 15).map((u) => u.file).join(', ')}${suspects.length > 15 ? ' …' : ''}`);
-    return { text: withComment(text, provenance(root, graph.stamp)), notes };
+    return { text, notes };
   }
   throw new UsageError('focus needs --file PATH or --symbol NAME');
 }
 
 async function cmdPath(args) {
   if (typeof args.from !== 'string' || typeof args.to !== 'string') throw new UsageError('path needs --from PATH --to PATH');
-  const { root, graph } = await extract(args.repo ?? process.cwd());
+  const { graph } = await extract(args.repo ?? process.cwd());
   for (const f of [args.from, args.to]) {
     if (!graph.files.includes(f)) throw new UsageError(`${f} is not a source file in the graph (paths are repo-relative)`);
   }
@@ -373,16 +496,18 @@ async function cmdPath(args) {
     notes.push(`no chain from ${args.from} to ${args.to}; showing the reverse, ${args.to} depends on ${args.from}`);
   }
   const files = steps.length ? [steps[0].from, ...steps.map((s) => s.to)] : [args.from];
-  const nodes = files.map((file, i) => ({ file, role: i === 0 || i === files.length - 1 ? 'focus' : 'dependency' }));
-  const edges = steps.map((s) => ({ ...s, label: s.kind === 'import' ? undefined : s.kind }));
-  const { text } = renderFocus({ nodes, edges }, () => null, { title: `Path ${files[0]} → ${files[files.length - 1]}`, maxFiles: files.length });
+  const nodes = files.map((file, i) => ({ id: file, role: i === 0 || i === files.length - 1 ? 'focus' : 'dependency' }));
+  const edges = steps.map((s) => ({ from: s.from, to: s.to, ...(s.kind === 'import' ? {} : { label: s.kind }) }));
+  const { text } = output({ title: `Path ${files[0]} → ${files[files.length - 1]}`, nodes, edges, maxFiles: files.length }, args, provenanceOf(args, graph.stamp, graph.builtAt));
   notes.push(`${steps.length} step(s)`);
-  return { text: withComment(text, provenance(root, graph.stamp)), notes };
+  return { text, notes };
 }
 
 async function cmdHubs(args) {
   const { graph } = await extract(args.repo ?? process.cwd());
-  return hubs(graph, intArg(args.top, 'top') ?? 10);
+  const top = hubs(graph, intArg(args.top, 'top') ?? 10);
+  const nodes = [...top.in.map((h) => ({ id: h.file, role: 'in', count: h.count })), ...top.out.map((h) => ({ id: h.file, role: 'out', count: h.count }))];
+  return output({ title: 'Files most depended on (in) and depending on most (out)', nodes, edges: [] }, args, provenanceOf(args, graph.stamp, graph.builtAt), { defaultFormat: 'json' });
 }
 
 async function cmdCheck(args) {
@@ -398,13 +523,15 @@ async function cmdCheck(args) {
   const result = explore(model, { maxStates: intArg(args['max-states'], 'max-states') });
   const chart = chartOf(model, result);
   const { root, git } = repoRootOf(args.repo ?? process.cwd());
-  const text = withComment(renderStates(chart), provenance(root, treeStamp(root, git)));
+  // a model is read from its file, not from the graph, so no graph time goes in the line
+  const provenance = provenanceOf(args, treeStamp(root, git), null);
+  const { text } = emit({ mermaid: renderStates(chart) }, { provenance });
   const summary = report(model, result);
   const name = args.name ?? path.basename(abs).replace(/\.model\.mjs$|\.mjs$/, '');
   const cache = openRepoCache(root);
-  const outDir = path.join(cache.dir, 'states', name);
+  const outDir = typeof args.out === 'string' ? path.resolve(args.out) : path.join(cache.dir, 'states', name);
   writeAtomic(path.join(outDir, 'chart.mmd'), text);
-  writeAtomic(path.join(outDir, 'report.txt'), summary);
+  writeAtomic(path.join(outDir, 'report.txt'), `# ${provenanceLine(provenance)}\n${summary}`);
   touch(cache);
   evict(cache);
   const notes = [summary, `chart and report: ${outDir}`];
@@ -426,6 +553,9 @@ function cmdCache() {
 async function main(argv) {
   const args = parseArgs(argv);
   const cmd = args._[0];
+  if (cmd === 'help' || (args.help && !cmd)) { process.stdout.write(`${helpText()}\n`); return 0; }
+  if (!cmd) { process.stderr.write(`${helpText()}\n`); return 2; }
+  if (args.help && Object.hasOwn(HELP, cmd)) { process.stdout.write(`${helpText(cmd)}\n`); return 0; }
   const print = (out) => {
     if (out.text !== undefined) {
       process.stdout.write(`${out.text}\n`);
@@ -444,7 +574,7 @@ async function main(argv) {
     case 'hubs': print(await cmdHubs(args)); return 0;
     case 'check': { const out = await cmdCheck(args); print(out); return out.broken ? 1 : 0; }
     case 'cache': print(cmdCache()); return 0;
-    default: throw new UsageError(`unknown command "${cmd ?? ''}" — detect | extract | map | changes | focus | path | hubs | check | cache`);
+    default: throw new UsageError(`unknown command "${cmd}" — ${Object.keys(HELP).join(' | ')} (--help for more)`);
   }
 }
 

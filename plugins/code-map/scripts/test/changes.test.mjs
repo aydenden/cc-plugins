@@ -1,7 +1,27 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { ghChanges, gitChanges, parseNameStatus, parseNumstat } from '../lib/changes.mjs';
+import { ghChanges, gitChanges, parseNameStatus, parseNumstat, summarize } from '../lib/changes.mjs';
+
+test('a summary counts files and lines by status and by folder two levels deep, biggest folder first', () => {
+  const s = summarize([
+    { path: 'src/app/a.ts', status: 'M', add: 3, del: 1 },
+    { path: 'src/app/deep/b.ts', status: 'A', add: 10, del: 0 },
+    { path: 'src/lib/c.ts', status: 'D', add: 0, del: 7 },
+    { path: 'src/app/d.ts', status: 'R', add: 0, del: 0, from: 'src/app/old.ts' },
+    { path: 'README.md', status: 'M', add: 1, del: 1 },
+  ]);
+  assert.deepEqual(s.total, { files: 5, add: 14, del: 9, A: 1, M: 2, D: 1, R: 1 });
+  assert.deepEqual(s.folders, [
+    { folder: 'src/app', files: 3, add: 13, del: 1, A: 1, M: 1, R: 1 },
+    { folder: '.', files: 1, add: 1, del: 1, M: 1 },
+    { folder: 'src/lib', files: 1, add: 0, del: 7, D: 1 },
+  ]);
+});
+
+test('a summary of no changes is all zeros and no folders', () => {
+  assert.deepEqual(summarize([]), { total: { files: 0, add: 0, del: 0 }, folders: [] });
+});
 
 test('name-status: adds, modifies, deletes and renames', () => {
   const m = parseNameStatus('A\tsrc/new.ts\nM\tsrc/a.ts\nD\tsrc/old.ts\nR087\tsrc/x.ts\tsrc/y.ts\nT\tsrc/link\n');
