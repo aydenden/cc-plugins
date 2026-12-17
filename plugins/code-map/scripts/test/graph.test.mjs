@@ -242,6 +242,16 @@ test('an HTTP base no file defines â€” an injected client, a router passed in â€
   assert.deepEqual(g.unresolved, [{ file: 'web/a.ts', line: 7, kind: 'state', why: 'base-unknown' }]);
 });
 
+test('through an unknown receiver, only a URL-shaped string is an HTTP call: a map read with a plain key is no point at all', () => {
+  const GET = { kind: 'http', role: 'call', method: 'GET' };
+  const facts = [
+    fact('web/a.ts', [{ ...GET, base: 'result', parts: [lit('users')], line: 1 }, { ...GET, base: 'this.http', parts: [lit('api/users')], line: 2 }]),
+    fact('srv/r.ts', [{ kind: 'http', role: 'serve', method: 'GET', parts: [lit('/users')], line: 1 }, { kind: 'http', role: 'serve', method: 'GET', parts: [lit('/api/users')], line: 2 }]),
+  ];
+  assert.deepEqual(linksOf(facts), ['web/a.ts:2 -> srv/r.ts:2 http GET /api/users inferred']);
+  assert.deepEqual(buildGraph({ facts, extractors: { js: 'tree-sitter' } }, ctxOf(facts.map((f) => f.path))).unresolved, []);
+});
+
 test('a file a grammar did not read leaves a gap in the kinds its language could hold, so their absence is not claimed', () => {
   const facts = [
     fact('srv/legacy.py', [], { lang: 'py', extractor: 'regex' }),

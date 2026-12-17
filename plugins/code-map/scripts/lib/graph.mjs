@@ -819,16 +819,18 @@ function globalNames(facts, filesOf) {
       if (reached) return at(reached, name);
       return owners.get(name)?.size === 1 ? at([...owners.get(name)][0], name) : name;
     };
-    return (f.points ?? []).map((p) => {
+    return (f.points ?? []).flatMap((p) => {
       const q = { ...p, file: f.path, ...(p.id && { id: at(f.path, p.id) }), ...(p.onto && { onto: nameOf(p.onto) }) };
-      if (!p.base) return q;
+      if (!p.base) return [q];
       const base = nameOf(p.base);
       // a URL is whole without a client handed in from outside; any other key needs its base
       if (base === p.base && p.kind === 'http' && f.binds?.[p.base] === undefined) {
+        // with no client in sight, `x.get('key')` may be any map: only a URL-shaped string counts
+        if (p.parts.every((x) => 'lit' in x) && !p.parts.some((x) => x.lit.includes('/'))) return [];
         delete q.base;
-        return { ...q, conf: 'inferred' };
+        return [{ ...q, conf: 'inferred' }];
       }
-      return { ...q, base };
+      return [{ ...q, base }];
     });
   });
 }

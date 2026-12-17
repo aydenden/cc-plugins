@@ -163,7 +163,8 @@ export const ROWS = [
   // --- ORM tables: a written name is a fact, a convention's is inferred ---
   { rule: 'ef-dbset', langs: CS, kind: 'table', role: 'map', conf: 'inferred', match: { site: 'member', on: 'field', type: '^DbSet$' }, take: { key: '$name', entity: '$typeArg0' } },
   { rule: 'ef-table', langs: CS, kind: 'table', role: 'map', match: { site: 'ann', callee: '^Table$', on: 'class' }, take: { key: [0, 'Name'], entity: '$cls' } },
-  { rule: 'ef-to-table', langs: CS, kind: 'table', role: 'map', match: { site: 'call', callee: '\\.ToTable$' }, take: { key: 0, literal: true, entity: '$recvType' } },
+  // not in the snapshots EF writes into each migration: generated history repeats every table
+  { rule: 'ef-to-table', langs: CS, kind: 'table', role: 'map', match: { site: 'call', callee: '\\.ToTable$', file: '^(?!(.*/)?Migrations/.*(\\.Designer|ModelSnapshot)\\.cs$)' }, take: { key: 0, literal: true, entity: '$recvType' } },
   { rule: 'jpa-table', langs: JVM, kind: 'table', role: 'map', match: { site: 'ann', callee: '^Table$', on: 'class' }, take: { key: 'name', entity: '$cls' } },
   { rule: 'jpa-entity-named', langs: JVM, kind: 'table', role: 'map', conf: 'inferred', tokens: 'snake', match: { site: 'ann', callee: '^Entity$', on: 'class' }, take: { key: 'name', entity: '$cls' } },
   { rule: 'jpa-entity', langs: JVM, kind: 'table', role: 'map', conf: 'inferred', tokens: 'snake', match: { site: 'ann', callee: '^Entity$', on: 'class' }, take: { key: '$cls', entity: '$cls' } },

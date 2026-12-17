@@ -422,6 +422,11 @@ test('ORM tables: a written table name is a fact for its entity, a name a conven
     '@Entity() export class Plain {}',
     'export const users = pgTable("users", { id: serial("id") });',
   ])), ['table map accounts entity=Account @1', 'table map users @3']);
+  // EF writes every table again into each migration's snapshot: generated history, not code using it
+  const snapshot = ['partial class AddUsers {', '  void BuildTargetModel(ModelBuilder b) {', '    b.Entity("User", b => { b.ToTable("Users"); });', '  }', '}'];
+  assert.equal(await pointsOf('Data/Migrations/20200613_AddUsers.Designer.cs', snapshot), undefined);
+  assert.equal(await pointsOf('Data/Migrations/AppDbModelSnapshot.cs', snapshot), undefined);
+  assert.deepEqual(brief(await pointsOf('Data/AppDb.cs', snapshot)), ['table map Users @3']);
 });
 
 test('escapes: raw SQL leaves the table mappings and a mediator dispatch leaves the call graph — named so coverage cannot claim an absence', needsInstall, async () => {

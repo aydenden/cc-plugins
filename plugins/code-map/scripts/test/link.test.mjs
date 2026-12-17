@@ -74,6 +74,30 @@ test('a key that cannot be spelled out is unresolved with the reason, and makes 
   ]);
 });
 
+test('a path with no literal segment — a bare parameter route whose prefix was not found, a root — is unresolved, not a route every call reaches', () => {
+  const r = link([
+    point({ kind: 'http', role: 'call', method: 'GET', parts: [lit('/default')], file: 'web/a.ts', conf: 'inferred' }),
+    point({ kind: 'http', role: 'call', method: 'GET', parts: [lit('/')], file: 'web/b.ts' }),
+    point({ kind: 'http', role: 'serve', method: 'GET', parts: [lit('/:id')], file: 'srv/x.ts' }),
+    point({ kind: 'http', role: 'serve', method: 'GET', parts: [lit('/')], file: 'srv/y.ts' }),
+  ]);
+  assert.deepEqual(arrows(r), []);
+  assert.deepEqual(r.unresolved.map((u) => `${u.point.file} ${u.why}`).sort(), ['srv/x.ts no-literal', 'srv/y.ts no-literal', 'web/b.ts no-literal']);
+});
+
+test('an event a runtime gives every object of its kind — a stream closing, a process exiting — joins nothing across files', () => {
+  const r = link([
+    point({ kind: 'event', role: 'emit', parts: [lit('close')], file: 'a.ts' }),
+    point({ kind: 'event', role: 'on', parts: [lit('close')], file: 'b.ts' }),
+    point({ kind: 'event', role: 'on', parts: [lit('error')], file: 'b.ts' }),
+    point({ kind: 'event', role: 'emit', parts: [lit('error')], file: 'c.ts' }),
+    point({ kind: 'event', role: 'emit', parts: [lit('order:placed')], file: 'a.ts' }),
+    point({ kind: 'event', role: 'on', parts: [lit('order:placed')], file: 'b.ts' }),
+  ]);
+  assert.deepEqual(arrows(r), ['a.ts -> b.ts event order:placed fact']);
+  assert.deepEqual(r.unresolved, []);
+});
+
 test('events and RPC procedures join by exact name; a name with a substituted piece is a dynamic key', () => {
   const r = link([
     point({ kind: 'event', role: 'emit', parts: [lit('chat:message')], file: 'web/chat.ts' }),

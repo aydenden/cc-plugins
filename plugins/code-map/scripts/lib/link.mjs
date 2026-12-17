@@ -26,15 +26,28 @@
  */
 
 /**
+ * Events a runtime fires on its own objects — Node streams, sockets, child processes, workers,
+ * the process, and the names Socket.IO reserves. Every emitter of its kind has them, so the same
+ * name in two files says nothing about one talking to the other.
+ */
+const RUNTIME_EVENTS = new Set([
+  'beforeExit', 'close', 'connect', 'connect_error', 'connection', 'data', 'disconnect', 'disconnecting', 'drain',
+  'end', 'error', 'exit', 'finish', 'listening', 'message', 'newListener', 'online', 'pause', 'pipe', 'readable',
+  'removeListener', 'resume', 'SIGHUP', 'SIGINT', 'SIGTERM', 'spawn', 'timeout', 'uncaughtException',
+  'unhandledRejection', 'unpipe', 'warning',
+]);
+
+/**
  * The kinds, fixed: the end a link starts from, the end it reaches, and how keys compare —
  * `path` by URL segments and method, `name` whole, `keys` by segments with prefix writes.
  * A kind whose ends are one role joins its points with each other. `single`: a call is served by
- * one handler, so several candidates are a tie the reader must settle.
+ * one handler, so several candidates are a tie the reader must settle. `local`: names that never
+ * join across files.
  */
 const KINDS = {
   http: { roles: ['call', 'serve'], match: 'path', single: true },
   rpc: { roles: ['call', 'serve'], match: 'name', single: true },
-  event: { roles: ['emit', 'on'], match: 'name' },
+  event: { roles: ['emit', 'on'], match: 'name', local: RUNTIME_EVENTS },
   // database identifiers compare without case on the common engines' defaults
   table: { roles: ['map', 'map'], match: 'name', fold: true },
   state: { roles: ['write', 'read'], match: 'keys' },
@@ -164,22 +177,25 @@ export function link(points, { env = {}, unread = [] } = {}) {
   const spell = speller(points, env);
   const index = new Map(points.map((p, i) => [p, i]));
   const named = explicitTables(points, spell);
-  for (const [kind, { roles: [source, sink], match, fold, single }] of Object.entries(KINDS)) {
+  for (const [kind, { roles: [source, sink], match, fold, single, local }] of Object.entries(KINDS)) {
     // each end with every way its key is spelled; an end that cannot be spelled joins nothing
     const endsOf = (role) => points.filter((p) => p.kind === kind && p.role === role).flatMap((p) => {
       const over = p.entity !== undefined && p.conf !== 'fact' && kind === 'table' ? named.get(p.entity) : null;
       const { texts, why } = over ? { texts: [over.text] } : spell(p);
+      if (texts && local && texts.every((t) => local.has(t))) return [];
       const dynamic = match === 'name' && texts?.some((t) => t.includes(HOLE));
-      if (why || dynamic) {
-        unresolved.push({ point: p, why: why ?? 'dynamic-key' });
-        return [];
-      }
-      const conf = over ? over.conf : p.conf;
-      return texts.map((t) => ({
-        p, conf, method: methodOf(p),
+      const ends = texts?.map((t) => ({
+        p, conf: over ? over.conf : p.conf, method: methodOf(p),
         text: fold ? t.toLowerCase() : t,
         segments: match === 'name' ? null : segmentsOf(t),
       }));
+      // a path of parameters alone reaches every call of its length: its prefix was not found
+      const bare = match === 'path' && ends?.every((e) => e.segments.every((s) => s.startsWith(':')));
+      if (why || dynamic || bare) {
+        unresolved.push({ point: p, why: why ?? (dynamic ? 'dynamic-key' : 'no-literal') });
+        return [];
+      }
+      return ends;
     });
     const starts = endsOf(source);
     const goals = source === sink ? starts : endsOf(sink);
