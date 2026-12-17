@@ -93,10 +93,10 @@ export async function extractFacts(sources, { grammars = null } = {}) {
   const readable = (grammar) => Boolean(grammars && grammar && grammars.has(grammar));
 
   // embedded code is read with the host file's pack, since the host's resolver follows its imports
-  async function readTree(grammar, text, pack, depth) {
+  async function readTree(grammar, text, pack, depth, path) {
     const tree = await grammars.parse(grammar, text);
     const read = readSyntax(tree.rootNode, pack);
-    read.points = pointsOf(tree.rootNode, grammar);
+    read.points = pointsOf(tree.rootNode, grammar, path);
     let embeds = [];
     if (depth < MAX_EMBED_DEPTH) {
       const injections = await grammars.injections?.(grammar);
@@ -111,7 +111,7 @@ export async function extractFacts(sources, { grammars = null } = {}) {
     tree.delete();
     for (const e of embeds) {
       if (e.grammar === grammar || !EMBEDDED_CODE.has(e.grammar) || !readable(e.grammar)) continue;
-      const inner = await readTree(e.grammar, e.text, pack, depth + 1);
+      const inner = await readTree(e.grammar, e.text, pack, depth + 1, path);
       for (const key of Object.keys(read)) if (key !== 'embeds') read[key].push(...inner[key]);
     }
     return read;
@@ -123,7 +123,7 @@ export async function extractFacts(sources, { grammars = null } = {}) {
     const grammar = grammarOf(path);
     const viaTree = readable(grammar);
     const read = viaTree
-      ? await readTree(grammar, text, packOf(lang) ?? {}, 0)
+      ? await readTree(grammar, text, packOf(lang) ?? {}, 0, path)
       : { imports: regexSpecs(lang, text), modules: [], uses: [], tags: [], defs: [], refs: [], binds: [], exports: [] };
     const extractor = viaTree ? 'tree-sitter' : 'regex';
     const unique = (xs) => [...new Set(xs.filter(Boolean))];

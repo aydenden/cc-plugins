@@ -8,20 +8,27 @@
  * - `kind`, `role` the point it makes (link.mjs KINDS)
  * - `match` which sites it takes — the field kinds are capped (MATCH_FIELDS) so a row stays a pattern
  *   rather than a program:
- *   - `site` call | ann (decorator, attribute, annotation) | member (class field or property) | export
- *   - `callee` regex on the callee as written, receiver included (`axios.get`, `router.get`)
+ *   - `site` call | ann (decorator, attribute, annotation) | member (class field or property) |
+ *     export (a name a JS module exports, `default` for its default export)
+ *   - `callee` regex on the callee as written, receiver included (`axios.get`, `router.get`); on an
+ *     export, its name
+ *   - `file` regex on the file's path; its `path` and `verb` groups are what `$file` takes
  *   - `from` rules one of which bound the receiver's name in this file (`const app = express()`)
  *   - `on` class | member — what an annotation sits on
  *   - `within` regex on the enclosing class's name; `type` regex on a member's type name
  * - `take` where the point's pieces are:
- *   - `key` argument index, or the name(s) of a named argument or option; absent for an empty key
+ *   - `key` argument index, or the name(s) of a named argument or option; absent for an empty key;
+ *     `$file` the URL the file's path spells, an `index` file naming its directory
+ *   - `nest` regex on the names of the calls around this one whose first argument is a key it
+ *     sits under (a nested route config)
  *   - `optional` a missing key is an empty one (`@Get()`); `literal` the key must have written
  *     text, not be a bare name — keeps `map.get(k)` out
  *   - `method` a fixed method, `$name` the callee's name, `$verb` the HTTP verb the name carries,
- *     or `opt:<name>|<default>`
+ *     `$file` the `verb` group of the file pattern (any method without one), or `opt:<name>|<default>`
  *   - `id`, `base`, `onto` `$as` the bound name, `$recv` the receiver, `$cls` the class, `$argN` a name passed
  * - `mounted` a prefix reached only through its mounts — a router
- * - `tokens` `aspnet`: route tokens and rooted templates
+ * - `tokens` `aspnet`: route tokens and rooted templates; `sveltekit`: a rest parameter that also
+ *   matches no segment
  * - `conf` inferred when a convention, not the code, supplies the key
  * - role `escape` marks where a kind's keys leave the code (raw SQL, conventional routing): it makes
  *   no link but keeps the kind's coverage from claiming an absence
@@ -68,6 +75,16 @@ export const ROWS = [
   { rule: 'express-router', langs: JS, kind: 'http', role: 'prefix', mounted: true, match: { site: 'call', callee: '^(express\\.)?Router$' }, take: { id: '$as' } },
   { rule: 'express-use', langs: JS, kind: 'http', role: 'mount', match: { site: 'call', callee: '\\.use$', from: EXPRESS }, take: { key: 0, base: '$recv', onto: '$arg1' } },
   { rule: 'express-route', langs: JS, kind: 'http', role: 'serve', match: { site: 'call', callee: `\\.(${VERBS}|all)$`, from: EXPRESS }, take: { key: 0, method: '$name', base: '$recv' } },
+
+  // --- File routes: the file's path is the URL ---
+  { rule: 'next-route', langs: JS, kind: 'http', role: 'serve', match: { site: 'export', callee: `^(${VERBS.toUpperCase()})$`, file: '(^|/)app/(?<path>(.+/)?)route\\.[jt]sx?$' }, take: { key: '$file', method: '$verb' } },
+  { rule: 'next-api', langs: JS, kind: 'http', role: 'serve', match: { site: 'export', callee: '^default$', file: '(^|/)pages/(?<path>api(/.+)?)\\.[jt]sx?$' }, take: { key: '$file', method: '$file' } },
+  { rule: 'nuxt-api', langs: JS, kind: 'http', role: 'serve', match: { site: 'export', callee: '^default$', file: `(^|/)server/(?<path>api(/.+?)?)(\\.(?<verb>${VERBS}))?\\.[jt]s$` }, take: { key: '$file', method: '$file' } },
+  { rule: 'nuxt-route', langs: JS, kind: 'http', role: 'serve', match: { site: 'export', callee: '^default$', file: `(^|/)server/routes/(?<path>.+?)(\\.(?<verb>${VERBS}))?\\.[jt]s$` }, take: { key: '$file', method: '$file' } },
+  { rule: 'sveltekit-server', langs: JS, kind: 'http', role: 'serve', tokens: 'sveltekit', match: { site: 'export', callee: `^(${VERBS.toUpperCase()}|fallback)$`, file: '(^|/)src/routes/(?<path>(.+/)?)\\+server\\.[jt]s$' }, take: { key: '$file', method: '$verb' } },
+
+  { rule: 'react-router-route', langs: JS, kind: 'http', role: 'serve', match: { site: 'call', callee: '^route$', file: '(^|/)app/routes\\.[jt]s$' }, take: { key: 0, literal: true, method: '*', nest: '^(route|prefix)$' } },
+  { rule: 'react-router-index', langs: JS, kind: 'http', role: 'serve', match: { site: 'call', callee: '^index$', file: '(^|/)app/routes\\.[jt]s$' }, take: { method: '*', nest: '^(route|prefix)$' } },
 
   // --- FE HTTP clients ---
   { rule: 'fetch', langs: JS, kind: 'http', role: 'call', match: { site: 'call', callee: '^(fetch|\\$fetch|ofetch|useFetch|useLazyFetch)$' }, take: { key: 0, method: 'opt:method|GET' } },

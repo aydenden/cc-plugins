@@ -165,6 +165,51 @@ test('FastAPI: a router prefix, decorated routes under it, and include_router mo
   ]);
 });
 
+test('Next.js: a route file serves its directory path with the methods it exports; a pages/api file serves any method', needsInstall, async () => {
+  assert.deepEqual(brief(await pointsOf('web/src/app/api/(admin)/users/[id]/route.ts', [
+    'export async function GET(req) {}',
+    'export const POST = handler;',
+    'export function helper() {}',
+  ])), [
+    'http serve GET /api/(admin)/users/[id] @1',
+    'http serve POST /api/(admin)/users/[id] @2',
+  ]);
+  assert.deepEqual(brief(await pointsOf('web/pages/api/users/index.ts', [
+    'export default function handler(req, res) {}',
+  ])), ['http serve * /api/users @1']);
+  assert.equal(await pointsOf('web/pages/about.tsx', ['export default function About() {}']), undefined);
+});
+
+test('Nuxt and SvelteKit: a server file serves its path, Nuxt with the method its name ends in, SvelteKit with the methods it exports', needsInstall, async () => {
+  const one = async (path, lines) => brief(await pointsOf(path, lines));
+  assert.deepEqual(await one('server/api/users/[id].get.ts', ['export default defineEventHandler(() => 1);']), ['http serve GET /api/users/[id] @1']);
+  assert.deepEqual(await one('web/server/routes/health.ts', ['export default defineEventHandler(() => 1);']), ['http serve * /health @1']);
+  assert.deepEqual(await one('server/api/index.post.js', ['export default defineEventHandler(() => 1);']), ['http serve POST /api @1']);
+  // a SvelteKit rest parameter also matches no segment at all
+  assert.deepEqual(await one('src/routes/api/(app)/[...rest]/+server.ts', [
+    'export const GET = () => new Response();',
+    'export async function fallback() {}',
+  ]), ['http serve GET /api/(app)/[[...rest]] @1', 'http serve * /api/(app)/[[...rest]] @2']);
+});
+
+test('React Router: a route config serves each route path, nested ones under the paths of the routes and prefixes around them', needsInstall, async () => {
+  const ps = await pointsOf('app/routes.ts', [
+    'export default [',
+    '  index("routes/home.tsx"),',
+    '  route("products/:pid", "routes/product.tsx"),',
+    '  ...prefix("admin", [route("users/:id", "routes/user.tsx", [index("routes/u.tsx")]), layout("routes/l.tsx", [route("x", "y.tsx")])]),',
+    '];',
+  ]);
+  assert.deepEqual(brief(ps), [
+    'http serve * @2',
+    'http serve * products/:pid @3',
+    'http serve * admin/users/:id @4',
+    'http serve * admin/users/:id @4',
+    'http serve * admin/x @4',
+  ]);
+  assert.equal(await pointsOf('src/lib/routes.ts', ['route("a", "b");', 'router.route("/c");']).then((p) => p && brief(p)), undefined);
+});
+
 test('Express: an app or router is a prefix, a handler route serves under it, `use` mounts a router', needsInstall, async () => {
   const ps = await pointsOf('srv/app.js', [
     'const app = express();',

@@ -205,7 +205,23 @@ function callSite(c, T, family, consts) {
     list = c.childForFieldName('arguments');
   }
   if (!who) return null;
-  return { site: 'call', ...who, ...argsOf(list, T, consts), line: line(c), as: boundName(c), cls: enclosing(c, T) };
+  return { site: 'call', ...who, ...argsOf(list, T, consts), line: line(c), as: boundName(c), cls: enclosing(c, T), outer: () => outerCalls(c, T, family, consts) };
+}
+
+/**
+ * The calls a call is passed into, however deep in their arguments, innermost first — the routes
+ * a nested route config entry sits under. Read only when a row asks.
+ */
+function outerCalls(c, T, family, consts) {
+  const out = [];
+  for (let p = c.parent; p; p = p.parent) {
+    if (!T.calls.includes(p.type) || p.childForFieldName('arguments') === null) continue;
+    const list = p.childForFieldName('arguments');
+    if (c.startIndex < list.startIndex) continue; // inside the callee, not an argument
+    const who = family === 'java' ? { name: p.childForFieldName('name').text } : calleeOf(p.childForFieldName('function'), family);
+    if (who) out.push({ name: who.name, ...argsOf(list, T, consts) });
+  }
+  return out;
 }
 
 /** What an annotation sits on: the class it marks, or the member and the class around it. */
@@ -266,6 +282,27 @@ function memberSite(m, T, family, consts) {
   return { site: 'member', name: m.childForFieldName('name')?.text, recv: '', args: [], named: {}, line: line(m), cls, type: typeName, typeArgs };
 }
 
+/** The names a JS module exports at its top level — `default` for its default export. */
+function exportSites(root) {
+  const sites = [];
+  const add = (name, n) => name && sites.push({ site: 'export', name, recv: '', args: [], named: {}, line: line(n) });
+  for (const e of root.namedChildren) {
+    if (e.type !== 'export_statement') continue;
+    if (e.children.some((c) => c.type === 'default')) {
+      add('default', e);
+      continue;
+    }
+    const d = e.childForFieldName('declaration');
+    if (d?.type === 'lexical_declaration' || d?.type === 'variable_declaration') {
+      for (const v of d.namedChildren) if (v.type === 'variable_declarator') add(v.childForFieldName('name')?.text, v);
+    } else if (d) add(d.childForFieldName('name')?.text, d);
+    for (const s of e.namedChildren.find((c) => c.type === 'export_clause')?.namedChildren ?? []) {
+      add((s.childForFieldName('alias') ?? s.childForFieldName('name'))?.text, s);
+    }
+  }
+  return sites;
+}
+
 /** String constants a file names its keys with: `const BASE = '/api'`. */
 function constsOf(root, T) {
   const consts = new Map();
@@ -285,7 +322,7 @@ function sitesOf(root, family) {
   const T = SYNTAX[family];
   const consts = constsOf(root, T);
   const read = (types, fn) => (types?.length ? root.descendantsOfType(types).map((n) => fn(n, T, family, consts)) : []);
-  return [...read(T.calls, callSite), ...read(T.anns, annSite), ...read(T.members, memberSite)]
+  return [...read(T.calls, callSite), ...read(T.anns, annSite), ...read(T.members, memberSite), ...(family === 'js' ? exportSites(root) : [])]
     .filter(Boolean).sort((a, b) => a.line - b.line);
 }
 
@@ -328,9 +365,9 @@ function methodOf(s, how) {
   }
   // the verb a route annotation is named after: `HttpGet`, `GetMapping`, `Get`, `get`
   if (how === '$verb') {
-    const verb = /^(?:Http|Map)?(get|post|put|patch|delete|head|options|all)(?:Mapping)?$/i.exec(s.name)?.[1];
+    const verb = /^(?:Http|Map)?(get|post|put|patch|delete|head|options|all|fallback)(?:Mapping)?$/i.exec(s.name)?.[1];
     if (!verb) return undefined;
-    return verb.toLowerCase() === 'all' ? '*' : verb.toUpperCase();
+    return /^(all|fallback)$/i.test(verb) ? '*' : verb.toUpperCase();
   }
   return how;
 }
@@ -354,9 +391,10 @@ const re = (src) => {
   return compiled.get(src);
 };
 
-function matches(row, s, boundBy) {
+function matches(row, s, boundBy, path) {
   const m = row.match;
   if (m.site !== s.site) return false;
+  if (m.file && !re(m.file).test(path)) return false;
   if (m.callee && !re(m.callee).test(callee(s))) return false;
   if (m.from && !m.from.includes(boundBy.get(s.recv))) return false;
   if (m.on && m.on !== s.on) return false;
@@ -365,18 +403,40 @@ function matches(row, s, boundBy) {
   return true;
 }
 
+/**
+ * A file route's URL and method, from the `path` and `verb` groups of the row's `file` pattern:
+ * an `index` file names its directory.
+ */
+function fileRoute(row, path) {
+  const g = re(row.match.file).exec(path)?.groups ?? {};
+  const url = `/${g.path ?? ''}`.replace(/\/index$/, '').replace(/\/$/, '');
+  return { parts: [lit(url)], method: g.verb?.toUpperCase() };
+}
+
+/** A key joined under the first-argument keys of the calls around it that `nest` names. */
+function nested(parts, s, nest) {
+  const chain = s.outer().filter((o) => re(nest).test(o.name)).map((o) => first(o.args[0])?.parts).filter((p) => p?.length);
+  const keys = [...chain.reverse(), ...(parts.length ? [parts] : [])];
+  return keys.flatMap((k, i) => (i ? [lit('/'), ...k] : k));
+}
+
 /** The point a row makes of a site, or null when the site lacks what the row takes. */
-function pointOf(row, s) {
+function pointOf(row, s, path) {
   const t = row.take;
   let parts = row.role === 'escape' ? [lit(s.name)] : [];
-  if (t.key !== undefined) {
+  const route = t.key === '$file' ? fileRoute(row, path) : null;
+  if (route) parts = route.parts;
+  else if (t.key !== undefined) {
     const found = first(argOf(s, t.key))?.parts;
     if (!found && !t.optional) return null;
     if (found && t.literal && !found.some((p) => 'lit' in p)) return null;
     parts = found ?? [];
   }
+  if (t.nest) parts = nested(parts, s, t.nest);
   if (row.tokens === 'aspnet') parts = aspnetTokens(parts, s);
-  const method = methodOf(s, t.method);
+  // a SvelteKit rest parameter matches zero segments too: the optional catch-all's spelling
+  if (row.tokens === 'sveltekit') parts = parts.map((p) => ('lit' in p ? lit(p.lit.replace(/(^|\/)\[(\.\.\.[^\]]+)\](?=\/|$)/g, '$1[[$2]]')) : p));
+  const method = t.method === '$file' ? route?.method ?? '*' : methodOf(s, t.method);
   const names = { id: nameOf(s, t.id), base: nameOf(s, t.base), onto: nameOf(s, t.onto) };
   if (t.onto && !names.onto) return null;
   // an ASP.NET action template starting at the root ignores the controller's route
@@ -393,17 +453,18 @@ function pointOf(row, s) {
  * Read a file's integration points.
  * @param {import('web-tree-sitter').Node} root
  * @param {string} grammar
+ * @param {string} path the file's path in the repository, which a file route reads its URL from
  * @returns {Array<Omit<import('./link.mjs').Point, 'file'>>}
  */
-export function pointsOf(root, grammar) {
+export function pointsOf(root, grammar, path) {
   const family = FAMILIES[grammar];
   if (!family) return [];
   const rows = ROWS.filter((r) => r.langs.includes(family));
   const sites = sitesOf(root, family);
   const first = (s, boundBy, usable) => {
     for (const row of rows) {
-      if (!usable(row) || !matches(row, s, boundBy)) continue;
-      const p = pointOf(row, s);
+      if (!usable(row) || !matches(row, s, boundBy, path)) continue;
+      const p = pointOf(row, s, path);
       if (p) return { row, p };
     }
     return null;
