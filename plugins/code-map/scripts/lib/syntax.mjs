@@ -369,6 +369,34 @@ function notHead(n, t, heads) {
   if (span) heads.spans.push(span.startIndex, span.endIndex);
 }
 
+/**
+ * What joins the parts of a C# partial type: the compiler merges the declarations of one name and
+ * type parameter count in one namespace, and a member one part declares is used from the others.
+ * @returns {{partial: true, arity: number, members: string[]}|null} null when the type is not partial
+ */
+function partialOf(n) {
+  const kids = n.namedChildren;
+  if (!kids.some((c) => c.type === 'modifier' && c.text === 'partial')) return null;
+  const params = kids.find((c) => c.type === 'type_parameter_list');
+  const members = [];
+  for (const m of n.childForFieldName('body')?.namedChildren ?? []) {
+    const name = m.childForFieldName('name');
+    if (name) {
+      members.push(name.text);
+      continue;
+    }
+    // `int a, b;` and `event Action A;` name their members in declarators
+    for (const decl of m.namedChildren.filter((c) => c.type === 'variable_declaration')) {
+      for (const d of decl.namedChildren) if (d.type === 'variable_declarator') members.push(d.childForFieldName('name')?.text);
+    }
+  }
+  return {
+    partial: true,
+    arity: params ? params.namedChildren.filter((c) => c.type === 'type_parameter').length : 0,
+    members: [...new Set(members.filter(Boolean))],
+  };
+}
+
 /** The names outside every collected span; names and spans are flat [start, value, …] lists. */
 function sweepHeads({ names, spans }) {
   const cuts = [];
@@ -474,7 +502,8 @@ function visit(n, t, k, top, out, { pack, raw, sep, asPath, heads }) {
     const name = usedOnly ? null : lastSegment(defName(n));
     if (name) heads?.spans.push(name.startIndex, name.endIndex);
     if (name && name.text.length < 200) {
-      out.defs.push({ name: name.text, kind: k & K.TYPE_DEF ? 'type' : 'function' });
+      const part = heads && k & K.TYPE_DEF ? partialOf(n) : null;
+      out.defs.push({ name: name.text, kind: k & K.TYPE_DEF ? 'type' : 'function', ...part });
       if (top && isPublic(n)) out.exports.push({ name: name.text });
     }
   } else if (top && k & K.VAR_DECL) {

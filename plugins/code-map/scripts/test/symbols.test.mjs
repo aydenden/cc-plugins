@@ -127,6 +127,23 @@ test('a C# type name two usings both bring in links each, marked ambiguous; part
   ]);
 });
 
+test('a part of a C# partial type links to another part of it whose members it uses; same name in another namespace or arity is another type', () => {
+  const part = (path, ns, arity, members, refs) => ({
+    ...cs(path, { modules: [ns], refs, typeRefs: [] }),
+    defs: [{ name: 'Repo', kind: 'type', partial: true, arity, members }, ...members.map((name) => ({ name, kind: 'function' }))],
+  });
+  const g = buildGraph({ facts: [
+    part('Core/Repo.cs', 'Acme.Core', 0, ['Save', '_db'], ['Find', '_db', 'Save']),
+    part('Core/Repo.Query.cs', 'Acme.Core', 0, ['Find'], ['_db', 'Find']),
+    part('Core/Repo.Typed.cs', 'Acme.Core', 1, ['Get'], ['Save', 'Find']),
+    part('Other/Repo.cs', 'Acme.Other', 0, ['Load'], ['Save', 'Find']),
+  ], extractors: {} }, makeContext(['Core/Repo.cs', 'Core/Repo.Query.cs', 'Core/Repo.Typed.cs', 'Other/Repo.cs']));
+  assert.deepEqual(g.edges.map((x) => `${x.from} → ${x.to} ${x.kind}`).sort(), [
+    'Core/Repo.Query.cs → Core/Repo.cs partial',
+    'Core/Repo.cs → Core/Repo.Query.cs partial',
+  ]);
+});
+
 test('a C# namespace no file declares reaches nothing through its parent, unless it names a type of it', () => {
   assert.deepEqual(edgesOf([
     cs('Server/Program.cs', { modules: ['Acme.Server'], types: ['Program'] }),
@@ -233,6 +250,24 @@ test('C# type references leave out member names, namespace pieces and the names 
   for (const name of ['IPlayer', 'Track', 'Video', 'Helpers', 'Clip', 'item']) assert.ok(f.typeRefs.includes(name), name);
   for (const name of ['Acme', 'Extensions', 'Media', 'Audio', 'Player', 'Play', 'Run']) assert.ok(!f.typeRefs.includes(name), name);
   for (const name of ['Audio', 'Run', 'Extensions']) assert.ok(f.refs.includes(name), `refs keep ${name}`);
+});
+
+test('a C# partial type carries its type parameter count and the members this part declares', needsInstall, async () => {
+  const f = await factOf('Core/Repo.Query.cs', [
+    'namespace Acme.Core;',
+    'public sealed partial class Repo<TKey, TItem> {',
+    '  private readonly Store _store, _cache;',
+    '  public int Count { get; }',
+    '  public TItem Find(TKey k) => _store.Get(k);',
+    '  public event Action Changed;',
+    '}',
+    'public class Plain { }',
+  ]);
+  const repo = f.defs.find((d) => d.name === 'Repo');
+  assert.deepEqual({ ...repo, members: [...repo.members].sort() }, {
+    name: 'Repo', kind: 'type', partial: true, arity: 2, members: ['Changed', 'Count', 'Find', '_cache', '_store'],
+  });
+  assert.deepEqual(f.defs.find((d) => d.name === 'Plain'), { name: 'Plain', kind: 'type' });
 });
 
 test('a C# using statement disposes a resource: the strings in its block import nothing', needsInstall, async () => {

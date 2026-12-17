@@ -551,6 +551,35 @@ function typeTargets(reached, around, names, { types, spaces, modules, sep }) {
   return { targets, ambiguous };
 }
 
+/**
+ * Links between the parts of one partial type: the compiler merges declarations of one name and
+ * type parameter count in one namespace, so a member one part declares is used from another. A
+ * part links to another when it mentions a member only that one declares; the match is by name.
+ * @param {import('./facts.mjs').Fact[]} facts
+ * @param {Map<string, string>} spaces file → its namespaces, joined
+ * @returns {Array<[string, string]>} from, to
+ */
+function partialLinks(facts, spaces) {
+  const groups = new Map();
+  for (const f of facts) {
+    for (const d of f.defs ?? []) {
+      if (!d.partial) continue;
+      const key = `${spaces.get(f.path)}\0${d.name}\0${d.arity}`;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push({ file: f.path, members: new Set(d.members), refs: new Set(f.refs) });
+    }
+  }
+  const out = [];
+  for (const parts of groups.values()) {
+    for (const a of parts) {
+      for (const b of parts) {
+        if (a.file !== b.file && [...b.members].some((m) => a.refs.has(m) && !a.members.has(m))) out.push([a.file, b.file]);
+      }
+    }
+  }
+  return out;
+}
+
 // <user-list> renders UserList, so case and dashes do not tell tags apart
 const tagKey = (tag) => tag.toLowerCase().replace(/[-_]/g, '');
 
@@ -605,7 +634,8 @@ function templateTargets(from, tag, index, imported) {
  * component tag to the file that defines it where no import already joins the two.
  * @param {{facts: import('./facts.mjs').Fact[], extractors: Record<string, string>}} extraction from extractFacts()
  * @param {ReturnType<typeof makeContext>} ctx
- * @returns {{files: string[], edges: Array<{from: string, to: string, kind: 'import'|'template'}>, externals: Record<string, string[]>, langs: Record<string, number>, extractors: Record<string, string>}}
+ * @returns {{files: string[], edges: Array<{from: string, to: string, kind: 'import'|'template'|'partial', ambiguous?: true, via?: string[]}>, externals: Record<string, string[]>, langs: Record<string, number>, extractors: Record<string, string>}}
+ *   `partial` joins parts of one C# partial type; `ambiguous` marks a C# type name two usings both bring in
  */
 export function buildGraph({ facts, extractors }, ctx) {
   const edges = new Map();
@@ -666,6 +696,7 @@ export function buildGraph({ facts, extractors }, ctx) {
       }
     }
   }
+  for (const [from, to] of partialLinks(facts, spaces)) add(from, to, 'partial');
   for (const { path: from, lang, uses = [], binds = {} } of facts) {
     if (!uses.length) continue;
     const imported = new Set(targetsOf.get(from));

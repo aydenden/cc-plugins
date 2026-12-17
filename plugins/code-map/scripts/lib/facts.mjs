@@ -55,7 +55,9 @@ function injectionMatches(query, root) {
  * @property {string[]} modules module, namespace or package names the file declares
  * @property {string[]} uses tag names of the components its templates render, unique, in source order
  * @property {string[]} tags tag names by which templates render the components this file defines
- * @property {Array<{name: string, kind: string}>} defs names the file declares; kind is type, function or var
+ * @property {Array<{name: string, kind: string, partial?: true, arity?: number, members?: string[]}>} defs names
+ *   the file declares; kind is type, function or var. A C# partial type adds its type parameter
+ *   count and the members this part declares
  * @property {string[]} refs names the file's code mentions outside strings and comments, unique
  * @property {string[]} [typeRefs] of the refs, those where a type can stand, unique; only for a
  *   language whose namespace imports are narrowed to types (syntax.mjs SyntaxFacts)
