@@ -15,11 +15,13 @@
  *     export, its name
  *   - `file` regex on the file's path; its `path` and `verb` groups are what `$file` takes
  *   - `from` rules one of which bound the receiver's name in this file (`const app = express()`)
- *   - `on` class | member — what an annotation sits on
+ *   - `on` class | member — what an annotation sits on; method | field — what a member is (a C#
+ *     method only when public)
  *   - `within` regex on the enclosing class's name; `type` regex on a member's type name
  * - `take` where the point's pieces are:
  *   - `key` argument index, or the name(s) of a named argument or option; absent for an empty key;
- *     `$file` the URL the file's path spells, an `index` file naming its directory
+ *     `$file` the URL the file's path spells, an `index` file naming its directory; any other
+ *     `$`-text spells the key from the site's names `$name`, `$cls`, `$fn` (`$cls.$name`)
  *   - `nest` regex on the names of the calls around this one whose first argument is a key it
  *     sits under (a nested route config)
  *   - `optional` a missing key is an empty one (`@Get()`); `literal` the key must have written
@@ -102,6 +104,14 @@ export const ROWS = [
   { rule: 'openapi-fetch-call', langs: JS, kind: 'http', role: 'call', match: { site: 'call', callee: `^[\\w$.]+\\.(${VERBS.toUpperCase()}|TRACE)$` }, take: { key: 0, method: '$name', base: '$recv', literal: true } },
   { rule: 'openapi-generator-path', langs: JS, kind: 'http', role: 'call', conf: 'inferred', match: { site: 'var', callee: '^localVarPath$' }, take: { key: 0, literal: true } },
   { rule: 'nswag-url', langs: JS, kind: 'http', role: 'call', conf: 'inferred', match: { site: 'var', callee: '^url_$' }, take: { key: 0, literal: true, tail: true } },
+
+  // --- Events and hubs: the name is the key ---
+  { rule: 'event-emit', langs: [...JS, ...PY], kind: 'event', role: 'emit', match: { site: 'call', callee: '\\.emit$' }, take: { key: 0, literal: true } },
+  { rule: 'event-on', langs: JS, kind: 'event', role: 'on', match: { site: 'call', callee: '\\.(on|once)$' }, take: { key: 0, literal: true } },
+  { rule: 'event-on-decorator', langs: PY, kind: 'event', role: 'on', match: { site: 'ann', callee: '\\.on$' }, take: { key: 0, literal: true } },
+  { rule: 'signalr-invoke', langs: JS, kind: 'rpc', role: 'call', match: { site: 'call', callee: '\\.invoke$' }, take: { key: 0, literal: true } },
+  { rule: 'signalr-hub-method', langs: CS, kind: 'rpc', role: 'serve', conf: 'inferred', match: { site: 'member', on: 'method', within: 'Hub$' }, take: { key: '$name' } },
+  { rule: 'signalr-send', langs: CS, kind: 'event', role: 'emit', match: { site: 'call', callee: '(^|\\.)Clients\\..+\\.SendAsync$' }, take: { key: 0, literal: true } },
 
   // --- FE HTTP clients ---
   { rule: 'fetch', langs: JS, kind: 'http', role: 'call', match: { site: 'call', callee: '^(fetch|\\$fetch|ofetch|useFetch|useLazyFetch)$' }, take: { key: 0, method: 'opt:method|GET' } },

@@ -256,6 +256,39 @@ test('generated clients: openapi-fetch calls by upper-case method under its clie
   ]);
 });
 
+test('events and hub calls: an emitted name and a listened one; a SignalR client invokes a public hub method by name, the hub sends to its clients', needsInstall, async () => {
+  assert.deepEqual(brief(await pointsOf('web/chat.ts', [
+    "socket.emit('chat:message', { text });",
+    "socket.on('chat:message', (m) => {});",
+    "button.addEventListener('click', f);",
+    'connection.on("ReceiveMessage", (u, m) => {});',
+    'await connection.invoke("SendMessage", user, msg);',
+    'socket.emit(eventName);',
+  ])), [
+    'event emit chat:message @1',
+    'event on chat:message @2',
+    'event on ReceiveMessage @4',
+    'rpc call SendMessage @5',
+  ]);
+  assert.deepEqual(brief(await pointsOf('Hubs/ChatHub.cs', [
+    'public class ChatHub : Hub {',
+    '  public async Task SendMessage(string user, string message) {',
+    '    await Clients.All.SendAsync("ReceiveMessage", user, message);',
+    '  }',
+    '  private void Helper() {}',
+    '  public string Name { get; set; }',
+    '}',
+  ])), [
+    'rpc serve SendMessage inferred @2',
+    'event emit ReceiveMessage @3',
+  ]);
+  assert.deepEqual(brief(await pointsOf('srv/events.py', [
+    'sio.emit("joined", data)',
+    '@sio.on("join")',
+    'def join(sid, data): ...',
+  ])), ['event emit joined @1', 'event on join @2']);
+});
+
 test('Express: an app or router is a prefix, a handler route serves under it, `use` mounts a router', needsInstall, async () => {
   const ps = await pointsOf('srv/app.js', [
     'const app = express();',

@@ -45,7 +45,7 @@ const SYNTAX = {
     concat: 'binary_expression', names: ['identifier', 'member_access_expression'],
     arrays: [], objects: [], fns: ['lambda_expression'],
     classes: ['class_declaration', 'record_declaration', 'struct_declaration'], calls: ['invocation_expression'], anns: ['attribute'],
-    members: ['property_declaration'],
+    members: ['property_declaration', 'method_declaration'],
   },
   java: {
     strings: ['string_literal'], subst: [], content: ['string_fragment', 'escape_sequence'],
@@ -278,14 +278,19 @@ function memberSite(m, T, family, consts) {
     const left = m.childForFieldName('left');
     const right = m.childForFieldName('right');
     if (left?.type !== 'identifier' || !right) return null;
-    return { site: 'member', name: left.text, recv: '', args: [argOfNode(right, T, consts)], named: {}, line: line(m), cls };
+    return { site: 'member', on: 'field', name: left.text, recv: '', args: [argOfNode(right, T, consts)], named: {}, line: line(m), cls };
+  }
+  if (m.type === 'method_declaration') {
+    // what other code can reach: a C# method is private unless it says otherwise
+    if (!m.children.some((c) => c.type === 'modifier' && c.text === 'public')) return null;
+    return { site: 'member', on: 'method', name: m.childForFieldName('name')?.text, recv: '', args: [], named: {}, line: line(m), cls };
   }
   const type = m.childForFieldName('type');
   const typeName = type?.type === 'generic_name' ? type.namedChildren[0].text : lastName(type?.text ?? '');
   const typeArgs = type?.type === 'generic_name'
     ? (type.namedChildren.find((c) => c.type === 'type_argument_list')?.namedChildren ?? []).map((c) => lastName(c.text))
     : [];
-  return { site: 'member', name: m.childForFieldName('name')?.text, recv: '', args: [], named: {}, line: line(m), cls, type: typeName, typeArgs };
+  return { site: 'member', on: 'field', name: m.childForFieldName('name')?.text, recv: '', args: [], named: {}, line: line(m), cls, type: typeName, typeArgs };
 }
 
 /** The names a JS module exports at its top level — `default` for its default export. */
@@ -463,7 +468,12 @@ function pointOf(row, s, path) {
   if (t.in && !ret) return null;
   const from = ret ? { ...s, args: [ret], named: {} } : s;
   if (route) parts = route.parts;
-  else if (t.key !== undefined) {
+  else if (typeof t.key === 'string' && t.key.startsWith('$')) {
+    // a key spelled from the site's own names: `$name`, `$cls.$name`
+    const text = t.key.replace(/\$(name|cls|fn)/g, (_, k) => s[k] ?? '');
+    if (!text) return null;
+    parts = [lit(text)];
+  } else if (t.key !== undefined) {
     const found = first(argOf(from, t.key))?.parts;
     if (!found && !t.optional) return null;
     if (found && t.literal && !found.some((p) => 'lit' in p)) return null;
