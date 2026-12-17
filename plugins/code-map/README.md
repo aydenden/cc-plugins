@@ -1,6 +1,6 @@
 # code-map
 
-코드 분석 스킬 하나. tree-sitter 로 결정적으로 뽑은 import·선언·참조 그래프 위에 Claude 가 의미 단위 그룹을 붙이고, 질문에 맞는 렌즈 하나(구조도·변경 겹쳐 보기·영향 범위·상태 흐름 검사)를 Mermaid 로 그린다. 결과는 text·json 으로도 내고, 어느 명령·커밋·그래프에서 나왔는지 출처 머리줄을 단다. 상태 흐름은 XState v5 머신을 Java 없이 node BFS 로 끝까지 돌려 규칙별 최단 반례와 statechart 를 낸다. 내용이 그대로인 파일은 다시 파싱하지 않는다. PR 변경은 git 또는 gh(REST, 최대 3000파일)로 읽는다. 캐시는 `~/.claude/code-map/cache` 에 두고 기본 2G(`CODE_MAP_CACHE_MAX`)를 넘으면 오래 안 쓴 저장소부터 지운다. 의존 패키지 3개(web-tree-sitter·tree-sitter-wasm·xstate)는 플러그인 설치 때 자동으로 깔리고, 문법이 없으면 정규식 추출로 내려간다.
+코드 분석 스킬 하나. tree-sitter 로 결정적으로 뽑은 import·선언·참조 그래프 위에 Claude 가 의미 단위 그룹을 붙이고, 질문에 맞는 렌즈 하나(구조도·변경 겹쳐 보기·영향 범위·상태 흐름 검사)를 Mermaid 로 그린다. 모든 렌즈가 같은 그래프 필터(경로·언어·제외·초점·폴더 접기)를 거치고, 재수출 전용 barrel 파일은 정의 파일까지 건너뛸 수 있다. 결과는 text·json 으로도 내고, 어느 명령·커밋·그래프에서 나왔는지 출처 머리줄을 단다. 상태 흐름은 XState v5 머신을 Java 없이 node BFS 로 끝까지 돌려 규칙별 최단 반례와 statechart 를 낸다. 내용이 그대로인 파일은 다시 파싱하지 않는다. PR 변경은 git 또는 gh(REST, 최대 3000파일)로 읽는다. 캐시는 `~/.claude/code-map/cache` 에 두고 기본 2G(`CODE_MAP_CACHE_MAX`)를 넘으면 오래 안 쓴 저장소부터 지운다. 의존 패키지 3개(web-tree-sitter·tree-sitter-wasm·xstate)는 플러그인 설치 때 자동으로 깔리고, 문법이 없으면 정규식 추출로 내려간다.
 
 ## 설치
 
@@ -30,6 +30,8 @@
 
 map·focus·path·hubs 는 `--format mermaid|text|json` 과 `--out FILE` 을 받는다. text 는 공통 폴더를 뗀 경로 목록, json 은 전체 경로다. 모든 결과에 출처 머리줄 `code-map@<판> <명령> <인자> | HEAD <커밋>(dirty) | graph <추출 시각> | at <실행 시각>` 이 붙는다 — Mermaid 는 선언 다음 줄 `%%` 주석, text·`report.txt` 는 첫 줄 `#`, json 은 `provenance`. 그림을 근거로 쓰는 후속 작업이 "지금 코드에서 실제로 돌린 결과인가"를 기계적으로 판정할 수 있게 한다.
 
+map·focus·path·hubs 는 같은 그래프 필터를 받는다: `--prefix`·`--lang`·`--exclude`·`--focus`(+`--focus-depth`)·`--reaches`·`--fold-barrels`, focus --file 과 hubs 는 `--collapse N|RE` 도. 뜻은 `scripts/lib/query.mjs` 한 곳에서 정해지므로 명령마다 다르지 않다.
+
 CLI 는 직접 돌릴 수도 있다: `node scripts/code-map.mjs --help`, 명령별 옵션은 `node scripts/code-map.mjs <명령> --help`.
 
 ## 설계 판단
@@ -37,7 +39,8 @@ CLI 는 직접 돌릴 수도 있다: `node scripts/code-map.mjs --help`, 명령�
 - **사실은 스크립트, 의미는 모델.** import 엣지·선언·변경 파일·상태 공간은 매번 같은 답이 나와야 하므로 스크립트가 뽑는다. 무엇을 한 상자로 묶을지와 이름은 Claude 가 `model.json` 에 쓴다. [atlas](https://github.com/papapitufo/atlas) 와 같은 분리다.
 - **tree-sitter 하나, 언어별 쿼리 파일 없이.** 언어마다 `.scm` 쿼리를 관리하지 않는다. 노드 이름 관례(`import_statement`, `*_declaration` …)와 작은 예외 표로 읽고, 템플릿 속 스크립트는 문법에 동봉된 `injections.scm` 대로 다시 파싱한다. Angular·Vue·Svelte·Astro·Razor 도 공식 컴파일러가 아니라 같은 문법 패키지로 읽는다. 문법이 없으면 정규식으로 내려가고, 언어마다 어느 쪽이 읽었는지 `graph.json` 의 `extractors` 에 남긴다. 놓치는 것은 `references/model-schema.md` 의 표로 밝힌다.
 - **의존은 자동 설치로, 버전은 고정.** 번들을 커밋하지 않는다. `package.json` + lockfile v3 로 세 패키지를 정확한 버전에 묶고, 테스트가 그 규칙을 지킨다. tree-sitter-wasm 은 `index.js` 를 import 하지 않고 `.wasm`·`.scm` 만 경로로 읽는다. 판을 올릴 때는 `npm audit signatures` 와 `gh attestation verify` 를 돌린다.
-- **한 번에 렌즈 하나.** 코드 그래프를 에이전트에 줬을 때의 이득은 위치 찾기와 토큰 절감에 몰려 있고, 그래프를 통째로 붙이거나 그림만 주면 오히려 나빠졌다(RepoGraph 2-hop 평탄화, SeeRepo 이미지 단독). 그래서 그림을 작게(화살표 25개 이하 경고) 질문 하나에 맞춘다.
+- **한 번에 렌즈 하나.** 코드 그래프를 에이전트에 줬을 때의 이득은 위치 찾기와 토큰 절감에 몰려 있고, 그래프를 통째로 붙이거나 그림만 주면 오히려 나빠졌다(RepoGraph 2-hop 평탄화, SeeRepo 이미지 단독). 그래서 그림을 작게(화살표 25개 이하 경고) 질문 하나에 맞춘다. 넘치면 여러 장을 자동으로 그리지 않고, 가장 바쁜 상자마다 그 상자와 이웃만 그리는 다음 장 명령을 제안한다.
+- **필터는 dependency-cruiser 이름으로, barrel 은 이름 단위로.** `--focus`·`--reaches`·`--collapse` 는 dependency-cruiser CLI 의 뜻을 따른다(단 `--focus` 는 가장 바깥 고리끼리의 화살표를 뺀다 — 초점이 어떻게 이어지는지를 보이는 장이어야 화살표가 준다). barrel 은 eslint-plugin-barrel-files 규칙(export 수 > 선언 수 && > 3)으로 판정하고, 접을 때는 knip 처럼 들여온 이름마다 재수출 사슬을 정의 파일까지 따라간다. 파일 단위로만 접으면 barrel 이 내보내는 모든 파일로 화살표가 부풀기 때문이다. 이름을 따라가지 못하면 그때만 파일 전부로 본다.
 - **TLC 대신 node BFS, 의미론은 XState.** `/pstack:statechart` 는 TLA+ 를 TLC(Java)로 검사한다. 여기서는 이벤트 하나가 하는 일(중첩·병렬·`always`·`raise`·가드)을 XState v5 의 순수 전이 함수에 맡기고, 상태 `{value, context}` 를 canonical JSON 해시와 부모 맵으로 BFS 탐색해 같은 보장(규칙별 최단 반례)을 낸다. `xstate/graph` 는 불변식 검사가 없어 쓰지 않는다. 기본 50,000 상태에서 멈추고, 그보다 큰 모델은 FizzBee(Go, Java 불필요)로 옮긴다.
 - **다시 읽지 않는다.** 파일별 사실을 git blob id 로 캐시하고, 수정되지 않은 tracked 파일은 읽지도 않는다. 파싱은 파일 100개당 worker thread 하나로 나눈다. 측정한 10개 저장소에서 콜드 추출이 0.1.0 의 17~35%, 내용이 그대로일 때 3~16% 시간에 끝났다(작은 저장소 tauri 는 콜드 85%).
 - **`gh pr view --json files` 를 쓰지 않는다.** GraphQL `files(first: 100)` 고정이라 100개에서 잘린다. REST `pulls/N/files` 를 페이지로 받는다(최대 3000). 로컬 clone 이면 `git diff` 가 한도가 없어 먼저 쓴다.
@@ -57,4 +60,4 @@ cd plugins/code-map && npm ci --ignore-scripts   # 로컬에서는 자동 설치
 node --test "plugins/code-map/scripts/test/*.test.mjs"
 ```
 
-결정 로직(`scripts/lib/` 의 graph·syntax·facts·fact-cache·packs·resolve·model·render·emit·check·changes·focus·cache-policy)은 파일시스템을 만지지 않는다. I/O 는 `scripts/code-map.mjs` 와 어댑터(`cache.mjs`·`grammars.mjs`·`machine.mjs`·`fact-pool.mjs`·`fact-worker.mjs`)가 맡는다. 라이브러리는 어댑터에서만 import 한다.
+결정 로직(`scripts/lib/` 의 graph·syntax·facts·fact-cache·packs·resolve·model·render·emit·query·check·changes·focus·cache-policy)은 파일시스템을 만지지 않는다. I/O 는 `scripts/code-map.mjs` 와 어댑터(`cache.mjs`·`grammars.mjs`·`machine.mjs`·`fact-pool.mjs`·`fact-worker.mjs`)가 맡는다. 라이브러리는 어댑터에서만 import 한다.

@@ -60,7 +60,7 @@ extract 가 알려 준 경로에 `model.json` 이 없으면 쓴다. 스키마와
 - `unplaced` 가 0 이다.
 - 화살표가 의도한 이야기(web → server → db)를 말한다.
 - 모든 상자와 연결된 상자는 쪼개거나 quiet 로 둔다. 아무것과도 연결되지 않은 상자는 합치거나 link 를 단다.
-- 화살표가 25개를 넘으면(경고가 뜬다) 접는다.
+- 화살표가 25개를 넘으면(경고가 뜬다) 접는다. 접어도 많으면 stderr 에 화살표가 가장 많은 상자마다 그 상자와 이웃만 그리는 `map --focus '…'` 명령이 나온다 — 한 번에 그림 한 장 원칙대로, 필요한 장만 골라 돌린다.
 
 ## 3. 렌즈 실행
 
@@ -83,6 +83,15 @@ node "$CM" focus --symbol chargeCard                        # 선언 파일 + �
 node "$CM" path --from src/web/app.ts --to src/db/pool.ts   # 엣지 방향을 따라 가장 짧은 사슬(없으면 반대 방향)
 node "$CM" hubs --top 10                                    # 가장 많이 의존받는(in)·의존하는(out) 파일, 기본 JSON
 ```
+**그래프 필터** — map·focus·path·hubs 가 같은 필터를 거친 그래프를 읽는다(dependency-cruiser 옵션 이름).
+```bash
+node "$CM" hubs --prefix src/ --exclude '\.(spec|test)\.'    # 테스트를 빼고 src/ 안에서만 센다
+node "$CM" hubs --collapse 2                                  # 앞 두 단계 폴더로 접어 센다(정규식도 받음)
+node "$CM" focus --file src/a.ts --lang js --collapse 1      # 결과를 폴더로 접되 초점 파일은 그대로
+node "$CM" path --from A --to B --fold-barrels                # index.ts 같은 재수출 전용 파일을 건너뛴다
+```
+`--focus RE [--focus-depth N]` 은 일치 파일과 N 겹 이웃(가장 바깥 고리끼리의 화살표는 뺀다), `--reaches RE` 는 일치 파일과 그것에 의존하는 모든 파일만 남긴다. `--collapse` 는 focus --file 과 hubs 에서만 받는다. hubs 상위에 barrel(export 가 선언보다 많고 3개를 넘는 재수출 파일)이 있으면 stderr 가 알려 준다 — barrel 은 모두가 거쳐 가서 허브로 뜰 뿐이니 `--fold-barrels` 로 다시 센다. 재수출 사실은 JS·TS 계열의 `export … from` 과 Rust `pub use` 에서만 읽는다.
+
 그림 대신 목록이 필요하면 `--format text`(공통 폴더를 뗀 경로, 그룹, 화살표 목록) 또는 `--format json`(전체 경로)을 준다. map·focus·path·hubs 가 같은 형식을 받고, `--out FILE` 로 같은 내용을 파일에도 쓴다. 큰 저장소에서 결과를 다른 스크립트로 거르려면 보조 스크립트를 짜기 전에 `--format json` 부터 쓴다.
 `--symbol` 은 선언과 참조(문자열·주석 밖)를 이름으로 맞춘다. 그래서 이름이 같은 다른 심볼도 잡히고 별칭을 통한 호출은 놓친다. 선언 파일에 엣지로 닿지 않는 사용처는 그림의 화살표에 "no import — same name?" 이 붙는다. 문법이 없어 정규식으로 읽은 파일은 단어 일치라 제목에 "(some files by text match)" 가 붙는다. 그런 결과는 답에 "근사"라고 적는다. `detect` 에서 codegraph 가 보이면 호출 수준 답은 `codegraph callers|impact <심볼> --json` 으로 받는다. 첫 사용이면 `codegraph init` 이 필요하다.
 
