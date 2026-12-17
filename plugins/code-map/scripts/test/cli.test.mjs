@@ -154,6 +154,35 @@ test('check explores a statechart model, saves its chart and report, and exits 1
   assert.ok(saved.some((p) => p.endsWith('states/pay/report.txt')), saved.join(', '));
 });
 
+test('check --per-rule sets how many counterexamples each broken rule shows', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  // the rule breaks while paying and again once paid, two labels apart
+  writeTree(tmp, {
+    'pay.model.mjs': `export default ({ assign }) => ({
+  machine: {
+    initial: 'cart',
+    context: { charges: 0 },
+    states: {
+      cart: { on: { PAY: { target: 'paying', actions: assign({ charges: ({ context }) => context.charges + 1 }) } } },
+      paying: { on: { RETRY: { guard: ({ context }) => context.charges < 2, actions: assign({ charges: ({ context }) => context.charges + 1 }) }, OK: 'paid' } },
+      paid: { type: 'final' },
+    },
+  },
+  invariants: { ChargedOnce: (s) => s.context.charges <= 1 },
+});
+`,
+  });
+  const cache = path.join(tmp, 'cache');
+  const all = cm(['check', path.join(tmp, 'pay.model.mjs'), '--repo', tmp], cache);
+  assert.equal(all.status, 1, all.stderr);
+  assert.match(all.stderr, /also: paid in 3 step\(s\)/);
+  const one = cm(['check', path.join(tmp, 'pay.model.mjs'), '--per-rule', '1', '--repo', tmp], cache);
+  assert.equal(one.status, 1, one.stderr);
+  assert.doesNotMatch(one.stderr, /also:/);
+  assert.match(one.stderr, /2 breaking state\(s\) in all/);
+});
+
 test('the request template in states-model.md runs and breaks its rule the way the text says', (t) => {
   const doc = fs.readFileSync(new URL('../../skills/code-map/references/states-model.md', import.meta.url), 'utf8');
   const section = doc.slice(doc.indexOf('## 요청·응답·취소 템플릿'));

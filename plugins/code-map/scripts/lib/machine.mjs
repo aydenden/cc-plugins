@@ -73,6 +73,16 @@ export function fromMachine(xstate, spec) {
     };
   }
   const invariants = Object.fromEntries(Object.entries(def.invariants ?? {}).map(([rule, holds]) => [rule, (s) => holds(snapshotOf(s))]));
+  // a rule reads the snapshot, so the keys it read are found on the snapshot's context, not on the plain state
+  const reads = (rule, s) => {
+    const holds = def.invariants?.[rule];
+    const snap = snapshotOf(s);
+    if (!holds || !snap.context || typeof snap.context !== 'object') return {};
+    const keys = new Set();
+    const context = new Proxy(snap.context, { get: (t, k) => { if (typeof k === 'string' && Object.hasOwn(t, k)) keys.add(k); return t[k]; } });
+    holds(Object.create(snap, { context: { value: context } }));
+    return Object.fromEntries([...keys].map((k) => [k, snap.context[k]]));
+  };
   const view = def.view ?? {};
   return {
     init: plain(initialTransition(machine)[0]),
@@ -81,6 +91,7 @@ export function fromMachine(xstate, spec) {
     view: {
       title: view.title,
       state: (s) => (view.state ? view.state(snapshotOf(s)) : stateLabel(s.value)),
+      reads,
       // null hides the arrow; undefined means the view has no words for this event
       step: (event, from, to) => {
         const text = view.step?.(event, snapshotOf(from), snapshotOf(to));

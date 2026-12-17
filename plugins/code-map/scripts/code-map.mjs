@@ -99,6 +99,7 @@ const HELP = {
       ['--name NAME', 'name of the result folder (default: the model file name)'],
       ['--out DIR', 'write chart.mmd and report.txt here (default: <cache>/states/<name>/)'],
       ['--max-states N', 'stop exploring after N states'],
+      ['--per-rule N', 'counterexamples kept per broken rule, one per state label (default 3)'],
       REPO_OPTION,
     ],
   },
@@ -630,7 +631,7 @@ async function cmdCheck(args) {
   const def = typeof spec === 'function' && xstate ? spec(xstate) : spec;
   if (xstate && !def?.machine) throw new UsageError(`${file} has no machine — write the model as references/states-model.md shows`);
   const model = fromMachine(xstate, def);
-  const result = explore(model, { maxStates: intArg(args['max-states'], 'max-states') });
+  const result = explore(model, { maxStates: intArg(args['max-states'], 'max-states'), perRule: intArg(args['per-rule'], 'per-rule') });
   const chart = chartOf(model, result);
   const { root, git } = repoRootOf(args.repo ?? process.cwd());
   // a model is read from its file, not from the graph, so no graph time goes in the line

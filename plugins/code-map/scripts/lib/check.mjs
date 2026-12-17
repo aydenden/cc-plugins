@@ -23,17 +23,29 @@ export function canonical(value) {
   return JSON.stringify(value) ?? 'null';
 }
 
+export const DEFAULT_PER_RULE = 3;
+
 const asList = (x) => (x == null ? [] : Array.isArray(x) ? x : [x]);
+
+/** The words the view gives a state; without a view, its canonical JSON. */
+export function stateLabel(model, s) {
+  const v = model.view?.state ? model.view.state(s) : canonical(s);
+  return Array.isArray(v) ? v.join(' / ') : typeof v === 'object' && v ? Object.entries(v).map(([k, x]) => `${k}: ${x}`).join(', ') : String(v);
+}
 
 /**
  * Explore every reachable state.
+ *
+ * Every state that breaks a rule is counted; the first one found under each state label is kept as
+ * a counterexample, up to `perRule` per rule. BFS order makes each kept one the shortest for its label.
  * @param {object} model
- * @param {{maxStates?: number}} [opts]
+ * @param {{maxStates?: number, perRule?: number}} [opts]
  * @returns {{nodes: Array<{state: object, depth: number}>, edges: Array<{from: number, to: number, action: string}>,
  *           starts: number[], parent: Array<{from: number, action: string}|null>, broken: Map<string, number>,
+ *           counterexamples: Map<string, {examples: Array<{id: number, label: string}>, total: number}>,
  *           deadlocks: number[], limitReached: boolean}}
  */
-export function explore(model, { maxStates = model.maxStates ?? DEFAULT_MAX_STATES } = {}) {
+export function explore(model, { maxStates = model.maxStates ?? DEFAULT_MAX_STATES, perRule = DEFAULT_PER_RULE } = {}) {
   if (!model || typeof model.actions !== 'object') throw new Error('model.actions must be an object of functions');
   const invariants = Object.entries(model.invariants ?? {});
   const index = new Map();
@@ -41,10 +53,23 @@ export function explore(model, { maxStates = model.maxStates ?? DEFAULT_MAX_STAT
   const parent = [];
   const edges = [];
   const broken = new Map();
+  const counterexamples = new Map();
   const deadlocks = [];
   const queue = [];
   let head = 0;
   let limitReached = false;
+
+  const record = (rule, id) => {
+    if (!broken.has(rule)) broken.set(rule, id);
+    const ce = counterexamples.get(rule) ?? counterexamples.set(rule, { examples: [], total: 0, seen: new Set() }).get(rule);
+    ce.total += 1;
+    if (ce.examples.length >= perRule) return;
+    // labels are computed only for breaking states, so a large clean space pays nothing for them
+    const label = stateLabel(model, nodes[id].state);
+    if (ce.seen.has(label)) return;
+    ce.seen.add(label);
+    ce.examples.push({ id, label });
+  };
 
   const visit = (state, from, action) => {
     const key = canonical(state);
@@ -55,7 +80,7 @@ export function explore(model, { maxStates = model.maxStates ?? DEFAULT_MAX_STAT
       index.set(key, id);
       nodes.push({ state, depth: from == null ? 0 : nodes[from].depth + 1 });
       parent.push(from == null ? null : { from, action });
-      for (const [rule, holds] of invariants) if (!broken.has(rule) && !holds(state)) broken.set(rule, id);
+      for (const [rule, holds] of invariants) if (!holds(state)) record(rule, id);
       queue.push(id);
     }
     return id;
@@ -76,10 +101,10 @@ export function explore(model, { maxStates = model.maxStates ?? DEFAULT_MAX_STAT
     }
     if (!moved && !model.terminal?.(s)) deadlocks.push(from);
   }
-  if (model.checkDeadlock !== false && deadlocks.length && !broken.has('NoDeadlock')) {
-    broken.set('NoDeadlock', deadlocks.reduce((best, id) => (nodes[id].depth < nodes[best].depth ? id : best)));
-  }
-  return { nodes, edges, starts, parent, broken, deadlocks, limitReached };
+  // BFS takes states in depth order, so deadlocks are already shallowest first
+  if (model.checkDeadlock !== false && !Object.hasOwn(model.invariants ?? {}, 'NoDeadlock')) for (const id of deadlocks) record('NoDeadlock', id);
+  for (const ce of counterexamples.values()) delete ce.seen;
+  return { nodes, edges, starts, parent, broken, counterexamples, deadlocks, limitReached };
 }
 
 /**
@@ -103,10 +128,6 @@ export function pathTo(result, id) {
  */
 export function chartOf(model, result) {
   const view = model.view ?? {};
-  const stateLabel = (s) => {
-    const v = view.state ? view.state(s) : canonical(s);
-    return Array.isArray(v) ? v.join(' / ') : typeof v === 'object' && v ? Object.entries(v).map(([k, x]) => `${k}: ${x}`).join(', ') : String(v);
-  };
   const onlyBugPaths = result.nodes.length > CHART_BUDGET;
   const keep = new Set();
   const bugPathIds = new Set();
@@ -120,7 +141,7 @@ export function chartOf(model, result) {
   else result.nodes.forEach((_, id) => keep.add(id));
 
   const labelOf = new Map();
-  for (const id of keep) labelOf.set(id, stateLabel(result.nodes[id].state));
+  for (const id of keep) labelOf.set(id, stateLabel(model, result.nodes[id].state));
   const chartIds = new Map();
   const behind = new Map();
   for (const [id, l] of labelOf) {
@@ -172,12 +193,35 @@ export function report(model, result) {
   for (const rule of rules) {
     const id = result.broken.get(rule);
     if (id === undefined) { lines.push(`- ${rule}: holds`); continue; }
+    const ce = result.counterexamples?.get(rule);
     lines.push(`- ${rule}: BREAKS in ${result.nodes[id].depth} step(s)`);
     const steps = pathTo(result, id);
     steps.forEach((st, i) => {
       const what = st.action == null ? 'start' : view.step ? view.step(st.action, steps[i - 1].state, st.state) ?? st.action : st.action;
-      lines.push(`  ${i}. ${what} → ${canonical(st.state)}`);
+      lines.push(`  ${i}. ${what} → ${stateLabel(model, st.state)}${shownReads(model, rule, st.state)}`);
     });
+    for (const e of ce?.examples ?? []) if (e.id !== id) lines.push(`  also: ${e.label} in ${result.nodes[e.id].depth} step(s)`);
+    if (ce && ce.total > 1) lines.push(`  ${ce.total} breaking state(s) in all`);
   }
   return lines.join('\n');
+}
+
+/**
+ * What the rule read of a state, as ` {key: value, …}`, so a path line shows the cause and not the
+ * whole state. A model whose rules read something other than the state's own keys (the xstate
+ * adapter reads the snapshot's context) supplies `view.reads(rule, s)`.
+ */
+function shownReads(model, rule, s) {
+  const holds = model.invariants?.[rule];
+  if (!holds) return '';
+  let read;
+  if (model.view?.reads) read = model.view.reads(rule, s);
+  else if (s && typeof s === 'object') {
+    const keys = new Set();
+    holds(new Proxy(s, { get: (t, k) => { if (typeof k === 'string' && Object.hasOwn(t, k)) keys.add(k); return t[k]; } }));
+    read = Object.fromEntries([...keys].map((k) => [k, s[k]]));
+  }
+  const entries = Object.entries(read ?? {});
+  if (!entries.length) return '';
+  return ` {${entries.map(([k, v]) => `${k}: ${v !== null && typeof v === 'object' ? canonical(v) : String(v)}`).join(', ')}}`;
 }
