@@ -531,6 +531,17 @@ function segmentParts(a) {
 }
 
 /**
+ * The state path a selector function returns, past its parameter: `(s) => s.todos.items` →
+ * `todos/items`; a method called at the end is not part of it. Null for anything but a function.
+ */
+function selectedPath(a) {
+  const ret = a?.fn ? a.ret : null;
+  const name = nameIn(ret)?.replace(/\?\./g, '.');
+  const names = name ? name.split('.').slice(1) : (ret?.call ?? '').split('.').slice(1, -1);
+  return names.join('/') || null;
+}
+
+/**
  * `each`: a point for every element of an array key, a function's returned one included. An
  * object element is keyed by the fields `each` names, in order; one that names fewer — a string
  * gives the first field alone — reaches every key under its own when the row's `prefix` is `partial`.
@@ -574,6 +585,15 @@ function pointOf(row, s, path) {
     const text = t.key.replace(/\$(name|cls|fn|tail|argtail)/g, (_, k) => (k === 'argtail' ? names.argtail : names[k] || ((missing = true), '')));
     if (missing) return null;
     parts = text ? [lit(text)] : [];
+  } else if (t.key !== undefined && t.selector) {
+    const path = selectedPath(argOf(from, t.key));
+    if (!path) return null;
+    parts = [lit(path)];
+  } else if (t.key !== undefined && t.ref) {
+    // a document passed by name: the name, without the module it was reached through
+    const name = nameIn(first(argOf(from, t.key)));
+    if (!name) return null;
+    parts = [lit(lastName(name))];
   } else if (t.key !== undefined && t.segments) {
     const a = argOf(from, t.key);
     if (!a && !t.optional) return null;

@@ -388,7 +388,6 @@ test('TanStack Query: a query key array is the key, segment by segment; invalida
     "await qc.invalidateQueries({ queryKey: ['todos'], exact: true });",
     'queryClient.invalidateQueries();',
     'useQuery({ queryKey: todoKeys.all });',
-    'useQuery(GET_TODOS);',
   ])), [
     'state read query/todos @1',
     'state read query/todo/{id} @2',
@@ -454,6 +453,50 @@ test('Redux and NgRx action types: a creator names its type, the cases, reducers
     'state read base=loadUsers @3',
     'state write base=loadUsers match=prefix @4',
     'state read action/[Users API] Loaded @5',
+  ]);
+});
+
+test('store paths: a slice or feature owns every path under its name, a selector reads the path its function returns', needsInstall, async () => {
+  assert.deepEqual(brief(await pointsOf('web/store.ts', [
+    "export const todosSlice = createSlice({ name: 'todos', initialState, reducers: {} });",
+    'export const selectDone = (state) => state.todos.items.filter((t) => t.done);',
+    'const items = useSelector((s) => s.todos.items);',
+    'const n = useAppSelector((s) => s?.todos?.count);',
+    'useSelector(selectDone);',
+    "export const usersFeature = createFeature({ name: 'users', reducer });",
+    "StoreModule.forFeature('cart', cartReducer);",
+    "const selectUsers = createFeatureSelector('users');",
+    'this.store.select((s) => s.users.list);',
+    'const all = useSelector(({ todos }) => todos);',
+  ])), [
+    'state write store/todos match=prefix @1',
+    'state read store/todos/items inferred @2',
+    'state read store/todos/items @3',
+    'state read store/todos/count @4',
+    'state write store/users match=prefix @6',
+    'state write store/cart match=prefix @7',
+    'state read store/users @8',
+    'state read store/users/list @9',
+  ]);
+});
+
+test('GraphQL client caches: a query hook reads the document it names, a cache write writes it — matched by the name, so inferred', needsInstall, async () => {
+  assert.deepEqual(brief(await pointsOf('web/todos.tsx', [
+    'const { data } = useQuery(GET_TODOS);',
+    'const [run] = useLazyQuery(queries.GET_USER, { variables });',
+    'cache.writeQuery({ query: GET_TODOS, data });',
+    'client.cache.updateQuery({ query: GET_TODOS }, (d) => d);',
+    'const [r] = useQuery({ query: TodosDoc });',
+    "useQuery({ queryKey: ['todos'] });",
+    'useQuery(gql`query { todos { id } }`);',
+  ])), [
+    'state read document/GET_TODOS inferred @1',
+    'state read document/GET_USER inferred @2',
+    'state write document/GET_TODOS inferred @3',
+    'state write document/GET_TODOS inferred @4',
+    'state read document/TodosDoc inferred @5',
+    'state read query/todos @6',
+    'rpc call Query.todos @7',
   ]);
 });
 

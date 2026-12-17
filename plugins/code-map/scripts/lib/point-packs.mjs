@@ -28,6 +28,11 @@
  *     when there is none
  *   - `segments` the key is an array, one segment per element; a name past the first, an object or
  *     anything else is a parameter
+ *   - `selector` the key is the path the function passed returns, past its parameter and without a
+ *     method called at the end (`(s) => s.todos.items` → `todos/items`); anything but a function
+ *     drops the row
+ *   - `ref` the key is the name of a document passed by name, its last name only (`ops.GetTodos` →
+ *     `GetTodos`); anything but a name drops the row
  *   - `each` a point for every element of an array key (or of the one a function returns); an object
  *     element is keyed by the fields named, in order
  *   - `prefix` a state write reaches every key under its own: `true`, the name of an option that
@@ -76,6 +81,8 @@ const TRPC_ROUTER = '^([\\w$]+\\.)?(router|createTRPCRouter)$';
 const GQL_ROOT = '^(Query|Mutation|Subscription)$';
 const QUERY = { langs: JS, kind: 'state', scope: 'query' };
 const ACTION = { langs: JS, kind: 'state', scope: 'action' };
+const STORE = { langs: JS, kind: 'state', scope: 'store' };
+const DOCUMENT = { langs: JS, kind: 'state', scope: 'document', conf: 'inferred' };
 const ACTION_CASE = '^(on|ofType)$|\\.addCase$';
 const DISPATCH = '(^|\\.)dispatch$';
 
@@ -176,6 +183,17 @@ export const ROWS = [
   { rule: 'action-case', ...ACTION, role: 'read', match: { site: 'call', callee: ACTION_CASE }, take: { key: '$argtail', base: '$arghead' } },
   { rule: 'dispatch-type', ...ACTION, role: 'write', match: { site: 'call', callee: DISPATCH }, take: { key: 'type', literal: true } },
   { rule: 'dispatch', ...ACTION, role: 'write', match: { site: 'call', callee: DISPATCH }, take: { key: '$argtail', base: '$arghead', prefix: true } },
+
+  // --- FE state: store paths, owned by a slice or feature name and read by selectors ---
+  { rule: 'store-slice', ...STORE, role: 'write', match: { site: 'call', callee: '^(createSlice|createFeature)$' }, take: { key: 'name', literal: true, prefix: true } },
+  { rule: 'store-feature', ...STORE, role: 'write', match: { site: 'call', callee: '^(StoreModule\\.forFeature|provideState)$' }, take: { key: [0, 'name'], literal: true, prefix: true } },
+  { rule: 'store-feature-selector', ...STORE, role: 'read', match: { site: 'call', callee: '^createFeatureSelector$' }, take: { key: 0, literal: true } },
+  { rule: 'store-select', ...STORE, role: 'read', match: { site: 'call', callee: '^use\\w*Selector$|(^|\\.)select$' }, take: { key: 0, selector: true } },
+  { rule: 'store-selector-var', ...STORE, role: 'read', conf: 'inferred', match: { site: 'var', callee: '^select[A-Z]' }, take: { key: 0, selector: true } },
+
+  // --- FE state: GraphQL client caches, keyed by the name of the document a query reads ---
+  { rule: 'gql-cache-read', ...DOCUMENT, role: 'read', match: { site: 'call', callee: '^(useQuery|useLazyQuery|useSuspenseQuery|useBackgroundQuery|useSubscription)$|\\.(readQuery|watchQuery)$' }, take: { key: [0, 'query'], ref: true } },
+  { rule: 'gql-cache-write', ...DOCUMENT, role: 'write', match: { site: 'call', callee: '\\.(writeQuery|updateQuery)$' }, take: { key: [0, 'query'], ref: true } },
 
   // --- FE HTTP clients ---
   { rule: 'fetch', langs: JS, kind: 'http', role: 'call', match: { site: 'call', callee: '^(fetch|\\$fetch|ofetch|useFetch|useLazyFetch)$' }, take: { key: 0, method: 'opt:method|GET' } },
