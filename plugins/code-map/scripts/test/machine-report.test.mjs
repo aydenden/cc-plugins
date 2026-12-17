@@ -42,6 +42,13 @@ test('a statechart deadlock is told apart: no transition written, or every one b
   assert.deepEqual(kindAt, { waiting: 'guarded', jammed: 'undefined' });
 });
 
+test('premises read the snapshot like rules do, so a statechart rule can be flagged vacuous', needsInstall, async () => {
+  const spec = (h) => ({ ...counter(h), premises: { AtMostOne: (s) => s.matches('counting') && s.context.n > 5 } });
+  const model = fromMachine(await loadXstate(installed), spec);
+  const r = explore(model);
+  assert.equal(r.vacuity.get('AtMostOne').premiseSeen, false);
+});
+
 test('a path line shows the leaf state and only the context keys the rule read', needsInstall, async () => {
   const model = fromMachine(await loadXstate(installed), counter);
   const text = report(model, explore(model));

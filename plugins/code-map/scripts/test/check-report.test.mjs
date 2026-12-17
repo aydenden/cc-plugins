@@ -77,6 +77,25 @@ test('🚨 a rule unbroken when the search hit its limit is reported as not prov
   assert.doesNotMatch(text, /Small: holds/);
 });
 
+test('🚨 a rule that holds only because its premise never happened is flagged vacuous', () => {
+  // the refund rule speaks about refunded orders, but no action ever refunds
+  const shop = {
+    init: { paid: false, refunded: false, charges: 0 },
+    actions: { pay: (s) => (s.paid ? null : { ...s, paid: true, charges: 1 }) },
+    invariants: {
+      RefundReturnsCharge: (s) => !s.refunded || s.charges === 0,
+      PaidOnce: (s) => !s.paid || s.charges === 1,
+    },
+    premises: { RefundReturnsCharge: (s) => s.refunded, PaidOnce: (s) => s.paid },
+    checkDeadlock: false,
+  };
+  const r = explore(shop);
+  assert.deepEqual(Object.fromEntries([...r.vacuity].map(([rule, v]) => [rule, v.premiseSeen])), { RefundReturnsCharge: false, PaidOnce: true });
+  const text = report(shop, r);
+  assert.match(text, /- RefundReturnsCharge: holds — vacuously: its premise never held in any state explored/);
+  assert.match(text, /- PaidOnce: holds$/m);
+});
+
 test('a path line names the state by its label and shows only what the rule read', () => {
   const text = report(checkout, explore(checkout));
   assert.match(text, /2\. retry → Paying \{charges: 2\}/);

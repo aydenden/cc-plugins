@@ -72,7 +72,9 @@ export function fromMachine(xstate, spec) {
       return variants.map((p) => transition(machine, snap, { ...p, type })[0]).filter((next) => next !== snap).map(plain);
     };
   }
-  const invariants = Object.fromEntries(Object.entries(def.invariants ?? {}).map(([rule, holds]) => [rule, (s) => holds(snapshotOf(s))]));
+  const onSnapshot = (fns) => Object.fromEntries(Object.entries(fns ?? {}).map(([rule, fn]) => [rule, (s) => fn(snapshotOf(s))]));
+  const invariants = onSnapshot(def.invariants);
+  const premises = onSnapshot(def.premises);
   // a rule reads the snapshot, so the keys it read are found on the snapshot's context, not on the plain state
   const reads = (rule, s) => {
     const holds = def.invariants?.[rule];
@@ -98,6 +100,7 @@ export function fromMachine(xstate, spec) {
     actions,
     moves,
     invariants,
+    premises,
     view: {
       title: view.title,
       state: (s) => (view.state ? view.state(snapshotOf(s)) : stateLabel(s.value)),

@@ -48,6 +48,8 @@ export function stateLabel(model, s) {
 export function explore(model, { maxStates = model.maxStates ?? DEFAULT_MAX_STATES, perRule = DEFAULT_PER_RULE } = {}) {
   if (!model || typeof model.actions !== 'object') throw new Error('model.actions must be an object of functions');
   const invariants = Object.entries(model.invariants ?? {});
+  const premises = Object.entries(model.premises ?? {});
+  const vacuity = new Map(premises.map(([rule]) => [rule, { premiseSeen: false }]));
   const index = new Map();
   const nodes = [];
   const parent = [];
@@ -81,6 +83,10 @@ export function explore(model, { maxStates = model.maxStates ?? DEFAULT_MAX_STAT
       nodes.push({ state, depth: from == null ? 0 : nodes[from].depth + 1 });
       parent.push(from == null ? null : { from, action });
       for (const [rule, holds] of invariants) if (!holds(state)) record(rule, id);
+      for (const [rule, premise] of premises) {
+        const v = vacuity.get(rule);
+        if (!v.premiseSeen && premise(state)) v.premiseSeen = true;
+      }
       queue.push(id);
     }
     return id;
@@ -105,7 +111,7 @@ export function explore(model, { maxStates = model.maxStates ?? DEFAULT_MAX_STAT
   if (model.checkDeadlock !== false && !Object.hasOwn(model.invariants ?? {}, 'NoDeadlock')) for (const id of deadlocks) record('NoDeadlock', id);
   for (const ce of counterexamples.values()) delete ce.seen;
   const deadlockKinds = new Map(deadlocks.map((id) => [id, deadlockKind(model, nodes[id].state)]));
-  return { nodes, edges, starts, parent, broken, counterexamples, deadlocks, deadlockKinds, limitReached };
+  return { nodes, edges, starts, parent, broken, counterexamples, deadlocks, deadlockKinds, vacuity, limitReached };
 }
 
 /**
@@ -216,7 +222,9 @@ export function report(model, result) {
   for (const rule of rules) {
     const id = result.broken.get(rule);
     if (id === undefined) {
-      lines.push(result.limitReached ? `- ${rule}: not broken in the ${result.nodes.length} state(s) explored — not proven` : `- ${rule}: holds`);
+      const verdict = result.limitReached ? `not broken in the ${result.nodes.length} state(s) explored — not proven` : 'holds';
+      const vacuous = result.vacuity?.get(rule)?.premiseSeen === false ? ' — vacuously: its premise never held in any state explored' : '';
+      lines.push(`- ${rule}: ${verdict}${vacuous}`);
       continue;
     }
     const ce = result.counterexamples?.get(rule);
