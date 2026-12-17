@@ -17,6 +17,17 @@ test('an HTTP call joins the route serving the same method and path; the link is
   assert.deepEqual(r.unresolved, []);
 });
 
+test('a name key under an empty prefix and a mount joins with one separator: a nested procedure is reached by its full path', () => {
+  const r = link([
+    point({ kind: 'rpc', role: 'prefix', id: 'srv/root.ts#appRouter', parts: [], file: 'srv/root.ts' }),
+    point({ kind: 'rpc', role: 'mount', onto: 'srv/user.ts#userRouter', base: 'srv/root.ts#appRouter', parts: [lit('user')], file: 'srv/root.ts' }),
+    point({ kind: 'rpc', role: 'prefix', id: 'srv/user.ts#userRouter', parts: [], file: 'srv/user.ts' }),
+    point({ kind: 'rpc', role: 'serve', base: 'srv/user.ts#userRouter', parts: [lit('get')], file: 'srv/user.ts' }),
+    point({ kind: 'rpc', role: 'call', parts: [lit('user/get')], file: 'web/a.ts' }),
+  ]);
+  assert.deepEqual(arrows(r), ['web/a.ts -> srv/user.ts rpc user/get fact']);
+});
+
 test('path parameters written any way are one parameter, and a literal segment of a call fills a route parameter', () => {
   const r = link([
     point({ kind: 'http', role: 'call', method: 'GET', parts: [lit('/users/'), { param: 'id' }, lit('/posts')], file: 'web/a.ts' }),

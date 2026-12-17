@@ -93,7 +93,7 @@ function speller(points, env) {
     }
     return { texts: [text] };
   };
-  const join = (heads, tails) => heads.flatMap((h) => tails.map((t) => (h ? `${h}/${t}` : t)));
+  const join = (heads, tails) => heads.flatMap((h) => tails.map((t) => (h && t ? `${h}/${t}` : h || t)));
   // a prefix can sit under itself only through a mistake; the cycle ends the walk
   const under = (p, seen) => (p.base ? prefixOf(p.base, seen) : { texts: [''] });
   const prefixOf = (id, seen = new Set()) => {
