@@ -1,0 +1,80 @@
+/**
+ * Integration point patterns — framework knowledge as data, one row per way a library writes a
+ * call, a route, a table mapping or a state key. points.mjs reads sites from the syntax tree and
+ * turns the sites a row matches into points; link.mjs joins them.
+ *
+ * A row:
+ * - `langs` the grammar families it reads (points.mjs FAMILIES)
+ * - `kind`, `role` the point it makes (link.mjs KINDS)
+ * - `match` which sites it takes — the field kinds are capped (MATCH_FIELDS) so a row stays a pattern
+ *   rather than a program:
+ *   - `site` call | ann (decorator, attribute, annotation) | member (class field or property) | export
+ *   - `callee` regex on the callee as written, receiver included (`axios.get`, `router.get`)
+ *   - `from` rules one of which bound the receiver's name in this file (`const app = express()`)
+ *   - `on` class | member — what an annotation sits on
+ *   - `within` regex on the enclosing class's name; `type` regex on a member's type name
+ * - `take` where the point's pieces are:
+ *   - `key` argument index, or the name(s) of a named argument or option; absent for an empty key
+ *   - `optional` a missing key is an empty one (`@Get()`); `literal` the key must have written
+ *     text, not be a bare name — keeps `map.get(k)` out
+ *   - `method` a fixed method, `$name` the callee's name, `$verb` the HTTP verb the name carries,
+ *     or `opt:<name>|<default>`
+ *   - `id`, `base`, `onto` `$as` the bound name, `$recv` the receiver, `$cls` the class, `$argN` a name passed
+ * - `mounted` a prefix reached only through its mounts — a router
+ * - `tokens` `aspnet`: route tokens and rooted templates
+ * - `conf` inferred when a convention, not the code, supplies the key
+ * - role `escape` marks where a kind's keys leave the code (raw SQL, conventional routing): it makes
+ *   no link but keeps the kind's coverage from claiming an absence
+ *
+ * A site becomes the point of the first row that matches it and finds its key, so a specific row
+ * goes before a general one.
+ */
+
+export const MATCH_FIELDS = ['site', 'callee', 'from', 'on', 'within', 'type', 'file', 'args'];
+
+const JS = ['js'];
+const CS = ['cs'];
+const JAVA = ['java'];
+const PY = ['py'];
+const VERBS = 'get|post|put|patch|delete|head|options';
+
+const EXPRESS = ['express-app', 'express-router'];
+const FASTAPI = ['fastapi-app', 'fastapi-router'];
+const ROUTE_KEY = { key: [0, 'value', 'path'], optional: true };
+
+export const ROWS = [
+  // --- Annotated routes: a class prefix, method routes under it ---
+  { rule: 'nest-controller', langs: JS, kind: 'http', role: 'prefix', match: { site: 'ann', callee: '^Controller$', on: 'class' }, take: { key: [0, 'path'], optional: true, id: '$cls' } },
+  { rule: 'nest-route', langs: JS, kind: 'http', role: 'serve', match: { site: 'ann', callee: '^(Get|Post|Put|Patch|Delete|Head|Options|All)$', on: 'member' }, take: { key: 0, optional: true, method: '$verb', base: '$cls' } },
+  { rule: 'aspnet-controller', langs: CS, kind: 'http', role: 'prefix', tokens: 'aspnet', match: { site: 'ann', callee: '^Route$', on: 'class' }, take: { key: 0, id: '$cls' } },
+  { rule: 'aspnet-action', langs: CS, kind: 'http', role: 'serve', tokens: 'aspnet', match: { site: 'ann', callee: '^Http(Get|Post|Put|Patch|Delete|Head|Options)$', on: 'member' }, take: { key: 0, optional: true, method: '$verb', base: '$cls' } },
+  { rule: 'spring-controller', langs: JAVA, kind: 'http', role: 'prefix', match: { site: 'ann', callee: '^RequestMapping$', on: 'class' }, take: { ...ROUTE_KEY, id: '$cls' } },
+  { rule: 'spring-route', langs: JAVA, kind: 'http', role: 'serve', match: { site: 'ann', callee: '^(Get|Post|Put|Patch|Delete)Mapping$', on: 'member' }, take: { ...ROUTE_KEY, method: '$verb', base: '$cls' } },
+  { rule: 'spring-request', langs: JAVA, kind: 'http', role: 'serve', match: { site: 'ann', callee: '^RequestMapping$', on: 'member' }, take: { ...ROUTE_KEY, method: 'opt:method|*', base: '$cls' } },
+
+  // --- ASP.NET Minimal API; conventional routing is noticed, not read ---
+  { rule: 'aspnet-group', langs: CS, kind: 'http', role: 'prefix', match: { site: 'call', callee: '\\.MapGroup$' }, take: { key: 0, id: '$as', base: '$recv' } },
+  { rule: 'aspnet-map', langs: CS, kind: 'http', role: 'serve', match: { site: 'call', callee: '\\.Map(Get|Post|Put|Patch|Delete)$' }, take: { key: 0, method: '$verb', base: '$recv' } },
+  { rule: 'aspnet-conventional', langs: CS, kind: 'http', role: 'escape', match: { site: 'call', callee: '\\.(MapControllerRoute|MapDefaultControllerRoute|MapAreaControllerRoute)$' }, take: {} },
+
+  // --- FastAPI ---
+  { rule: 'fastapi-app', langs: PY, kind: 'http', role: 'prefix', match: { site: 'call', callee: '^(fastapi\\.)?FastAPI$' }, take: { id: '$as' } },
+  { rule: 'fastapi-router', langs: PY, kind: 'http', role: 'prefix', mounted: true, match: { site: 'call', callee: '^(fastapi\\.)?APIRouter$' }, take: { key: 'prefix', optional: true, id: '$as' } },
+  { rule: 'fastapi-route', langs: PY, kind: 'http', role: 'serve', match: { site: 'ann', callee: `\\.(${VERBS})$`, from: FASTAPI }, take: { key: [0, 'path'], method: '$verb', base: '$recv' } },
+  { rule: 'fastapi-include', langs: PY, kind: 'http', role: 'mount', match: { site: 'call', callee: '\\.include_router$', from: FASTAPI }, take: { key: 'prefix', optional: true, base: '$recv', onto: '$arg0' } },
+
+  // --- Express ---
+  { rule: 'express-app', langs: JS, kind: 'http', role: 'prefix', match: { site: 'call', callee: '^express$' }, take: { id: '$as' } },
+  { rule: 'express-router', langs: JS, kind: 'http', role: 'prefix', mounted: true, match: { site: 'call', callee: '^(express\\.)?Router$' }, take: { id: '$as' } },
+  { rule: 'express-use', langs: JS, kind: 'http', role: 'mount', match: { site: 'call', callee: '\\.use$', from: EXPRESS }, take: { key: 0, base: '$recv', onto: '$arg1' } },
+  { rule: 'express-route', langs: JS, kind: 'http', role: 'serve', match: { site: 'call', callee: `\\.(${VERBS}|all)$`, from: EXPRESS }, take: { key: 0, method: '$name', base: '$recv' } },
+
+  // --- FE HTTP clients ---
+  { rule: 'fetch', langs: JS, kind: 'http', role: 'call', match: { site: 'call', callee: '^(fetch|\\$fetch|ofetch|useFetch|useLazyFetch)$' }, take: { key: 0, method: 'opt:method|GET' } },
+  { rule: 'swr', langs: JS, kind: 'http', role: 'call', match: { site: 'call', callee: '^(useSWR|useSWRImmutable|useSWRInfinite)$' }, take: { key: 0, method: 'GET', literal: true } },
+  { rule: 'axios-config', langs: JS, kind: 'http', role: 'call', match: { site: 'call', callee: '^axios(\\.request)?$' }, take: { key: 'url', method: 'opt:method|GET' } },
+  { rule: 'client-instance', langs: JS, kind: 'http', role: 'prefix', match: { site: 'call', callee: '^(axios|ofetch|\\$fetch)\\.create$' }, take: { key: 'baseURL', id: '$as' } },
+  { rule: 'ky-instance', langs: JS, kind: 'http', role: 'prefix', match: { site: 'call', callee: '^ky\\.(create|extend)$' }, take: { key: ['prefixUrl', 'prefix', 'baseUrl'], id: '$as' } },
+  { rule: 'client-direct', langs: JS, kind: 'http', role: 'call', match: { site: 'call', callee: `^(axios|ky|ofetch)\\.(${VERBS})$` }, take: { key: 0, method: '$name' } },
+  { rule: 'client-call', langs: JS, kind: 'http', role: 'call', match: { site: 'call', callee: `^[\\w$.]+\\.(${VERBS})$` }, take: { key: 0, method: '$name', base: '$recv', literal: true } },
+];

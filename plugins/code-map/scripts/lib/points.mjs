@@ -1,0 +1,418 @@
+/**
+ * Integration points of one file — the calls, routes, table mappings and state keys link.mjs joins
+ * across files.
+ *
+ * Each grammar family has an adapter that reads the tree into sites of one shape — a call, an
+ * annotation (decorator, attribute, annotation), a class member — and the rows of point-packs.mjs
+ * turn the sites they match into points. Framework knowledge lives in the rows only.
+ */
+
+import { ROWS } from './point-packs.mjs';
+
+/**
+ * @typedef {{parts: import('./link.mjs').Part[]}|{obj: Record<string, Arg>}|{fn: true, ret?: Arg}|{arr: Arg[]}|{other: true}} Arg
+ * @typedef {object} Site
+ * @property {'call'|'ann'|'member'|'export'} site
+ * @property {string} name the callee's, annotation's or member's own name
+ * @property {string} recv what the callee is called on, as written; '' for none
+ * @property {Arg[]} args positional arguments
+ * @property {Record<string, Arg>} named named arguments
+ * @property {number} line
+ * @property {string} [as] the name the call's result is bound to
+ * @property {string} [cls] the enclosing class
+ * @property {string} [fn] the enclosing method or function, or the one an annotation is on
+ */
+
+const FAMILIES = {
+  javascript: 'js', typescript: 'js', tsx: 'js', c_sharp: 'cs', java: 'java', python: 'py',
+};
+
+/**
+ * The node types each family spells a site's pieces with. Rules go by these names within one
+ * family only: the same name means another thing in another grammar.
+ */
+const SYNTAX = {
+  js: {
+    strings: ['string', 'template_string'], subst: ['template_substitution'], content: ['string_fragment', 'escape_sequence'],
+    concat: 'binary_expression', names: ['identifier', 'member_expression', 'this'],
+    arrays: ['array'], objects: ['object'], fns: ['arrow_function', 'function_expression', 'function'],
+    classes: ['class_declaration', 'class', 'abstract_class_declaration'], calls: ['call_expression'], anns: ['decorator'],
+  },
+  cs: {
+    strings: ['string_literal', 'verbatim_string_literal', 'raw_string_literal', 'interpolated_string_expression'],
+    subst: ['interpolation'], content: ['string_literal_content', 'string_content', 'escape_sequence'],
+    concat: 'binary_expression', names: ['identifier', 'member_access_expression'],
+    arrays: [], objects: [], fns: ['lambda_expression'],
+    classes: ['class_declaration', 'record_declaration', 'struct_declaration'], calls: ['invocation_expression'], anns: ['attribute'],
+    members: ['property_declaration'],
+  },
+  java: {
+    strings: ['string_literal'], subst: [], content: ['string_fragment', 'escape_sequence'],
+    concat: 'binary_expression', names: ['identifier', 'field_access'],
+    arrays: ['element_value_array_initializer'], objects: [], fns: ['lambda_expression'],
+    classes: ['class_declaration', 'interface_declaration', 'record_declaration'], calls: ['method_invocation'], anns: ['annotation', 'marker_annotation'],
+  },
+  py: {
+    strings: ['string'], subst: ['interpolation'], content: ['string_content', 'escape_sequence'],
+    concat: 'binary_operator', names: ['identifier', 'attribute'],
+    arrays: ['list', 'tuple'], objects: [], fns: ['lambda'],
+    classes: ['class_definition'], calls: ['call'], anns: ['decorator'], members: ['assignment'],
+  },
+};
+
+// --- Arguments ---
+
+const lit = (s) => ({ lit: s });
+
+// `import.meta.env.X`, `process.env.X`: a build or process environment variable
+function envName(n) {
+  const m = /^(?:import\.meta\.env|process\.env)\.(\w+)$/.exec(n.text);
+  return m ? m[1] : null;
+}
+
+/** Parts of a value standing inside a key: a constant's text, an env variable, or a substitution. */
+function pieceOf(n, first, consts) {
+  const env = envName(n);
+  if (env) return [{ env }];
+  if (consts.has(n.text)) return consts.get(n.text);
+  // a value at the very start is a base the code computes; inside, a path parameter
+  return [first ? { ref: 'const', name: n.text } : { param: n.text }];
+}
+
+/**
+ * The parts of a key written as an expression: string text, substitutions in a template or a
+ * concatenation; null when the expression is no key (a call, a number).
+ */
+function partsOf(n, T, consts, first = true) {
+  if (T.strings.includes(n.type)) {
+    const out = [];
+    let content = false;
+    for (const c of n.namedChildren) {
+      if (T.subst.includes(c.type)) {
+        // C# keeps its braces and format as named nodes around the value
+        const value = c.namedChildren.find((x) => !/brace|format|alignment/.test(x.type));
+        if (value) out.push(...pieceOf(value, first && !out.length, consts));
+      } else if (T.content.includes(c.type)) {
+        content = true;
+        out.push(lit(c.text));
+      }
+    }
+    // a string with no content node is empty, or a grammar keeps its text in the leaf
+    if (!out.length && !content) out.push(lit(n.namedChildCount ? '' : n.text.replace(/^[@$]*"+|"+$/g, '')));
+    return out;
+  }
+  if (n.type === T.concat) {
+    if (n.child(1)?.type !== '+') return null;
+    const left = partsOf(n.namedChildren[0], T, consts, first);
+    const right = left && partsOf(n.namedChildren[n.namedChildCount - 1], T, consts, false);
+    return right && [...left, ...right];
+  }
+  if (n.type === 'parenthesized_expression') return n.namedChildren[0] ? partsOf(n.namedChildren[0], T, consts, first) : null;
+  if (T.names.includes(n.type)) return pieceOf(n, first, consts);
+  return null;
+}
+
+function argOfNode(n, T, consts) {
+  const parts = partsOf(n, T, consts);
+  if (parts) return { parts };
+  if (T.objects.includes(n.type)) {
+    const obj = {};
+    for (const p of n.namedChildren) {
+      if (p.type !== 'pair') continue;
+      const k = p.childForFieldName('key');
+      const key = T.strings.includes(k.type) ? partsOf(k, T, consts).map((x) => x.lit ?? '').join('') : k.text;
+      obj[key] = argOfNode(p.childForFieldName('value'), T, consts);
+    }
+    return { obj };
+  }
+  if (T.fns.includes(n.type)) {
+    const body = n.childForFieldName('body');
+    const ret = body?.type === 'statement_block' || body?.type === 'block'
+      ? body.namedChildren.find((c) => c.type === 'return_statement')?.namedChildren[0]
+      : body;
+    return { fn: true, ...(ret && { ret: argOfNode(ret, T, consts) }) };
+  }
+  if (T.arrays.includes(n.type)) return { arr: n.namedChildren.map((c) => argOfNode(c, T, consts)) };
+  return { other: true };
+}
+
+/** Positional and named arguments of an argument list, whatever a family calls a named one. */
+function argsOf(list, T, consts) {
+  const args = [];
+  const named = {};
+  for (const a of list?.namedChildren ?? []) {
+    if (a.type === 'comment') continue;
+    const key = a.childForFieldName('name') ?? a.childForFieldName('key');
+    const pair = ['keyword_argument', 'element_value_pair'].includes(a.type)
+      || (key && a.namedChildCount > 1)
+      // C#: `Name = "x"` in an attribute, `name: x` in a call
+      || (a.namedChildCount === 2 && a.namedChildren[0].type === 'identifier' && /^\s*[=:]/.test(a.text.slice(a.namedChildren[0].endIndex - a.startIndex)));
+    if (pair) {
+      const k = key ?? a.namedChildren[0];
+      const v = a.childForFieldName('value') ?? a.namedChildren[a.namedChildCount - 1];
+      named[k.text] = argOfNode(v, T, consts);
+      continue;
+    }
+    // C# and some others wrap each argument
+    const value = a.type === 'argument' || a.type === 'attribute_argument' ? a.namedChildren[a.namedChildCount - 1] : a;
+    if (value) args.push(argOfNode(value, T, consts));
+  }
+  return { args, named };
+}
+
+// --- Adapters ---
+
+const line = (n) => n.startPosition.row + 1;
+const flat = (text) => text.replace(/\s+/g, '').replace(/\?\./g, '.');
+const lastName = (text) => text.split('.').pop();
+
+/** The name a call's result is bound to: `const api = …`, `router = …`, `var g = …`. */
+function boundName(call) {
+  let p = call.parent;
+  while (p && ['await_expression', 'equals_value_clause'].includes(p.type)) p = p.parent;
+  if (p?.type === 'variable_declarator') return (p.childForFieldName('name') ?? p.namedChildren[0])?.text;
+  if (p?.type === 'assignment_expression' || p?.type === 'assignment') return p.childForFieldName('left')?.text;
+  return undefined;
+}
+
+function enclosing(n, T) {
+  for (let p = n.parent; p; p = p.parent) if (T.classes.includes(p.type)) return p.childForFieldName('name')?.text;
+  return undefined;
+}
+
+/** A callee's own name and what it is called on. */
+function calleeOf(f, family) {
+  if (!f) return null;
+  if (f.type === 'identifier') return { name: f.text, recv: '' };
+  if (f.type === 'generic_name') return { name: f.namedChildren[0].text, recv: '' };
+  const objField = { js: 'object', cs: 'expression', py: 'object' }[family];
+  const nameField = { js: 'property', cs: 'name', py: 'attribute' }[family];
+  if (!['member_expression', 'member_access_expression', 'attribute'].includes(f.type)) return null;
+  const nameNode = f.childForFieldName(nameField);
+  const name = nameNode?.type === 'generic_name' ? nameNode.namedChildren[0].text : nameNode?.text;
+  return name ? { name, recv: flat(f.childForFieldName(objField)?.text ?? '') } : null;
+}
+
+function callSite(c, T, family, consts) {
+  if (c.parent?.type === 'decorator') return null; // read as the annotation it is
+  let who;
+  let list;
+  if (family === 'java') {
+    who = { name: c.childForFieldName('name').text, recv: flat(c.childForFieldName('object')?.text ?? '') };
+    list = c.childForFieldName('arguments');
+  } else {
+    who = calleeOf(c.childForFieldName('function'), family);
+    list = c.childForFieldName('arguments');
+  }
+  if (!who) return null;
+  return { site: 'call', ...who, ...argsOf(list, T, consts), line: line(c), as: boundName(c), cls: enclosing(c, T) };
+}
+
+/** What an annotation sits on: the class it marks, or the member and the class around it. */
+function targetOf(a, family, T) {
+  let host = a.parent;
+  if (family === 'cs' || family === 'java') host = host?.parent; // attribute_list, modifiers
+  if (family === 'py') host = host?.childForFieldName('definition');
+  // `@Controller() export class …`: the decorator belongs to the exported class
+  if (family === 'js' && host?.type === 'export_statement') host = host.childForFieldName('declaration');
+  if (family === 'js' && host?.type === 'class_body') {
+    let next = a.nextNamedSibling;
+    while (next?.type === 'decorator') next = next.nextNamedSibling;
+    host = next;
+  }
+  if (!host) return null;
+  const name = host.childForFieldName('name')?.text;
+  if (T.classes.includes(host.type)) return { on: 'class', cls: name };
+  return { on: 'member', fn: name, cls: enclosing(host, T) };
+}
+
+function annSite(a, T, family, consts) {
+  let who;
+  let list = null;
+  if (family === 'js' || family === 'py') {
+    const inner = a.namedChildren.find((c) => c.type !== 'comment');
+    if (!inner) return null;
+    if (T.calls.includes(inner.type)) {
+      who = calleeOf(inner.childForFieldName('function'), family);
+      list = inner.childForFieldName('arguments');
+    } else who = calleeOf(inner, family);
+  } else {
+    // C# drops the Attribute suffix when it is written; Java names may be qualified
+    const name = lastName(a.childForFieldName('name')?.text ?? '');
+    who = { name: family === 'cs' ? name.replace(/Attribute$/, '') : name, recv: '' };
+    list = a.childForFieldName('arguments') ?? a.namedChildren.find((c) => c.type === 'attribute_argument_list');
+  }
+  const target = targetOf(a, family, T);
+  if (!who || !target) return null;
+  return { site: 'ann', ...who, ...argsOf(list, T, consts), line: line(a), ...target };
+}
+
+function memberSite(m, T, family, consts) {
+  const cls = enclosing(m, T);
+  if (!cls) return null;
+  if (family === 'py') {
+    // only an assignment written straight in the class body
+    if (m.parent?.parent?.parent?.type !== 'class_definition') return null;
+    const left = m.childForFieldName('left');
+    const right = m.childForFieldName('right');
+    if (left?.type !== 'identifier' || !right) return null;
+    return { site: 'member', name: left.text, recv: '', args: [argOfNode(right, T, consts)], named: {}, line: line(m), cls };
+  }
+  const type = m.childForFieldName('type');
+  const typeName = type?.type === 'generic_name' ? type.namedChildren[0].text : lastName(type?.text ?? '');
+  const typeArgs = type?.type === 'generic_name'
+    ? (type.namedChildren.find((c) => c.type === 'type_argument_list')?.namedChildren ?? []).map((c) => lastName(c.text))
+    : [];
+  return { site: 'member', name: m.childForFieldName('name')?.text, recv: '', args: [], named: {}, line: line(m), cls, type: typeName, typeArgs };
+}
+
+/** String constants a file names its keys with: `const BASE = '/api'`. */
+function constsOf(root, T) {
+  const consts = new Map();
+  for (const d of root.descendantsOfType('variable_declarator')) {
+    const v = d.childForFieldName('value') ?? d.namedChildren[d.namedChildCount - 1];
+    const name = d.childForFieldName('name') ?? d.namedChildren[0];
+    if (v && v !== name && name?.type === 'identifier' && T.strings.includes(v.type)) {
+      const parts = partsOf(v, T, new Map());
+      if (parts?.every((p) => 'lit' in p || 'env' in p)) consts.set(name.text, parts);
+    }
+  }
+  return consts;
+}
+
+/** Every site of a file, in document order. */
+function sitesOf(root, family) {
+  const T = SYNTAX[family];
+  const consts = constsOf(root, T);
+  const read = (types, fn) => (types?.length ? root.descendantsOfType(types).map((n) => fn(n, T, family, consts)) : []);
+  return [...read(T.calls, callSite), ...read(T.anns, annSite), ...read(T.members, memberSite)]
+    .filter(Boolean).sort((a, b) => a.line - b.line);
+}
+
+// --- Rows ---
+
+const callee = (s) => (s.recv ? `${s.recv}.${s.name}` : s.name);
+
+/** The argument a row's `key` or option names: a position, a named argument, or an option of an object argument. */
+function argOf(s, key) {
+  if (Array.isArray(key)) return key.map((k) => argOf(s, k)).find(Boolean);
+  if (typeof key === 'number') return s.args[key];
+  if (s.named[key]) return s.named[key];
+  return s.args.find((a) => a.obj?.[key])?.obj[key];
+}
+
+// a bare name passed or called on: `router` in `app.use('/x', router)`
+const nameIn = (a) => (a?.parts?.length === 1 && a.parts[0].ref ? a.parts[0].name : undefined);
+
+function nameOf(s, how) {
+  if (!how) return undefined;
+  if (how === '$as') return s.as;
+  if (how === '$recv') return s.recv || undefined;
+  if (how === '$cls') return s.cls;
+  const arg = /^\$arg(\d)$/.exec(how);
+  if (arg) return nameIn(s.args[Number(arg[1])]);
+  return how;
+}
+
+function methodOf(s, how) {
+  if (!how) return undefined;
+  // Express `all`: any method
+  if (how === '$name') return s.name.toLowerCase() === 'all' ? '*' : s.name.toUpperCase();
+  if (how.startsWith('opt:')) {
+    const [opt, fallback] = how.slice(4).split('|');
+    const a = first(argOf(s, opt));
+    // a string, or an enum member: `RequestMethod.POST`
+    const one = a?.parts?.length === 1 ? a.parts[0] : null;
+    const text = one?.lit ?? (one?.name && lastName(one.name));
+    return (text || fallback).toUpperCase();
+  }
+  // the verb a route annotation is named after: `HttpGet`, `GetMapping`, `Get`, `get`
+  if (how === '$verb') {
+    const verb = /^(?:Http|Map)?(get|post|put|patch|delete|head|options|all)(?:Mapping)?$/i.exec(s.name)?.[1];
+    if (!verb) return undefined;
+    return verb.toLowerCase() === 'all' ? '*' : verb.toUpperCase();
+  }
+  return how;
+}
+
+// of several values (`path = {"/a", "/b"}`), the first stands for the point
+const first = (a) => (a?.arr ? a.arr[0] : a);
+
+/**
+ * ASP.NET route tokens: `[controller]` is the class name without its suffix, `[action]` the
+ * method's without `Async`.
+ */
+function aspnetTokens(parts, s) {
+  return parts.map((p) => ('lit' in p ? lit(p.lit
+    .replace(/\[controller\]/gi, (s.cls ?? '').replace(/Controller$/, ''))
+    .replace(/\[action\]/gi, (s.fn ?? '').replace(/Async$/, ''))) : p));
+}
+
+const compiled = new Map();
+const re = (src) => {
+  if (!compiled.has(src)) compiled.set(src, new RegExp(src));
+  return compiled.get(src);
+};
+
+function matches(row, s, boundBy) {
+  const m = row.match;
+  if (m.site !== s.site) return false;
+  if (m.callee && !re(m.callee).test(callee(s))) return false;
+  if (m.from && !m.from.includes(boundBy.get(s.recv))) return false;
+  if (m.on && m.on !== s.on) return false;
+  if (m.within && !re(m.within).test(s.cls ?? '')) return false;
+  if (m.type && !re(m.type).test(s.type ?? '')) return false;
+  return true;
+}
+
+/** The point a row makes of a site, or null when the site lacks what the row takes. */
+function pointOf(row, s) {
+  const t = row.take;
+  let parts = row.role === 'escape' ? [lit(s.name)] : [];
+  if (t.key !== undefined) {
+    const found = first(argOf(s, t.key))?.parts;
+    if (!found && !t.optional) return null;
+    if (found && t.literal && !found.some((p) => 'lit' in p)) return null;
+    parts = found ?? [];
+  }
+  if (row.tokens === 'aspnet') parts = aspnetTokens(parts, s);
+  const method = methodOf(s, t.method);
+  const names = { id: nameOf(s, t.id), base: nameOf(s, t.base), onto: nameOf(s, t.onto) };
+  if (t.onto && !names.onto) return null;
+  // an ASP.NET action template starting at the root ignores the controller's route
+  if (row.tokens === 'aspnet' && /^~?\//.test(parts[0]?.lit ?? '')) delete names.base;
+  return {
+    kind: row.kind, role: row.role, ...(method && { method }), parts, line: s.line,
+    conf: row.conf ?? 'fact', rule: row.rule,
+    ...Object.fromEntries(Object.entries(names).filter(([, v]) => v)),
+    ...(row.mounted && { mounted: true }),
+  };
+}
+
+/**
+ * Read a file's integration points.
+ * @param {import('web-tree-sitter').Node} root
+ * @param {string} grammar
+ * @returns {Array<Omit<import('./link.mjs').Point, 'file'>>}
+ */
+export function pointsOf(root, grammar) {
+  const family = FAMILIES[grammar];
+  if (!family) return [];
+  const rows = ROWS.filter((r) => r.langs.includes(family));
+  const sites = sitesOf(root, family);
+  const first = (s, boundBy, usable) => {
+    for (const row of rows) {
+      if (!usable(row) || !matches(row, s, boundBy)) continue;
+      const p = pointOf(row, s);
+      if (p) return { row, p };
+    }
+    return null;
+  };
+  // which rule bound each name, read first, for rows that ask what their receiver is
+  const boundBy = new Map();
+  for (const s of sites) {
+    const got = first(s, boundBy, (row) => !row.match.from);
+    if (got?.p.id) boundBy.set(got.p.id, got.row.rule);
+  }
+  return sites.map((s) => first(s, boundBy, () => true)?.p).filter(Boolean).sort((a, b) => a.line - b.line);
+}

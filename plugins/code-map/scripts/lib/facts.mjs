@@ -8,6 +8,7 @@
 
 import { specsOf as regexSpecs } from './graph.mjs';
 import { fileTagOf, grammarOf, langOf, packOf } from './packs.mjs';
+import { pointsOf } from './points.mjs';
 import { idleInjectionPatterns, injectedCode, patternRoot, readSyntax } from './syntax.mjs';
 
 // a template inside a script inside a component is as deep as real files go
@@ -64,6 +65,8 @@ function injectionMatches(query, root) {
  * @property {Record<string, string>} binds local name → the import specifier that brings it in
  * @property {Array<{name: string, from?: string, orig?: string}>} exports names the file makes public;
  *   a re-export carries the specifier it passes on (syntax.mjs SyntaxFacts). Empty when regex read it
+ * @property {Array<Omit<import('./link.mjs').Point, 'file'>>} [points] integration points (points.mjs);
+ *   absent when the file has none or regex read it
  */
 
 /**
@@ -93,6 +96,7 @@ export async function extractFacts(sources, { grammars = null } = {}) {
   async function readTree(grammar, text, pack, depth) {
     const tree = await grammars.parse(grammar, text);
     const read = readSyntax(tree.rootNode, pack);
+    read.points = pointsOf(tree.rootNode, grammar);
     let embeds = [];
     if (depth < MAX_EMBED_DEPTH) {
       const injections = await grammars.injections?.(grammar);
@@ -134,6 +138,7 @@ export async function extractFacts(sources, { grammars = null } = {}) {
       ...(read.typeRefs && { typeRefs: unique(read.typeRefs) }),
       binds: Object.fromEntries(read.binds),
       exports: read.exports,
+      ...(read.points?.length && { points: read.points }),
     });
   }
   return { facts, extractors: extractorsOf(facts) };
