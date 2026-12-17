@@ -674,6 +674,32 @@ test('path and focus cross integration links, drawn apart from imports; --kinds 
   assert.match(bad.stderr, /--kinds.*"grpc".*import, http, rpc, event, table, state/);
 });
 
+test('skeleton writes a state model of the integration points a flow from a file crosses, and check explores it as written', needsInstall, (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const { repo } = committedRepo(tmp, {
+    'web/page.ts': "import { load } from './api';\nload();\n",
+    'web/api.ts': "export const load = () => fetch('/api/users');\n",
+    'srv/app.ts': "const app = express();\napp.get('/api/users', list);\n",
+  });
+  const cache = path.join(tmp, 'cache');
+  const model = path.join(tmp, 'flow.model.mjs');
+  const made = cm(['skeleton', '--from', 'web/page.ts', '--out', model, '--repo', repo], cache);
+  assert.equal(made.status, 0, made.stderr);
+  assert.equal(fs.readFileSync(model, 'utf8'), `${made.stdout}`);
+  assert.match(made.stdout, /^\/\/ code-map@\S+ skeleton --from web\/page\.ts/m);
+  assert.match(made.stdout, /web: \{ \/\/ web\/\n[\s\S]*SEND_HTTP_GET_API_USERS: \{\}, \/\/ web\/api\.ts:1 http GET \/api\/users/);
+  assert.match(made.stdout, /srv: \{ \/\/ srv\/\n[\s\S]*RECEIVE_HTTP_GET_API_USERS: \{\}, \/\/ srv\/app\.ts:2 http GET \/api\/users/);
+
+  const checked = cm(['check', model, '--out', path.join(tmp, 'states'), '--repo', repo], cache);
+  assert.equal(checked.status, 0, checked.stderr);
+  assert.match(checked.stderr, /Explored 1 state\(s\)/);
+
+  const missing = cm(['skeleton', '--repo', repo], cache);
+  assert.equal(missing.status, 2);
+  assert.match(missing.stderr, /skeleton needs --from PATH/);
+});
+
 test('outside git, an unchanged file is recognised by its content', (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));

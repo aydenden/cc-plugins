@@ -30,6 +30,7 @@ import { openGrammars } from './lib/grammars.mjs';
 import { assignFiles, buildView, busiestBoxes, foldChanges, groupsWithChanges, validateModel, viewWarnings } from './lib/model.mjs';
 import { query } from './lib/query.mjs';
 import { renderStates, renderStructure } from './lib/render.mjs';
+import { skeletonOf } from './lib/skeleton.mjs';
 
 const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', 'build', 'target', 'vendor', '.venv', 'venv', '__pycache__', '.next', 'out', 'coverage']);
 const MAX_FILE_BYTES = 1024 * 1024;
@@ -97,6 +98,16 @@ const HELP = {
     ],
   },
   path: { does: 'the shortest chain of edges between two files, across integration links too', options: [['--from PATH', ''], ['--to PATH', ''], KINDS_OPTION, ...FILTER_OPTIONS, ...OUTPUT_OPTIONS, REPO_OPTION] },
+  skeleton: {
+    does: 'a state model to start from: a region per group and the events of the integration links a flow from a file crosses; no rules',
+    options: [
+      ['--from PATH', 'the file the flow starts in'],
+      ['--depth N', 'hops of edges and links to follow (default 3)'],
+      ['--out FILE', 'also write the model to FILE'],
+      ['--model FILE', 'a model.json other than the cached one; its groups are the regions (top folders without one)'],
+      KINDS_OPTION, ...FILTER_OPTIONS, REPO_OPTION,
+    ],
+  },
   hubs: { does: 'files with the most incoming and outgoing edges', options: [['--top N', 'how many of each (default 10)'], ...FILTER_OPTIONS, COLLAPSE_OPTION, ...OUTPUT_OPTIONS, REPO_OPTION] },
   check: {
     does: 'explore a state model (MODEL.mjs) for broken rules; exits 1 when one breaks',
@@ -550,11 +561,14 @@ const CHANGES_LISTED = 50;
 /** Lines as git counts them: a final newline ends the last line rather than starting another. */
 const lineCount = (text) => (text === '' ? 0 : text.split('\n').length - (text.endsWith('\n') ? 1 : 0));
 
-async function cmdFocus(args) {
-  const { root, cache, graph } = await extract(args.repo ?? process.cwd(), envArg(args));
-  // group names are a help here, not a need: without --model a missing or broken cached model is skipped
+/**
+ * The model group that owns each file. Group names are a help, not a need: without --model a
+ * missing or broken cached model leaves every file without one.
+ * @returns {{groupOf: (file: string) => {id: string, name: string}|null, groupName: (file: string) => string|null}}
+ */
+function modelGroups(cache, args, files) {
   const model = args.model ? loadModel(cache, args).model : readJson(path.join(cache.dir, 'model.json'));
-  const assigned = model && !validateModel(model).length ? assignFiles(model, graph.files) : { owner: new Map(), excluded: [] };
+  const assigned = model && !validateModel(model).length ? assignFiles(model, files) : { owner: new Map(), excluded: [] };
   const { owner } = assigned;
   const excluded = new Set(assigned.excluded);
   const nameOf = new Map();
@@ -562,11 +576,17 @@ async function cmdFocus(args) {
     for (const g of groups ?? []) { nameOf.set(g.id, [...chainNames, g.name].join(' / ')); index(g.children, [...chainNames, g.name]); }
   };
   index(model?.groups);
-  const groupName = (f) => {
-    const chain = owner.get(f);
-    if (chain) return nameOf.get(chain[chain.length - 1]);
-    return excluded.has(f) ? 'Off the map (excluded, e.g. tests)' : null;
+  const groupOf = (f) => {
+    const id = owner.get(f)?.at(-1);
+    return id ? { id, name: nameOf.get(id) } : null;
   };
+  const groupName = (f) => groupOf(f)?.name ?? (excluded.has(f) ? 'Off the map (excluded, e.g. tests)' : null);
+  return { groupOf, groupName };
+}
+
+async function cmdFocus(args) {
+  const { root, cache, graph } = await extract(args.repo ?? process.cwd(), envArg(args));
+  const { groupName } = modelGroups(cache, args, graph.files);
   const notes = [];
   const provenance = provenanceOf(args, graph.stamp, graph.builtAt);
   if (onPath('codegraph')) notes.push('codegraph is installed — for call-level answers run `codegraph callers|impact <symbol> --json` (after `codegraph init`)');
@@ -654,6 +674,26 @@ async function cmdPath(args) {
   const { text } = output({ title: `Path ${files[0]} → ${files[files.length - 1]}`, nodes, edges, maxFiles: files.length }, args, provenanceOf(args, graph.stamp, graph.builtAt));
   notes.push(`${steps.length} step(s)`);
   return { text, notes };
+}
+
+async function cmdSkeleton(args) {
+  if (typeof args.from !== 'string') throw new UsageError('skeleton needs --from PATH');
+  const { cache, graph } = await extract(args.repo ?? process.cwd(), envArg(args));
+  if (!graph.files.includes(args.from)) throw new UsageError(`${args.from} is not a source file in the graph (paths are repo-relative)`);
+  const view = filtered(graph, args, { joinLinks: true });
+  requireFile(view, args.from);
+  const { groupOf } = modelGroups(cache, args, graph.files);
+  // without a model, a file's top folder is its region
+  const regionOf = (f) => groupOf(f) ?? (f.includes('/') ? { id: f.split('/')[0], name: `${f.split('/')[0]}/` } : { id: 'root', name: '.' });
+  const { regions, text } = skeletonOf(view, args.from, {
+    groupOf: regionOf,
+    depth: intArg(args.depth, 'depth') ?? 3,
+    header: provenanceLine(provenanceOf(args, graph.stamp, graph.builtAt)),
+    unresolved: graph.unresolved ?? [],
+  });
+  if (typeof args.out === 'string') writeAtomic(path.resolve(args.out), `${text}\n`);
+  const events = regions.reduce((n, r) => n + r.events.length, 0);
+  return { text, notes: [events ? `${regions.length} region(s), ${events} event(s)` : `no integration link within ${intArg(args.depth, 'depth') ?? 3} hop(s) of ${args.from} — try a larger --depth`] };
 }
 
 async function cmdHubs(args) {
@@ -780,6 +820,7 @@ async function main(argv) {
     case 'focus': print(await cmdFocus(args)); return 0;
     case 'path': print(await cmdPath(args)); return 0;
     case 'hubs': print(await cmdHubs(args)); return 0;
+    case 'skeleton': print(await cmdSkeleton(args)); return 0;
     case 'check': { const out = await cmdCheck(args); print(out); return out.broken ? 1 : 0; }
     case 'cache': print(cmdCache()); return 0;
     default: throw new UsageError(`unknown command "${cmd}" — ${Object.keys(HELP).join(' | ')} (--help for more)`);
