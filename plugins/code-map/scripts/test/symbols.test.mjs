@@ -144,6 +144,35 @@ test('a part of a C# partial type links to another part of it whose members it u
   ]);
 });
 
+test('C# projects: ProjectReference is a fact, and a file sees types only in its own and referenced projects, transitively', () => {
+  const csproj = (...refs) => `<Project Sdk="Microsoft.NET.Sdk">\n  <ItemGroup>\n${refs.map((r) => `    <ProjectReference Include="${r}" />`).join('\n')}\n  </ItemGroup>\n</Project>\n`;
+  const manifests = {
+    'src/App/App.csproj': csproj('..\\Core\\Core.csproj'),
+    'src/Core/Core.csproj': csproj('../Base/Base.csproj'),
+    'src/Base/Base.csproj': csproj(),
+    'tests/Tests/Tests.csproj': csproj('..\\..\\src\\App\\App.csproj'),
+  };
+  const facts = [
+    cs('src/App/Api.cs', { modules: ['Acme'], typeRefs: ['Money', 'Root', 'Helper', 'Gen'] }),
+    cs('src/Core/Money.cs', { modules: ['Acme'], types: ['Money'] }),
+    cs('src/Base/Root.cs', { modules: ['Acme'], types: ['Root'] }),
+    cs('tests/Tests/Helper.cs', { modules: ['Acme'], types: ['Helper'] }),
+    cs('tools/Gen.cs', { modules: ['Acme'], types: ['Gen'] }),
+  ];
+  const g = buildGraph({ facts, extractors: {} }, makeContext([...facts.map((f) => f.path), ...Object.keys(manifests)], manifests));
+  assert.deepEqual(g.projects, {
+    'src/App/App.csproj': ['src/Core/Core.csproj'],
+    'src/Core/Core.csproj': ['src/Base/Base.csproj'],
+    'src/Base/Base.csproj': [],
+    'tests/Tests/Tests.csproj': ['src/App/App.csproj'],
+  });
+  assert.deepEqual(g.edges.map((x) => `${x.from} → ${x.to}`).sort(), [
+    'src/App/Api.cs → src/Base/Root.cs',
+    'src/App/Api.cs → src/Core/Money.cs',
+    'src/App/Api.cs → tools/Gen.cs',
+  ]);
+});
+
 test('a C# namespace no file declares reaches nothing through its parent, unless it names a type of it', () => {
   assert.deepEqual(edgesOf([
     cs('Server/Program.cs', { modules: ['Acme.Server'], types: ['Program'] }),

@@ -153,12 +153,46 @@ function aliasScopes(manifests) {
 }
 
 /**
- * Whether resolution needs a file's text: go.mod, package.json, tsconfig/jsconfig.
+ * Whether resolution needs a file's text: go.mod, package.json, tsconfig/jsconfig, a C# project.
  * @param {string} file repo-relative
  */
 export function isManifest(file) {
   const base = path.posix.basename(file);
-  return base === 'go.mod' || base === 'package.json' || TS_CONFIG.test(base);
+  return base === 'go.mod' || base === 'package.json' || TS_CONFIG.test(base) || base.endsWith('.csproj');
+}
+
+/**
+ * C# projects and the projects each references. An SDK-style project compiles every .cs file
+ * under its folder, so a file belongs to the nearest project above it, and it sees the types of
+ * its own project and of the projects that one references, transitively.
+ * @returns {{refs: Record<string, string[]>, projectOf: (file: string) => string|null, sees: (project: string) => Set<string>}}
+ */
+function dotnetProjects(manifests) {
+  const refs = {};
+  for (const [p, text] of Object.entries(manifests)) {
+    if (!p.endsWith('.csproj')) continue;
+    // a path built from MSBuild properties, `$(Root)\X.csproj`, cannot be read without evaluating them
+    refs[p] = [...text.matchAll(/<ProjectReference\s[^>]*?Include\s*=\s*["']([^"'$]+)["']/g)]
+      .map((m) => norm(path.posix.join(dirOf(p), m[1].replaceAll('\\', '/'))));
+  }
+  const dirs = Object.keys(refs).map((p) => ({ p, dir: dirOf(p) })).sort((a, b) => b.dir.length - a.dir.length);
+  const owner = new Map();
+  const projectOf = (file) => {
+    const d = dirOf(file);
+    if (!owner.has(d)) owner.set(d, dirs.find((x) => x.dir === '' || d === x.dir || d.startsWith(`${x.dir}/`))?.p ?? null);
+    return owner.get(d);
+  };
+  const seen = new Map();
+  const sees = (project) => {
+    if (!seen.has(project)) {
+      const out = new Set([project]);
+      const stack = [project];
+      while (stack.length) for (const r of refs[stack.pop()] ?? []) if (!out.has(r)) { out.add(r); stack.push(r); }
+      seen.set(project, out);
+    }
+    return seen.get(project);
+  };
+  return { refs, projectOf, sees };
 }
 
 /**
@@ -211,7 +245,10 @@ export function makeContext(files, manifests = {}) {
       return m;
     }),
   };
-  return { set: new Set(files), files, byDir, goModules, cargoDirs, index, packages: workspacePackages(manifests), aliases: aliasScopes(manifests) };
+  return {
+    set: new Set(files), files, byDir, goModules, cargoDirs, index,
+    packages: workspacePackages(manifests), aliases: aliasScopes(manifests), projects: dotnetProjects(manifests),
+  };
 }
 
 const norm = (p) => path.posix.normalize(p).replace(/^\.\//, '');
@@ -659,6 +696,12 @@ export function buildGraph({ facts, extractors }, ctx) {
   };
   const types = typeIndex(facts);
   const spaces = new Map(facts.map((f) => [f.path, (f.modules ?? []).join(',')]));
+  // a file outside every project, or a target outside every project, is not limited
+  const sees = (from, to) => {
+    const own = ctx.projects?.projectOf(from);
+    const theirs = own && ctx.projects.projectOf(to);
+    return !theirs || ctx.projects.sees(own).has(theirs);
+  };
   // the barrel pass asks again about specifiers this loop resolves; resolving costs most of the build
   const resolvedSpecs = new Map();
   for (const fact of facts) {
@@ -683,7 +726,7 @@ export function buildGraph({ facts, extractors }, ctx) {
         }
         continue;
       }
-      if (narrow) reached.push({ spec, files: r.files });
+      if (narrow) reached.push({ spec, files: r.files.filter((to) => sees(from, to)) });
       else for (const to of r.files) add(from, to, 'import');
     }
     if (narrow) {
@@ -719,7 +762,10 @@ export function buildGraph({ facts, extractors }, ctx) {
     if (via) e.via = via;
   }
   const barrelTargets = Object.fromEntries([...barrels.files].map((b) => [b, barrels.everything(b)]));
-  return { files: facts.map((f) => f.path), edges: [...edges.values()], externals, langs, extractors, barrels: barrelTargets };
+  return {
+    files: facts.map((f) => f.path), edges: [...edges.values()], externals, langs, extractors, barrels: barrelTargets,
+    projects: ctx.projects?.refs ?? {},
+  };
 }
 
 // eslint-plugin-barrel-files' rule: more exports than declarations, and more than this many exports

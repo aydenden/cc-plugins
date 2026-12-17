@@ -37,6 +37,36 @@ test('extract reads package.json and tsconfig from the repo so workspace package
   assert.deepEqual(graph.externals, {});
 });
 
+const needsInstall = fs.existsSync(fileURLToPath(new URL('../../node_modules/web-tree-sitter', import.meta.url)))
+  ? {} : { skip: 'run `npm ci --ignore-scripts` in plugins/code-map first' };
+
+test('extract reads .csproj files: project references become a fact and bound which C# types a file sees', needsInstall, (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const repo = path.join(tmp, 'repo');
+  const project = (ref) => `<Project Sdk="Microsoft.NET.Sdk">\n  <ItemGroup>${ref ? `\n    <ProjectReference Include="${ref}" />` : ''}\n  </ItemGroup>\n</Project>\n`;
+  writeTree(repo, {
+    'src/Web/Web.csproj': project('..\\Core\\Core.csproj'),
+    'src/Web/Api.cs': 'namespace Acme.Web;\npublic class Api { Invoice Load() => new Invoice(); Fake F() => null; }\n',
+    'src/Core/Core.csproj': project(),
+    'src/Core/Invoice.cs': 'namespace Acme.Web;\npublic class Invoice { }\n',
+    'tests/Web.Tests/Web.Tests.csproj': project('..\\..\\src\\Web\\Web.csproj'),
+    'tests/Web.Tests/Fake.cs': 'namespace Acme.Web;\npublic class Fake { }\n',
+  });
+  const r = spawnSync(process.execPath, [CLI, 'extract', '--repo', repo], {
+    encoding: 'utf8',
+    env: { ...process.env, CODE_MAP_CACHE_DIR: path.join(tmp, 'cache') },
+  });
+  assert.equal(r.status, 0, r.stderr);
+  const graph = JSON.parse(fs.readFileSync(path.join(JSON.parse(r.stdout).cache.dir, 'graph.json'), 'utf8'));
+  assert.deepEqual(graph.projects, {
+    'src/Web/Web.csproj': ['src/Core/Core.csproj'],
+    'src/Core/Core.csproj': [],
+    'tests/Web.Tests/Web.Tests.csproj': ['src/Web/Web.csproj'],
+  });
+  assert.deepEqual(graph.edges.map((e) => `${e.from} -> ${e.to}`), ['src/Web/Api.cs -> src/Core/Invoice.cs']);
+});
+
 function git(repo, ...argv) {
   const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false', ...argv], { cwd: repo, encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
