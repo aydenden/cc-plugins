@@ -229,33 +229,90 @@ function callOf(c, family) {
   return { who: calleeOf(f, family), list: suffix?.namedChildren.find((x) => x.type === 'value_arguments') ?? null };
 }
 
-function callSite(c, T, family, consts) {
-  if (c.parent?.type === 'decorator') return null; // read as the annotation it is
+/**
+ * The rows that could take a site with these fields — all of them without a gate. Its arguments,
+ * binding and class are read only when some row could.
+ * @returns {object[]|null|false} null without a gate, false when no row could
+ */
+const candidates = (gate, who) => {
+  if (!gate) return null;
+  const rows = gate(who);
+  return rows.length ? rows : false;
+};
+
+function callSite(c, T, family, consts, gate, around) {
   // a Kotlin trailing-lambda wrapper: its call is read where it is written
   if (family === 'kt' && c.namedChildren[0]?.type === 'call_expression') return null;
   const { who, list } = callOf(c, family);
-  if (!who) return null;
+  if (who) around.callees.add(callee(who));
+  if (c.parent?.type === 'decorator') return null; // read as the annotation it is
+  const rows = who && candidates(gate, who);
+  if (rows === false || !who) return null;
   // a tagged template, gql`…`: the template is the one argument
   const args = T.strings.includes(list?.type) ? { args: [argOfNode(list, T, consts)], named: {} } : argsOf(list, T, consts);
-  return { site: 'call', ...who, ...args, line: line(c), as: boundName(c), cls: enclosing(c, T), outer: () => outerCalls(c, T, family, consts) };
+  let as;
+  let cls;
+  // the binding and the class around walk up the tree; few rows read them
+  return {
+    site: 'call', ...who, ...args, line: line(c), rows,
+    get as() { return (as ??= [boundName(c)])[0]; },
+    get cls() { return (cls ??= [enclosing(c, T)])[0]; },
+    outer: (want) => outerCalls(c, T, family, consts, around, want),
+  };
 }
 
 /**
  * The calls a call is passed into, however deep in their arguments, innermost first — the routes
  * a nested route config entry sits under. Read only when a row asks.
  */
-function outerCalls(c, T, family, consts) {
+function outerCalls(c, T, family, consts, around, want) {
+  // asked for calls of one pattern: a file that makes none has none around any site
+  if (want && !around.makes(want)) return [];
   const out = [];
   for (let p = c.parent; p; p = p.parent) {
     if (!T.calls.includes(p.type)) continue;
+    // the sites of one file share the calls around them: each is read once
+    if (!around.calls.has(p.id)) around.calls.set(p.id, aroundCall(p, T, family, consts));
+    const a = around.calls.get(p.id);
     // a Kotlin wrapper around a call this one sits in: that call was met already
-    if (p.namedChildren[0]?.type === 'call_expression' && c.startIndex < p.namedChildren[0].endIndex) continue;
-    const { who, list } = callOf(p, family);
+    if (a.wraps !== undefined && c.startIndex < a.wraps) continue;
     // inside the callee, not an argument
-    if (!list || c.startIndex < list.startIndex) continue;
-    if (who) out.push({ ...who, ...argsOf(list, T, consts), as: boundName(p) });
+    if (a.listStart === undefined || c.startIndex < a.listStart || !a.entry) continue;
+    out.push(a.entry);
   }
   return out;
+}
+
+/**
+ * What the sites of one file share about the calls around them: each call read once, and every
+ * callee the file names — known only once its calls were read as sites.
+ * @param {boolean} readsCalls whether the file's calls are read as sites at all
+ */
+function aroundOf(readsCalls) {
+  const callees = new Set();
+  const asked = new Map();
+  return {
+    calls: new Map(),
+    callees,
+    makes: (pattern) => {
+      if (!readsCalls) return true;
+      if (!asked.has(pattern)) asked.set(pattern, [...callees].some((c) => pattern.test(c)));
+      return asked.get(pattern);
+    },
+  };
+}
+
+/** A call as the calls inside its arguments see it; its own arguments are read on demand. */
+function aroundCall(p, T, family, consts) {
+  const first = p.namedChildren[0];
+  const { who, list } = callOf(p, family);
+  let got;
+  const read = () => (got ??= argsOf(list, T, consts));
+  return {
+    wraps: first?.type === 'call_expression' ? first.endIndex : undefined,
+    listStart: list?.startIndex,
+    entry: who && { ...who, as: boundName(p), get args() { return read().args; }, get named() { return read().named; } },
+  };
 }
 
 /** What an annotation sits on: the class it marks, or the member and the class around it. */
@@ -284,7 +341,7 @@ function targetOf(a, family, T) {
   return { on: 'member', fn: name, cls: enclosing(host, T) };
 }
 
-function annSite(a, T, family, consts) {
+function annSite(a, T, family, consts, gate) {
   let who;
   let list = null;
   if (family === 'js' || family === 'py') {
@@ -301,9 +358,11 @@ function annSite(a, T, family, consts) {
     list = inv?.namedChildren.find((c) => c.type === 'value_arguments') ?? null;
     // `@RequestMapping("/x")` misparsed ahead of a top-level class: its argument is the parenthesized expression after it
     const next = a.nextNamedSibling;
+    const rows = candidates(gate, who);
+    if (rows === false) return null;
     if (!list && a.parent?.type === 'prefix_expression' && next?.type === 'parenthesized_expression') {
       const target = targetOf(a, family, T);
-      return target && { site: 'ann', ...who, args: [argOfNode(next, T, consts)], named: {}, line: line(a), ...target };
+      return target && { site: 'ann', ...who, args: [argOfNode(next, T, consts)], named: {}, line: line(a), rows, ...target };
     }
   } else {
     // C# drops the Attribute suffix when it is written; Java names may be qualified
@@ -311,9 +370,11 @@ function annSite(a, T, family, consts) {
     who = { name: family === 'cs' ? name.replace(/Attribute$/, '') : name, recv: '' };
     list = a.childForFieldName('arguments') ?? a.namedChildren.find((c) => c.type === 'attribute_argument_list');
   }
+  const rows = who && candidates(gate, who);
+  if (!who || rows === false) return null;
   const target = targetOf(a, family, T);
-  if (!who || !target) return null;
-  return { site: 'ann', ...who, ...argsOf(list, T, consts), line: line(a), ...target };
+  if (!target) return null;
+  return { site: 'ann', ...who, ...argsOf(list, T, consts), line: line(a), rows, ...target };
 }
 
 function memberSite(m, T, family, consts) {
@@ -362,9 +423,9 @@ function exportSites(root) {
 }
 
 /** String constants a file names its keys with: `const BASE = '/api'`. */
-function constsOf(root, T) {
+function constsOf(declarators, T) {
   const consts = new Map();
-  for (const d of root.descendantsOfType('variable_declarator')) {
+  for (const d of declarators) {
     const v = d.childForFieldName('value') ?? d.namedChildren[d.namedChildCount - 1];
     const name = d.childForFieldName('name') ?? d.namedChildren[0];
     if (v && v !== name && name?.type === 'identifier' && T.strings.includes(v.type)) {
@@ -380,7 +441,7 @@ function constsOf(root, T) {
  * the value is — the called name for a call, `name` for a bare name, `fn` for a function — and
  * `cls` the key of the object it sits in (`Query` in `{ Query: { user() {} } }`).
  */
-function keySite(n, T, family, consts) {
+function keySite(n, T, family, consts, gate, around) {
   let name;
   let value = null;
   let type;
@@ -402,31 +463,52 @@ function keySite(n, T, family, consts) {
   }
   if (!name || n.parent?.type !== 'object') return null;
   const holder = n.parent.parent?.type === 'pair' ? n.parent.parent.childForFieldName('key')?.text : undefined;
+  const rows = candidates(gate, { name, recv: '', type, cls: holder });
+  if (rows === false) return null;
   const args = [type === 'name' && !value ? { parts: [{ ref: 'const', name }] } : value ? argOfNode(value, T, consts) : { fn: true }];
-  return { site: 'key', name, recv: '', args, named: {}, line: line(n), type, cls: holder, outer: () => outerCalls(n, T, family, consts) };
+  return { site: 'key', name, recv: '', args, named: {}, line: line(n), type, cls: holder, rows, outer: (want) => outerCalls(n, T, family, consts, around, want) };
 }
 
 /** A JS variable given a value where it is declared or assigned: `let url_ = base + "/x"`. */
-function varSite(n, T, family, consts) {
+function varSite(n, T, family, consts, gate) {
   const name = n.childForFieldName(n.type === 'variable_declarator' ? 'name' : 'left');
   let value = n.childForFieldName(n.type === 'variable_declarator' ? 'value' : 'right');
-  if (name?.type !== 'identifier' || !value) return null;
+  const rows = name?.type === 'identifier' && value ? candidates(gate, { name: name.text, recv: '' }) : false;
+  if (rows === false) return null;
   // `` `/pet/{petId}`.replace(…) ``: the template a generator fills in is the key
   while (value.type === 'call_expression' && /\.replace(All)?$/.test(value.childForFieldName('function')?.text ?? '')) {
     value = value.childForFieldName('function').childForFieldName('object');
   }
-  return { site: 'var', name: name.text, recv: '', args: [argOfNode(value, T, consts)], named: {}, line: line(n) };
+  return { site: 'var', name: name.text, recv: '', args: [argOfNode(value, T, consts)], named: {}, line: line(n), rows };
 }
 
-/** The sites of the kinds a file's rows read, in document order. */
-function sitesOf(root, family, kinds) {
+/**
+ * The sites of the kinds a file's rows read, in document order.
+ * @param {Map<string, Function>} gates per site kind, the rows that could take a site (gatesOf); a
+ *   site no row could take is dropped before its arguments are read
+ */
+function sitesOf(root, family, kinds, gates) {
   const T = SYNTAX[family];
-  const consts = constsOf(root, T);
-  const read = (kind, types, fn) => (kinds.has(kind) && types?.length ? root.descendantsOfType(types).map((n) => fn(n, T, family, consts)) : []);
-  return [
-    ...read('call', T.calls, callSite), ...read('ann', T.anns, annSite), ...read('member', T.members, memberSite),
-    ...read('var', T.vars, varSite), ...read('key', T.keys, keySite), ...(kinds.has('export') && family === 'js' ? exportSites(root) : []),
-  ].filter(Boolean).sort((a, b) => a.line - b.line);
+  const readers = [['call', T.calls, callSite], ['ann', T.anns, annSite], ['member', T.members, memberSite], ['var', T.vars, varSite], ['key', T.keys, keySite]]
+    .filter(([kind, types]) => kinds.has(kind) && types?.length);
+  const byType = new Map();
+  readers.forEach(([kind, types, fn], rank) => {
+    for (const t of types) (byType.get(t) ?? byType.set(t, []).get(t)).push({ rank, fn, gate: gates.get(kind) });
+  });
+  // one walk of the tree for every node type read, the declarators naming constants among them
+  const nodes = root.descendantsOfType([...new Set([...byType.keys(), 'variable_declarator'])]);
+  const consts = constsOf(nodes.filter((n) => n.type === 'variable_declarator'), T);
+  const around = aroundOf(kinds.has('call'));
+  const found = [];
+  nodes.forEach((n, at) => {
+    for (const { rank, fn, gate } of byType.get(n.type) ?? []) {
+      const s = fn(n, T, family, consts, gate, around);
+      if (s) found.push({ s, rank, at });
+    }
+  });
+  const exports = kinds.has('export') && family === 'js' ? exportSites(root).map((s, at) => ({ s, rank: readers.length, at })) : [];
+  // by line, then in the order the kinds were once read one after another
+  return [...found, ...exports].sort((a, b) => a.s.line - b.s.line || a.rank - b.rank || a.at - b.at).map((x) => x.s);
 }
 
 // --- Rows ---
@@ -466,7 +548,8 @@ function nameOf(s, how) {
   if (how.startsWith('$opt:')) return nameIn(argOf(s, how.slice(5)));
   // the nearest call around this one the pattern names: what it is called on, or else what it is bound to
   if (how.startsWith('$outer:')) {
-    const o = s.outer?.().find((c) => re(how.slice(7)).test(callee(c)));
+    const want = re(how.slice(7));
+    const o = s.outer?.(want).find((c) => want.test(callee(c)));
     return o && (o.recv || o.as);
   }
   return how;
@@ -687,6 +770,38 @@ export function pointKinds(grammar) {
   return family ? [...new Set(ROWS.filter((r) => r.langs.includes(family)).map((r) => r.kind))] : [];
 }
 
+const gates = new Map();
+
+/**
+ * Per site kind, a test of the fields a site has before its arguments are read — callee, and for
+ * a key its value's type and the object it sits in: the rows of the kind that could take it, in
+ * row order. A kind with a row that tests nothing of these has no gate.
+ * @returns {Map<string, (s: {name: string, recv: string, type?: string, cls?: string}) => object[]>}
+ */
+function gatesOf(family, rows) {
+  if (!gates.has(family)) {
+    const tests = new Map();
+    for (const [site, rs] of Map.groupBy(rows, (r) => r.match.site)) {
+      if (rs.some((r) => !r.match.callee && !r.match.type && !r.match.within)) continue;
+      // one pattern of every callee turns most sites away in a single test
+      const any = rs.every((r) => r.match.callee) && new RegExp(rs.map((r) => `(?:${r.match.callee})`).join('|'));
+      const conds = rs.map((row) => {
+        const m = row.match;
+        return { row, callee: m.callee && re(m.callee), type: m.type && re(m.type), within: m.within && re(m.within) };
+      });
+      // a field the site does not carry yet cannot rule a row out
+      tests.set(site, (s) => {
+        const name = callee(s);
+        if (any && !any.test(name)) return [];
+        return conds.filter((c) => (!c.callee || c.callee.test(name))
+          && (!c.type || !('type' in s) || c.type.test(s.type ?? '')) && (!c.within || !('cls' in s) || c.within.test(s.cls ?? ''))).map((c) => c.row);
+      });
+    }
+    gates.set(family, tests);
+  }
+  return gates.get(family);
+}
+
 /**
  * Read a file's integration points.
  * @param {import('web-tree-sitter').Node} root
@@ -698,9 +813,9 @@ export function pointsOf(root, grammar, path) {
   const family = FAMILIES[grammar];
   if (!family) return [];
   const rows = ROWS.filter((r) => r.langs.includes(family));
-  const sites = sitesOf(root, family, new Set(rows.map((r) => r.match.site)));
+  const sites = sitesOf(root, family, new Set(rows.map((r) => r.match.site)), gatesOf(family, rows));
   const first = (s, boundBy, usable) => {
-    for (const row of rows) {
+    for (const row of s.rows ?? rows) {
       if (!usable(row) || !matches(row, s, boundBy, path)) continue;
       const ps = [pointOf(row, s, path) ?? []].flat();
       if (ps.length) return { row, ps };
