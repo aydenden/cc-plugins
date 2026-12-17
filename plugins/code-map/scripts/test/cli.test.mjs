@@ -58,7 +58,13 @@ test('extract reads .csproj files: project references become a fact and bound wh
     env: { ...process.env, CODE_MAP_CACHE_DIR: path.join(tmp, 'cache') },
   });
   assert.equal(r.status, 0, r.stderr);
-  const graph = JSON.parse(fs.readFileSync(path.join(JSON.parse(r.stdout).cache.dir, 'graph.json'), 'utf8'));
+  const summary = JSON.parse(r.stdout);
+  assert.deepEqual(summary.projects, {
+    'src/Web/Web.csproj': ['src/Core/Core.csproj'],
+    'src/Core/Core.csproj': [],
+    'tests/Web.Tests/Web.Tests.csproj': ['src/Web/Web.csproj'],
+  });
+  const graph = JSON.parse(fs.readFileSync(path.join(summary.cache.dir, 'graph.json'), 'utf8'));
   assert.deepEqual(graph.projects, {
     'src/Web/Web.csproj': ['src/Core/Core.csproj'],
     'src/Core/Core.csproj': [],

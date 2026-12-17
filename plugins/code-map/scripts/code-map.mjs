@@ -412,6 +412,8 @@ async function cmdExtract(args) {
     edges: graph.edges.length,
     folders: Object.fromEntries(Object.entries(folders).sort((a, b) => b[1] - a[1]).slice(0, 30)),
     topExternals: externals,
+    // .NET projects and what each references: where the model's containers usually lie
+    ...(Object.keys(graph.projects ?? {}).length && { projects: graph.projects }),
     model: fs.existsSync(modelFile) ? modelFile : `${modelFile} (not written yet)`,
     cache: { dir: cache.dir, evicted: eviction.evicted.length, totalBytes: eviction.totalBytes, overCap: eviction.overCap ?? false, note: eviction.skipped },
   };
