@@ -1,6 +1,6 @@
 # code-map
 
-코드 분석 스킬 하나. tree-sitter 로 결정적으로 뽑은 import·선언·참조 그래프 위에 Claude 가 의미 단위 그룹을 붙이고, 질문에 맞는 렌즈 하나(구조도·변경 겹쳐 보기·영향 범위·상태 흐름 검사)를 Mermaid 로 그린다. 상태 흐름은 XState v5 머신을 Java 없이 node BFS 로 끝까지 돌려 규칙별 최단 반례와 statechart 를 낸다. 내용이 그대로인 파일은 다시 파싱하지 않는다. PR 변경은 git 또는 gh(REST, 최대 3000파일)로 읽는다. 캐시는 `~/.claude/code-map/cache` 에 두고 기본 2G(`CODE_MAP_CACHE_MAX`)를 넘으면 오래 안 쓴 저장소부터 지운다. 의존 패키지 3개(web-tree-sitter·tree-sitter-wasm·xstate)는 플러그인 설치 때 자동으로 깔리고, 문법이 없으면 정규식 추출로 내려간다.
+코드 분석 스킬 하나. tree-sitter 로 결정적으로 뽑은 import·선언·참조 그래프 위에 Claude 가 의미 단위 그룹을 붙이고, 질문에 맞는 렌즈 하나(구조도·변경 겹쳐 보기·영향 범위·상태 흐름 검사)를 Mermaid 로 그린다. 결과는 text·json 으로도 내고, 어느 명령·커밋·그래프에서 나왔는지 출처 머리줄을 단다. 상태 흐름은 XState v5 머신을 Java 없이 node BFS 로 끝까지 돌려 규칙별 최단 반례와 statechart 를 낸다. 내용이 그대로인 파일은 다시 파싱하지 않는다. PR 변경은 git 또는 gh(REST, 최대 3000파일)로 읽는다. 캐시는 `~/.claude/code-map/cache` 에 두고 기본 2G(`CODE_MAP_CACHE_MAX`)를 넘으면 오래 안 쓴 저장소부터 지운다. 의존 패키지 3개(web-tree-sitter·tree-sitter-wasm·xstate)는 플러그인 설치 때 자동으로 깔리고, 문법이 없으면 정규식 추출로 내려간다.
 
 ## 설치
 
@@ -28,9 +28,9 @@
 | focus | 파일의 의존자(역 import), 심볼의 선언·사용처, 두 파일 사이 가장 짧은 사슬, 허브 파일 |
 | states | XState v5 머신 설정으로 쓴 모델을 BFS 로 끝까지 돌려 규칙별 최단 반례와 stateDiagram 을 낸다 |
 
-그림마다 다이어그램 선언 다음 줄에 `%% code-map <판> · <저장소> @ <커밋>[+dirty] · <날짜>` 주석이 붙는다. Mermaid 는 이 줄을 그리지 않는다.
+map·focus·path·hubs 는 `--format mermaid|text|json` 과 `--out FILE` 을 받는다. text 는 공통 폴더를 뗀 경로 목록, json 은 전체 경로다. 모든 결과에 출처 머리줄 `code-map@<판> <명령> <인자> | HEAD <커밋>(dirty) | graph <추출 시각> | at <실행 시각>` 이 붙는다 — Mermaid 는 선언 다음 줄 `%%` 주석, text·`report.txt` 는 첫 줄 `#`, json 은 `provenance`. 그림을 근거로 쓰는 후속 작업이 "지금 코드에서 실제로 돌린 결과인가"를 기계적으로 판정할 수 있게 한다.
 
-CLI 는 직접 돌릴 수도 있다: `node scripts/code-map.mjs detect|extract|map|changes|focus|path|hubs|check|cache` (사용법은 파일 머리말).
+CLI 는 직접 돌릴 수도 있다: `node scripts/code-map.mjs --help`, 명령별 옵션은 `node scripts/code-map.mjs <명령> --help`.
 
 ## 설계 판단
 
@@ -57,4 +57,4 @@ cd plugins/code-map && npm ci --ignore-scripts   # 로컬에서는 자동 설치
 node --test "plugins/code-map/scripts/test/*.test.mjs"
 ```
 
-결정 로직(`scripts/lib/` 의 graph·syntax·facts·fact-cache·packs·resolve·model·render·check·changes·focus·cache-policy)은 파일시스템을 만지지 않는다. I/O 는 `scripts/code-map.mjs` 와 어댑터(`cache.mjs`·`grammars.mjs`·`machine.mjs`·`fact-pool.mjs`·`fact-worker.mjs`)가 맡는다. 라이브러리는 어댑터에서만 import 한다.
+결정 로직(`scripts/lib/` 의 graph·syntax·facts·fact-cache·packs·resolve·model·render·emit·check·changes·focus·cache-policy)은 파일시스템을 만지지 않는다. I/O 는 `scripts/code-map.mjs` 와 어댑터(`cache.mjs`·`grammars.mjs`·`machine.mjs`·`fact-pool.mjs`·`fact-worker.mjs`)가 맡는다. 라이브러리는 어댑터에서만 import 한다.
