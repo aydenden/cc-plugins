@@ -133,6 +133,19 @@ test('check explores a statechart model, saves its chart and report, and exits 1
   assert.ok(saved.some((p) => p.endsWith('states/pay/report.txt')), saved.join(', '));
 });
 
+test('the request template in states-model.md runs and breaks its rule the way the text says', (t) => {
+  const doc = fs.readFileSync(new URL('../../skills/code-map/references/states-model.md', import.meta.url), 'utf8');
+  const section = doc.slice(doc.indexOf('## 요청·응답·취소 템플릿'));
+  const code = /```js\n([\s\S]*?)```/.exec(section)[1];
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  writeTree(tmp, { 'request.model.mjs': code });
+  const r = cm(['check', path.join(tmp, 'request.model.mjs'), '--repo', tmp], path.join(tmp, 'cache'));
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stderr, /LateReplyDoesNotOverwrite: BREAKS in 6 step\(s\)\n {2}0\. start[^\n]*\n {2}1\. SEND[^\n]*\n {2}2\. CLIENT_TIMEOUT[^\n]*\n {2}3\. RECEIVE[^\n]*\n {2}4\. SEND[^\n]*\n {2}5\. SAVE_OK[^\n]*\n {2}6\. DELIVER/);
+  assert.doesNotMatch(r.stderr, /NoDeadlock/);
+});
+
 test('🚨 check rejects a model without a machine and names the shape it wants', (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));

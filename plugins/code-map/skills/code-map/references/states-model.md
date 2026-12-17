@@ -50,6 +50,74 @@ export default ({ assign }) => ({
 - 독자가 동의한 문장 하나를 invariant 하나로 쓴다. 모델에 그 규칙을 표현할 변수가 없으면 context 에 추가한다. **규칙이 성립하게 만들려고 규칙을 약하게 고치지 않는다.**
 - 나갈 길이 없는 상태는 `NoDeadlock` 위반이다. 정상적인 끝은 `type: 'final'` 로 표시한다. 교착을 아예 검사하지 않으려면 `checkDeadlock: false` 를 쓴다.
 
+## 모델이 증거가 되려면
+
+검사기는 모델이 말하는 것만 검사한다. 아래를 어기면 "holds" 도 "BREAKS" 도 코드에 대해 아무것도 말하지 않는다.
+
+- **코드를 그대로 옮긴 모델의 반례는 독립 증거가 아니다.** 코드의 분기를 옮긴 모델에 코드에서 읽은 규칙을 걸면, 반례는 "코드가 이렇게 짜여 있다"를 다시 말할 뿐이다. 규칙은 코드가 아닌 출처(독자가 동의한 문장, 요구서, 티켓의 완료 조건)에서 받는다. 모델은 그 규칙에 필요한 것만 남기고 나머지는 뺀다 — 생략이 기본이다.
+- **문장과 식의 범위를 맞춘다.** 규칙을 식으로 옮긴 뒤 문장으로 다시 읽어 독자에게 보인다. "결제는 한 번만"이 `charges <= 1` 이면 "한 주문에서"인지 "한 세션에서"인지, 실패한 시도도 세는지가 식에 드러나야 한다. 식이 문장보다 좁으면 holds 는 문장에 대해 아무것도 말하지 않고, 넓으면 BREAKS 가 독자에게는 버그가 아니다. 어긋남을 찾으면 식을 고치되 규칙이 성립하게 만들려고 약하게 고치지 않는다.
+- **holds 는 안전 증명이 아니다.** 탐색한 모델 안에서, 적은 상수(사용자 2명, 재시도 2번) 안에서 깨지는 경로가 없다는 뜻이다. 상한에 닿았으면 그만큼도 아니다. 답에는 "이 모델·이 상수에서 반례 없음"으로 적는다.
+- **공허한 통과를 의심한다.** "요청이 오면 응답이 맞다"는 요청이 한 번도 오지 않는 모델에서도 성립한다. 규칙에 전제가 있으면 그 전제가 참인 상태에 실제로 닿는지 따로 본다 — 전제만 검사하는 임시 규칙 `(s) => !전제(s)` 를 걸어 BREAKS 가 나오는지 확인하는 식이다.
+- **원자 액션을 쪼갠다.** 코드에서 여러 단계(읽기 → 계산 → 쓰기, 받기 → 적용 → 정리)인 일을 이벤트 하나로 두면 그 사이에 끼어드는 경쟁이 모델에서 사라진다. 다른 쪽이 끼어들 수 있는 지점마다 이벤트를 나눈다.
+- **불법적 전역 지식을 쓰지 않는다.** 한 구성요소의 가드·액션이 다른 구성요소의 상태를 직접 읽으면, 실제로는 메시지로만 알 수 있는 것을 원자적으로 아는 모델이 된다. 구성요소마다 "실제로 무엇을 볼 수 있나"를 한 번 훑고, 볼 수 없는 것은 메시지(context 의 전송 중 값)로 옮긴다.
+- **진행 성질에는 공정성이 필요하다.** 이 검사기는 불변식과 교착만 본다. "결국 응답한다" 같은 성질은 아무것도 안 하는 동작이 반례가 되므로 공정성 가정이 있는 도구(TLA+ 의 WF/SF, FizzBee)로 넘긴다.
+
+## 시간
+
+- 현실의 시간 제약("응답은 30초 안에", "타이머는 요청 뒤에만 시작")은 **가드나 이벤트 순서**로 쓴다. 시계 값은 상태를 무한히 늘린다.
+- 지연(`after`)은 아무 때나 끝날 수 있는 이벤트로 탐색된다. 그래서 반례가 말하는 것은 "이 순서로 이벤트가 오면 이 상태에 닿는다"이지 "얼마나 자주·얼마나 오래"가 아니다. BREAKS 를 기간이나 확률로 읽지 않는다. 시간에 상한을 두면 그 상한 안에서 나타나는 오류만 찾는다.
+
+## 요청·응답·취소 템플릿
+
+요청 발사와 응답 도착은 **서로 다른 이벤트**로 쓰고, 응답은 **보낼 때의 요청 번호를 들고 온다.** 둘을 한 이벤트로 묶으면 "늦은 응답이 새 상태를 덮는다"가 모델에서 사라진다. 요청자와 처리자의 타이머는 각자 따로 끝날 수 있는 이벤트로 두고, 처리 단계마다 오류를 던지는지(오류 응답) 삼키는지(응답 없음)를 상수로 둔다.
+
+```js
+// request.model.mjs — 이 모양에서 시작해 단계·플래그·규칙을 대상에 맞게 바꾼다
+const SWALLOWS = { save: true };              // 처리자가 save 단계의 오류를 삼키면 true(응답 없음), 던지면 false(오류 응답)
+const MAX_REQUESTS = 2;
+
+export default ({ assign }) => ({
+  machine: {
+    type: 'parallel',
+    context: { req: 0, request: null, working: null, reply: null, shown: null, stale: false },
+    states: {
+      client: {
+        initial: 'idle',
+        states: {
+          idle: { on: { SEND: { guard: ({ context }) => context.req < MAX_REQUESTS, target: 'waiting', actions: assign(({ context }) => ({ req: context.req + 1, request: context.req + 1 })) } } },
+          waiting: { on: { CLIENT_TIMEOUT: 'idle' } },  // 요청자 타이머 — 응답을 기다리다 포기
+        },
+        // 응답 도착은 발사와 다른 이벤트이고, 보낼 때의 번호(reply.id)를 들고 온다
+        on: { DELIVER: { guard: ({ context }) => context.reply !== null, target: '.idle', actions: assign(({ context }) => ({ shown: context.reply.id, stale: context.stale || context.reply.id !== context.req, reply: null })) } },
+      },
+      server: {
+        initial: 'free',
+        states: {
+          free: { on: { RECEIVE: { guard: ({ context }) => context.request !== null, target: 'save', actions: assign(({ context }) => ({ working: context.request, request: null })) } } },
+          save: {
+            on: {
+              SAVE_OK: { target: 'free', actions: assign(({ context }) => ({ reply: { id: context.working, ok: true }, working: null })) },
+              SAVE_FAIL: { target: 'free', actions: assign(({ context }) => (SWALLOWS.save ? { working: null } : { reply: { id: context.working, ok: false }, working: null })) },
+              SERVER_TIMEOUT: { target: 'free', actions: assign({ working: null }) },  // 처리자 타이머 — 응답 없이 끝
+            },
+          },
+        },
+      },
+    },
+  },
+  // 요청 상한에서 모두 쉬는 상태는 탐색의 끝이지 교착이 아니다
+  checkDeadlock: false,
+  invariants: {
+    // 독자의 문장: "화면에 들어오는 결과는 마지막으로 보낸 요청의 것이다" — stale 은 그것을 보려고 둔 관측 변수
+    LateReplyDoesNotOverwrite: (s) => !s.context.stale,
+  },
+});
+```
+
+이 템플릿 그대로는 규칙이 6단계에서 깨진다(보내기 → 요청자 타임아웃 → 처리자가 받기 → 다시 보내기 → 첫 요청 저장 완료 → 도착). `DELIVER` 가드에 `context.reply.id === context.req` 를 더하면 성립한다 — 그다음 일은 실제 코드가 그 비교를 하는지 확인하는 것이다.
+
+규칙을 "보이는 결과의 번호 = 현재 번호"(`shown === req`)로 쓰지 않는다. 새 요청을 보낸 순간 지난 결과가 화면에 남아 있는 정상 상태까지 깨진 것으로 본다 — 문장과 식의 범위가 어긋난 예다.
+
 ## 그림(view)
 
 - `state(s)` 는 문자열을 돌려준다. 생략하면 들어가 있는 말단 상태(`paying`, 병렬이면 `A.a2 / B.b4`)가 라벨이다. 라벨은 독자가 보거나 신경 쓰는 것으로 짓는다("Paying", "Lease held, write pending"). 변수 이름은 넣지 않는다.
@@ -64,7 +132,7 @@ export default ({ assign }) => ({
 
 ## 출력
 
-stdout 은 `stateDiagram-v2` Mermaid 이고, stderr 는 보고다(규칙별 holds/BREAKS, 번호 붙은 경로, 저장 위치). 결과는 `<cache>/<repo-key>/states/<이름>/chart.mmd`·`report.txt` 에도 남는다. 종료코드는 깨진 규칙이 있으면 1, 없으면 0 이다. `machine` 이 없는 모델은 종료코드 2, 플러그인 설치에 xstate 가 없으면 종료코드 3 으로 멈춘다(플러그인을 다시 설치하거나 업데이트한다).
+stdout 은 `stateDiagram-v2` Mermaid 이고, stderr 는 보고다(규칙별 holds/BREAKS, 번호 붙은 경로, 저장 위치). 결과는 `<cache>/<repo-key>/states/<이름>/chart.mmd`·`report.txt` 에도 남는다. `--out DIR` 을 주면 그 폴더에 쓴다 — 다음 작업이 다시 돌려 볼 근거로 남길 때 쓴다. `report.txt` 첫 줄과 그림의 선언 다음 줄에는 출처 머리줄(`code-map@<판> check <인자> | HEAD <커밋>(dirty) | graph none | at <시각>`)이 붙는다. 종료코드는 깨진 규칙이 있으면 1, 없으면 0 이다. `machine` 이 없는 모델은 종료코드 2, 플러그인 설치에 xstate 가 없으면 종료코드 3 으로 멈춘다(플러그인을 다시 설치하거나 업데이트한다).
 
 ## 버그 경로 확인
 

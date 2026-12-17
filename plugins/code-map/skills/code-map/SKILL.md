@@ -11,7 +11,15 @@ argument-hint: "[경로] [--pr N | --range A..B | --working | --focus 파일·�
 - **사실 층(스크립트):** import·템플릿 엣지, 선언·참조, 외부 패키지, 변경 파일, 상태 공간 탐색. 결정적이며, 매번 같은 답을 낸다. 추출은 tree-sitter 문법(언어 팩 33개, Angular·Vue·Svelte·Astro·Razor 템플릿 포함)이 하고, 문법이 설치돼 있지 않으면 정규식으로 내려간다. 언어마다 어느 쪽이 읽었는지 extract 출력의 `extractors` 에 나온다.
 - **의미 층(너):** 무엇을 한 상자로 묶을지, 상자 이름, 상태 이름, 화살표 문구.
 
-CLI 는 `${CLAUDE_PLUGIN_ROOT}/scripts/code-map.mjs` 하나다. 아래에서는 `CM` 이라 쓴다. Bash 에는 이 변수가 없으므로, 실행할 때 경로를 펼쳐 쓴다. 명령은 대상 저장소 안에서 돌린다(`--repo DIR` 로 바꿀 수 있다).
+CLI 는 `${CLAUDE_PLUGIN_ROOT}/scripts/code-map.mjs` 하나다. 아래에서는 `CM` 이라 쓴다. Bash 에는 이 변수가 없으므로, 실행할 때 경로를 펼쳐 쓴다. 명령은 대상 저장소 안에서 돌린다(`--repo DIR` 로 바꿀 수 있다). 옵션은 `CM --help`, 명령 하나의 옵션은 `CM <명령> --help` 로 본다.
+
+## import 그래프가 보지 못하는 것
+
+그림의 화살표는 코드가 서로를 **가져다 쓰는** 관계다. 아래는 그래프에 없으므로, 질문이 여기에 걸리면 그림을 근거로 답하지 않고 코드를 읽는다.
+
+- **실행 순서**: 미들웨어·인터셉터·필터 파이프라인의 순서, 시작 시 등록 순서, 이벤트 처리 순서. 등록하는 줄이 import 하나로만 보인다.
+- **등록되지 않은 선언**: 파일은 있지만 라우트·DI 컨테이너·모듈에 등록되지 않아 실행되지 않는 코드도 그래프에서는 다른 파일과 똑같이 보인다.
+- **간접 연결**: DI 로 주입되는 인터페이스 → 구현, 이벤트·메시지 버스, 리플렉션·문자열 키 조회, 설정 파일로 고르는 구현, HTTP 로 이어지는 프런트엔드 ↔ 백엔드.
 
 ## 0. 렌즈를 하나만 고른다
 
@@ -32,7 +40,7 @@ node "$CM" detect     # git·gh·rg·codegraph·depcruise·fizz 유무, 캐시 �
 node "$CM" extract    # → <cache>/graph.json, 요약 JSON 출력
 ```
 
-extract 는 HEAD 가 같고 작업 트리가 깨끗하면 캐시를 재사용하고, 아니어도 내용이 그대로인 파일은 다시 파싱하지 않는다(`references/cache.md`). 출력의 `folders`·`langs`·`topExternals`·`model` 경로가 다음 단계의 재료다. map·changes·focus 는 extract 를 스스로 부르므로 따로 돌릴 필요가 없다.
+extract 는 HEAD 가 같고 작업 트리가 깨끗하고 code-map 판이 같으면 캐시를 재사용하고, 아니어도 내용이 그대로인 파일은 다시 파싱하지 않는다(`references/cache.md`). 출력의 `folders`·`langs`·`topExternals`·`model` 경로가 다음 단계의 재료다. map·changes·focus 는 extract 를 스스로 부르므로 따로 돌릴 필요가 없다.
 
 캐시는 `~/.claude/code-map/cache/<repo-key>/` 에 둔다. 상한은 기본 2G 이고 넘으면 오래 안 쓴 저장소부터 지운다. 이 정리로 model.json 이 지워졌으면 2단계를 다시 한다. 자세한 내용은 `references/cache.md`.
 
@@ -66,32 +74,37 @@ node "$CM" changes --pr 123                # gh: REST pulls/N/files, 최대 3000
 node "$CM" changes --working               # 커밋 전 작업 트리
 node "$CM" map --changes --open-changes    # 바뀐 그룹만 열고 +추가 −삭제 표시
 ```
-`gh pr view --json files` 는 쓰지 않는다. GraphQL 이 100개에서 잘라 버리기 때문이다(`references/change-sources.md`). 맵 밖(exclude·unplaced)에 떨어진 변경 파일은 stderr 에 따로 나오니, 빠뜨리지 말고 답에 적는다.
+`gh pr view --json files` 는 쓰지 않는다. GraphQL 이 100개에서 잘라 버리기 때문이다(`references/change-sources.md`). `changes` 출력은 상태별(A·M·D·R)·폴더별(앞 두 단계) 수와 줄 수(`total`·`folders`)에 파일 목록 50개다. 50개를 넘으면 `more` 가 나오고, 전부 보려면 `--all` 을 준다. 맵 밖(exclude·unplaced)에 떨어진 변경 파일은 stderr 에 따로 나오니, 빠뜨리지 말고 답에 적는다.
 
 **focus**
 ```bash
 node "$CM" focus --file src/billing/charge.ts [--depth 2]   # 의존자(역 import) + 이 파일이 쓰는 것
 node "$CM" focus --symbol chargeCard                        # 선언 파일 + 코드에서 그 이름을 쓰는 파일
 node "$CM" path --from src/web/app.ts --to src/db/pool.ts   # 엣지 방향을 따라 가장 짧은 사슬(없으면 반대 방향)
-node "$CM" hubs --top 10                                    # 가장 많이 의존받는·의존하는 파일(JSON)
+node "$CM" hubs --top 10                                    # 가장 많이 의존받는(in)·의존하는(out) 파일, 기본 JSON
 ```
+그림 대신 목록이 필요하면 `--format text`(공통 폴더를 뗀 경로, 그룹, 화살표 목록) 또는 `--format json`(전체 경로)을 준다. map·focus·path·hubs 가 같은 형식을 받고, `--out FILE` 로 같은 내용을 파일에도 쓴다. 큰 저장소에서 결과를 다른 스크립트로 거르려면 보조 스크립트를 짜기 전에 `--format json` 부터 쓴다.
 `--symbol` 은 선언과 참조(문자열·주석 밖)를 이름으로 맞춘다. 그래서 이름이 같은 다른 심볼도 잡히고 별칭을 통한 호출은 놓친다. 선언 파일에 엣지로 닿지 않는 사용처는 그림의 화살표에 "no import — same name?" 이 붙는다. 문법이 없어 정규식으로 읽은 파일은 단어 일치라 제목에 "(some files by text match)" 가 붙는다. 그런 결과는 답에 "근사"라고 적는다. `detect` 에서 codegraph 가 보이면 호출 수준 답은 `codegraph callers|impact <심볼> --json` 으로 받는다. 첫 사용이면 `codegraph init` 이 필요하다.
 
 **states**: `references/states-model.md` 를 읽고 모델을 XState v5 머신 설정으로 쓴다.
 
-1. 대상 흐름을 정하고, 독자(그 흐름의 동작이 맞는지 판단하는 사람)가 동의하는 규칙을 문장으로 받는다.
+1. 대상 흐름을 정하고, 독자(그 흐름의 동작이 맞는지 판단하는 사람)가 동의하는 규칙을 문장으로 받는다. 규칙은 코드에서 읽지 않는다 — 코드를 옮긴 모델에 코드에서 읽은 규칙을 걸면 반례는 코드를 다시 말할 뿐이다(`references/states-model.md` "모델이 증거가 되려면").
 2. 전이가 코드에 명시돼 있으면(enum+switch, reducer, XState 정의) 그것을 그대로 옮긴다. 아니면 코드를 읽고 쓴다. **네가 추론한 전이는 검사 전에 독자에게 보여 확인받는다.** LLM 추출은 시작 상태 누락과 지어낸 전이가 보고돼 있다.
 3. 모델은 캐시의 `states/` 나 스크래치 폴더에 `<이름>.model.mjs` 로 쓴다. 대상 저장소에는 쓰지 않는다.
-4. `node "$CM" check <이름>.model.mjs` 를 돌린다. 종료코드 1 은 규칙이 깨졌다는 뜻이다.
+4. `node "$CM" check <이름>.model.mjs [--out DIR]` 를 돌린다. 종료코드 1 은 규칙이 깨졌다는 뜻이다. holds 는 "이 모델·이 상수에서 반례 없음"이지 안전 증명이 아니다.
 5. **버그 경로는 실제 코드에 재생한다.** 테스트나 재현으로, 이벤트 하나에 한 단계씩 따라간다. 재현되지 않으면 모델이 틀렸다고 보고 고친다.
 
 상태가 상한(기본 50,000)에 닿으면 상수를 줄이거나 `maxStates` 를 올린다. `detect` 에 `fizz` 가 있으면 FizzBee 스펙으로 옮기는 것을 제안한다. FizzBee 는 자체 스킬을 `fizz install-skills` 로 설치한다. Java 를 써도 되고 정식 TLA+ 가 필요하면 사용자에게 `/pstack:statechart` 를 안내한다. 그 스킬은 위임 호출이 막혀 있어서 대신 부를 수 없다.
 
 ## 4. 답하기
 
-- Mermaid 를 ` ```mermaid ` 블록으로 보여 준다. GitHub·아티팩트가 그대로 렌더한다. 다이어그램 선언 다음 줄의 `%% code-map <판> · <저장소> @ <커밋> · <날짜>` 주석은 지우지 않는다. 렌더되지 않고, 붙여 넣은 그림이 어느 커밋에서 나왔는지 남긴다. 상자가 많아 채팅에서 읽기 어려우면 아티팩트로 게시할 수 있다(사용자에게 한 줄로 제안).
+- Mermaid 를 ` ```mermaid ` 블록으로 보여 준다. GitHub·아티팩트가 그대로 렌더한다. 다이어그램 선언 다음 줄의 출처 머리줄 `%% code-map@<판> <명령> <인자> | HEAD <커밋>(dirty) | graph <추출 시각> | at <실행 시각>` 은 지우지 않는다. 렌더되지 않고, 붙여 넣은 그림이 어느 명령·커밋·그래프에서 나왔는지 남긴다. text 형식과 report.txt 는 같은 줄을 `# ` 로 첫 줄에, json 은 `provenance` 에 담는다. 상자가 많아 채팅에서 읽기 어려우면 아티팩트로 게시할 수 있다(사용자에게 한 줄로 제안).
 - 그림 아래 **3줄 이하**로 쓴다: 최상위 구조 한 문장, 질문에 대한 답, 확신 없는 것(unplaced, 맵 밖 변경, 근사 결과, 상한 도달).
 - states 는 깨진 규칙마다 한 줄을 쓴다: 규칙, 독자의 문장, report 의 번호 경로. 그리고 모델이 빼놓은 것도 적는다.
+
+## 서브에이전트에 맡길 때
+
+조사를 서브에이전트에 맡기면 그 보고에 **실행한 code-map 명령 그대로와 출력 요지(머리줄 포함)** 를 반드시 넣게 한다. 위임 지시에 이 문장을 적는다. 이 요구가 없으면 서브에이전트는 code-map 을 쓰지 않고 손으로 찾은 결과를 같은 말투로 보고하고, 받는 쪽은 둘을 구별할 수 없다. 보고에 명령과 출력이 없으면 그 결론을 그림 근거로 쓰지 않는다.
 
 ## 넘길 곳
 
