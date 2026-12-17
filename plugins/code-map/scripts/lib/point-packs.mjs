@@ -9,7 +9,8 @@
  * - `match` which sites it takes — the field kinds are capped (MATCH_FIELDS) so a row stays a pattern
  *   rather than a program:
  *   - `site` call | ann (decorator, attribute, annotation) | member (class field or property) |
- *     export (a name a JS module exports, `default` for its default export)
+ *     export (a name a JS module exports, `default` for its default export) | var (a JS variable
+ *     given a value, the value its one argument; a `.replace` on it is looked through)
  *   - `callee` regex on the callee as written, receiver included (`axios.get`, `router.get`); on an
  *     export, its name
  *   - `file` regex on the file's path; its `path` and `verb` groups are what `$file` takes
@@ -22,10 +23,15 @@
  *   - `nest` regex on the names of the calls around this one whose first argument is a key it
  *     sits under (a nested route config)
  *   - `optional` a missing key is an empty one (`@Get()`); `literal` the key must have written
- *     text, not be a bare name — keeps `map.get(k)` out
+ *     text, not be a bare name — keeps `map.get(k)` out; `tail` the key starts at its first written
+ *     text, dropping a base computed before it
  *   - `method` a fixed method, `$name` the callee's name, `$verb` the HTTP verb the name carries,
  *     `$file` the `verb` group of the file pattern (any method without one), or `opt:<name>|<default>`
- *   - `id`, `base`, `onto` `$as` the bound name, `$recv` the receiver, `$cls` the class, `$argN` a name passed
+ *   - `in` the name of a function option whose return value holds the key and method
+ *   - `id`, `base`, `onto` `$as` the bound name, `$recv` the receiver, `$cls` the class, `$argN` a name
+ *     passed, `$opt:<name>` a name passed as an option, `$outer:<regex>` the nearest call around this
+ *     one with a matching callee — its receiver, or else its bound name; a list takes the first found.
+ *     A row needing `$argN`, `$opt:` or `$outer:` does not apply where that name is missing
  * - `mounted` a prefix reached only through its mounts — a router
  * - `tokens` `aspnet`: route tokens and rooted templates; `sveltekit`: a rest parameter that also
  *   matches no segment
@@ -85,6 +91,17 @@ export const ROWS = [
 
   { rule: 'react-router-route', langs: JS, kind: 'http', role: 'serve', match: { site: 'call', callee: '^route$', file: '(^|/)app/routes\\.[jt]s$' }, take: { key: 0, literal: true, method: '*', nest: '^(route|prefix)$' } },
   { rule: 'react-router-index', langs: JS, kind: 'http', role: 'serve', match: { site: 'call', callee: '^index$', file: '(^|/)app/routes\\.[jt]s$' }, take: { method: '*', nest: '^(route|prefix)$' } },
+
+  // --- RTK Query: endpoints under the API whose base query is a prefix ---
+  { rule: 'rtk-base', langs: JS, kind: 'http', role: 'prefix', match: { site: 'call', callee: '^fetchBaseQuery$' }, take: { key: 'baseUrl', optional: true, id: ['$as', '$outer:^createApi$'] } },
+  { rule: 'rtk-api', langs: JS, kind: 'http', role: 'prefix', match: { site: 'call', callee: '^createApi$' }, take: { id: '$as', base: '$opt:baseQuery' } },
+  { rule: 'rtk-endpoint', langs: JS, kind: 'http', role: 'call', match: { site: 'call', callee: '\\.(query|mutation|infiniteQuery)$' }, take: { in: 'query', key: [0, 'url'], method: 'opt:method|GET', base: '$outer:^(createApi|[\\w$.]+\\.injectEndpoints)$' } },
+
+  // --- Generated clients: the path is written out, the base comes at run time ---
+  { rule: 'openapi-fetch-client', langs: JS, kind: 'http', role: 'prefix', match: { site: 'call', callee: '^createClient$' }, take: { key: 'baseUrl', id: '$as' } },
+  { rule: 'openapi-fetch-call', langs: JS, kind: 'http', role: 'call', match: { site: 'call', callee: `^[\\w$.]+\\.(${VERBS.toUpperCase()}|TRACE)$` }, take: { key: 0, method: '$name', base: '$recv', literal: true } },
+  { rule: 'openapi-generator-path', langs: JS, kind: 'http', role: 'call', conf: 'inferred', match: { site: 'var', callee: '^localVarPath$' }, take: { key: 0, literal: true } },
+  { rule: 'nswag-url', langs: JS, kind: 'http', role: 'call', conf: 'inferred', match: { site: 'var', callee: '^url_$' }, take: { key: 0, literal: true, tail: true } },
 
   // --- FE HTTP clients ---
   { rule: 'fetch', langs: JS, kind: 'http', role: 'call', match: { site: 'call', callee: '^(fetch|\\$fetch|ofetch|useFetch|useLazyFetch)$' }, take: { key: 0, method: 'opt:method|GET' } },

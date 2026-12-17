@@ -210,6 +210,52 @@ test('React Router: a route config serves each route path, nested ones under the
   assert.equal(await pointsOf('src/lib/routes.ts', ['route("a", "b");', 'router.route("/c");']).then((p) => p && brief(p)), undefined);
 });
 
+test('RTK Query: fetchBaseQuery is the prefix of its API, an endpoint key is what its query returns', needsInstall, async () => {
+  const ps = await pointsOf('web/api.ts', [
+    'export const api = createApi({',
+    "  baseQuery: fetchBaseQuery({ baseUrl: '/api' }),",
+    '  endpoints: (builder) => ({',
+    '    getPost: builder.query({ query: (id) => `post/${id}` }),',
+    "    addPost: builder.mutation({ query: (body) => ({ url: 'posts', method: 'POST', body }) }),",
+    '  }),',
+    '});',
+    "const baseQuery = fetchBaseQuery({ baseUrl: process.env.API });",
+    'export const other = createApi({ baseQuery, endpoints: (b) => ({ x: b.query({ query: () => "/x" }) }) });',
+    'export const more = api.injectEndpoints({ endpoints: (b) => ({ y: b.mutation({ query: () => { return { url: "/y", method: "DELETE" }; } }) }) });',
+  ]);
+  assert.deepEqual(brief(ps), [
+    'http prefix /api id=api @2',
+    'http call GET post/{id} base=api @4',
+    'http call POST posts base=api @5',
+    'http prefix $API id=baseQuery @8',
+    'http prefix id=other base=baseQuery @9',
+    'http call GET /x base=other @9',
+    'http call DELETE /y base=api @10',
+  ]);
+});
+
+test('generated clients: openapi-fetch calls by upper-case method under its client; generator path variables are inferred calls without their runtime base', needsInstall, async () => {
+  const ps = await pointsOf('web/gen/api.ts', [
+    'const client = createClient<paths>({ baseUrl: "https://api.example.com/v1" });',
+    'const { data } = await client.GET("/blogposts/{post_id}", { params: { path: { post_id: "1" } } });',
+    'await client.POST("/blogposts", { body });',
+    'let localVarPath = `/pets/${this.configuration.encodeParam({ name: "petId", value: petId })}`;',
+    'let url_ = this.baseUrl + "/api/Users/{id}";',
+    'url_ = url_.replace("{id}", encodeURIComponent("" + id));',
+    'const label = "/not/a/path";',
+    'const other = createClient(ElizaService, transport);',
+    'const localVarPath = `/pet/{petId}`.replace(`{${"petId"}}`, encodeURIComponent(String(petId)));',
+  ]);
+  assert.deepEqual(brief(ps), [
+    'http prefix https://api.example.com/v1 id=client @1',
+    'http call GET /blogposts/{post_id} base=client @2',
+    'http call POST /blogposts base=client @3',
+    'http call /pets/{this.configuration.encodeParam({ name: "petId", value: petId })} inferred @4',
+    'http call /api/Users/{id} inferred @5',
+    'http call /pet/{petId} inferred @9',
+  ]);
+});
+
 test('Express: an app or router is a prefix, a handler route serves under it, `use` mounts a router', needsInstall, async () => {
   const ps = await pointsOf('srv/app.js', [
     'const app = express();',

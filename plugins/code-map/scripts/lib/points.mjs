@@ -12,7 +12,7 @@ import { ROWS } from './point-packs.mjs';
 /**
  * @typedef {{parts: import('./link.mjs').Part[]}|{obj: Record<string, Arg>}|{fn: true, ret?: Arg}|{arr: Arg[]}|{other: true}} Arg
  * @typedef {object} Site
- * @property {'call'|'ann'|'member'|'export'} site
+ * @property {'call'|'ann'|'member'|'export'|'var'} site
  * @property {string} name the callee's, annotation's or member's own name
  * @property {string} recv what the callee is called on, as written; '' for none
  * @property {Arg[]} args positional arguments
@@ -37,6 +37,7 @@ const SYNTAX = {
     concat: 'binary_expression', names: ['identifier', 'member_expression', 'this'],
     arrays: ['array'], objects: ['object'], fns: ['arrow_function', 'function_expression', 'function'],
     classes: ['class_declaration', 'class', 'abstract_class_declaration'], calls: ['call_expression'], anns: ['decorator'],
+    vars: ['variable_declarator', 'assignment_expression'],
   },
   cs: {
     strings: ['string_literal', 'verbatim_string_literal', 'raw_string_literal', 'interpolated_string_expression'],
@@ -115,9 +116,12 @@ function partsOf(n, T, consts, first = true) {
 function argOfNode(n, T, consts) {
   const parts = partsOf(n, T, consts);
   if (parts) return { parts };
+  if (n.type === 'parenthesized_expression' && n.namedChildren[0]) return argOfNode(n.namedChildren[0], T, consts);
   if (T.objects.includes(n.type)) {
     const obj = {};
     for (const p of n.namedChildren) {
+      // `{ baseQuery }`: the option is the name itself
+      if (p.type === 'shorthand_property_identifier') obj[p.text] = { parts: [{ ref: 'const', name: p.text }] };
       if (p.type !== 'pair') continue;
       const k = p.childForFieldName('key');
       const key = T.strings.includes(k.type) ? partsOf(k, T, consts).map((x) => x.lit ?? '').join('') : k.text;
@@ -218,8 +222,10 @@ function outerCalls(c, T, family, consts) {
     if (!T.calls.includes(p.type) || p.childForFieldName('arguments') === null) continue;
     const list = p.childForFieldName('arguments');
     if (c.startIndex < list.startIndex) continue; // inside the callee, not an argument
-    const who = family === 'java' ? { name: p.childForFieldName('name').text } : calleeOf(p.childForFieldName('function'), family);
-    if (who) out.push({ name: who.name, ...argsOf(list, T, consts) });
+    const who = family === 'java'
+      ? { name: p.childForFieldName('name').text, recv: flat(p.childForFieldName('object')?.text ?? '') }
+      : calleeOf(p.childForFieldName('function'), family);
+    if (who) out.push({ ...who, ...argsOf(list, T, consts), as: boundName(p) });
   }
   return out;
 }
@@ -317,13 +323,27 @@ function constsOf(root, T) {
   return consts;
 }
 
-/** Every site of a file, in document order. */
-function sitesOf(root, family) {
+/** A JS variable given a value where it is declared or assigned: `let url_ = base + "/x"`. */
+function varSite(n, T, family, consts) {
+  const name = n.childForFieldName(n.type === 'variable_declarator' ? 'name' : 'left');
+  let value = n.childForFieldName(n.type === 'variable_declarator' ? 'value' : 'right');
+  if (name?.type !== 'identifier' || !value) return null;
+  // `` `/pet/{petId}`.replace(…) ``: the template a generator fills in is the key
+  while (value.type === 'call_expression' && /\.replace(All)?$/.test(value.childForFieldName('function')?.text ?? '')) {
+    value = value.childForFieldName('function').childForFieldName('object');
+  }
+  return { site: 'var', name: name.text, recv: '', args: [argOfNode(value, T, consts)], named: {}, line: line(n) };
+}
+
+/** The sites of the kinds a file's rows read, in document order. */
+function sitesOf(root, family, kinds) {
   const T = SYNTAX[family];
   const consts = constsOf(root, T);
-  const read = (types, fn) => (types?.length ? root.descendantsOfType(types).map((n) => fn(n, T, family, consts)) : []);
-  return [...read(T.calls, callSite), ...read(T.anns, annSite), ...read(T.members, memberSite), ...(family === 'js' ? exportSites(root) : [])]
-    .filter(Boolean).sort((a, b) => a.line - b.line);
+  const read = (kind, types, fn) => (kinds.has(kind) && types?.length ? root.descendantsOfType(types).map((n) => fn(n, T, family, consts)) : []);
+  return [
+    ...read('call', T.calls, callSite), ...read('ann', T.anns, annSite), ...read('member', T.members, memberSite),
+    ...read('var', T.vars, varSite), ...(kinds.has('export') && family === 'js' ? exportSites(root) : []),
+  ].filter(Boolean).sort((a, b) => a.line - b.line);
 }
 
 // --- Rows ---
@@ -332,7 +352,10 @@ const callee = (s) => (s.recv ? `${s.recv}.${s.name}` : s.name);
 
 /** The argument a row's `key` or option names: a position, a named argument, or an option of an object argument. */
 function argOf(s, key) {
-  if (Array.isArray(key)) return key.map((k) => argOf(s, k)).find(Boolean);
+  if (Array.isArray(key)) {
+    const found = key.map((k) => argOf(s, k));
+    return found.find((a) => first(a)?.parts) ?? found.find(Boolean);
+  }
   if (typeof key === 'number') return s.args[key];
   if (s.named[key]) return s.named[key];
   return s.args.find((a) => a.obj?.[key])?.obj[key];
@@ -343,13 +366,23 @@ const nameIn = (a) => (a?.parts?.length === 1 && a.parts[0].ref ? a.parts[0].nam
 
 function nameOf(s, how) {
   if (!how) return undefined;
+  if (Array.isArray(how)) return how.map((h) => nameOf(s, h)).find(Boolean);
   if (how === '$as') return s.as;
   if (how === '$recv') return s.recv || undefined;
   if (how === '$cls') return s.cls;
   const arg = /^\$arg(\d)$/.exec(how);
   if (arg) return nameIn(s.args[Number(arg[1])]);
+  if (how.startsWith('$opt:')) return nameIn(argOf(s, how.slice(5)));
+  // the nearest call around this one the pattern names: what it is called on, or else what it is bound to
+  if (how.startsWith('$outer:')) {
+    const o = s.outer?.().find((c) => re(how.slice(7)).test(callee(c)));
+    return o && (o.recv || o.as);
+  }
   return how;
 }
+
+// a name that is what the point is about: the row does not apply without it
+const needed = (how) => (Array.isArray(how) ? how.every(needed) : /^\$(arg\d|opt:|outer:)/.test(how ?? ''));
 
 function methodOf(s, how) {
   if (!how) return undefined;
@@ -425,20 +458,26 @@ function pointOf(row, s, path) {
   const t = row.take;
   let parts = row.role === 'escape' ? [lit(s.name)] : [];
   const route = t.key === '$file' ? fileRoute(row, path) : null;
+  // `in`: the key and method are in what a function option returns
+  const ret = t.in && argOf(s, t.in)?.ret;
+  if (t.in && !ret) return null;
+  const from = ret ? { ...s, args: [ret], named: {} } : s;
   if (route) parts = route.parts;
   else if (t.key !== undefined) {
-    const found = first(argOf(s, t.key))?.parts;
+    const found = first(argOf(from, t.key))?.parts;
     if (!found && !t.optional) return null;
     if (found && t.literal && !found.some((p) => 'lit' in p)) return null;
     parts = found ?? [];
+    // `tail`: a generator puts a runtime base before the path it writes out
+    if (t.tail) parts = parts.slice(Math.max(0, parts.findIndex((p) => 'lit' in p)));
   }
   if (t.nest) parts = nested(parts, s, t.nest);
   if (row.tokens === 'aspnet') parts = aspnetTokens(parts, s);
   // a SvelteKit rest parameter matches zero segments too: the optional catch-all's spelling
   if (row.tokens === 'sveltekit') parts = parts.map((p) => ('lit' in p ? lit(p.lit.replace(/(^|\/)\[(\.\.\.[^\]]+)\](?=\/|$)/g, '$1[[$2]]')) : p));
-  const method = t.method === '$file' ? route?.method ?? '*' : methodOf(s, t.method);
+  const method = t.method === '$file' ? route?.method ?? '*' : methodOf(from, t.method);
   const names = { id: nameOf(s, t.id), base: nameOf(s, t.base), onto: nameOf(s, t.onto) };
-  if (t.onto && !names.onto) return null;
+  if (['id', 'base', 'onto'].some((k) => t[k] && needed(t[k]) && !names[k])) return null;
   // an ASP.NET action template starting at the root ignores the controller's route
   if (row.tokens === 'aspnet' && /^~?\//.test(parts[0]?.lit ?? '')) delete names.base;
   return {
@@ -460,7 +499,7 @@ export function pointsOf(root, grammar, path) {
   const family = FAMILIES[grammar];
   if (!family) return [];
   const rows = ROWS.filter((r) => r.langs.includes(family));
-  const sites = sitesOf(root, family);
+  const sites = sitesOf(root, family, new Set(rows.map((r) => r.match.site)));
   const first = (s, boundBy, usable) => {
     for (const row of rows) {
       if (!usable(row) || !matches(row, s, boundBy, path)) continue;
