@@ -27,6 +27,7 @@ import { buildGraph, isManifest, langOf, makeContext } from './lib/graph.mjs';
 import { fromMachine, loadXstate } from './lib/machine.mjs';
 import { openGrammars } from './lib/grammars.mjs';
 import { assignFiles, buildView, foldChanges, groupsWithChanges, validateModel, viewWarnings } from './lib/model.mjs';
+import { query } from './lib/query.mjs';
 import { renderStates, renderStructure } from './lib/render.mjs';
 
 const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', 'build', 'target', 'vendor', '.venv', 'venv', '__pycache__', '.next', 'out', 'coverage']);
@@ -42,6 +43,16 @@ const OUTPUT_OPTIONS = [
   ['--out FILE', 'also write the output to FILE'],
 ];
 const REPO_OPTION = ['--repo DIR', 'the repository to read (default: the current directory)'];
+// one set of graph filters for every lens; lib/query.mjs gives them their meaning
+const FILTER_OPTIONS = [
+  ['--prefix a/,b/', 'only files under these folders'],
+  ['--lang js,py', 'only files of these languages (as extract lists them)'],
+  ['--exclude RE', 'drop files matching RE'],
+  ['--focus RE', 'only files matching RE and their neighbours'],
+  ['--focus-depth N', 'hops of neighbours --focus keeps (default 1)'],
+  ['--reaches RE', 'only files matching RE and everything that depends on them'],
+];
+const COLLAPSE_OPTION = ['--collapse N|RE', 'fold files into their first N folders, or into what RE matches'];
 
 /** Each command: what it does, and its options in the order a reader needs them. */
 const HELP = {
@@ -56,7 +67,7 @@ const HELP = {
       ['--summaries', 'add each group summary to its box'],
       ['--max-edges N', 'warn above N arrows (default 25)'],
       ['--model FILE', 'a model.json other than the cached one'],
-      ...OUTPUT_OPTIONS, REPO_OPTION,
+      ...FILTER_OPTIONS, ...OUTPUT_OPTIONS, REPO_OPTION,
     ],
   },
   changes: {
@@ -75,11 +86,12 @@ const HELP = {
       ['--file PATH', 'a repo-relative file'],
       ['--symbol NAME', 'a name declared somewhere in the repo'],
       ['--depth N', 'hops of importers to follow (default 2)'],
-      ...OUTPUT_OPTIONS, REPO_OPTION,
+      ['--model FILE', 'a model.json other than the cached one, for group names'],
+      ...FILTER_OPTIONS, COLLAPSE_OPTION, ...OUTPUT_OPTIONS, REPO_OPTION,
     ],
   },
-  path: { does: 'the shortest chain of edges between two files', options: [['--from PATH', ''], ['--to PATH', ''], ...OUTPUT_OPTIONS, REPO_OPTION] },
-  hubs: { does: 'files with the most incoming and outgoing edges', options: [['--top N', 'how many of each (default 10)'], ...OUTPUT_OPTIONS, REPO_OPTION] },
+  path: { does: 'the shortest chain of edges between two files', options: [['--from PATH', ''], ['--to PATH', ''], ...FILTER_OPTIONS, ...OUTPUT_OPTIONS, REPO_OPTION] },
+  hubs: { does: 'files with the most incoming and outgoing edges', options: [['--top N', 'how many of each (default 10)'], ...FILTER_OPTIONS, COLLAPSE_OPTION, ...OUTPUT_OPTIONS, REPO_OPTION] },
   check: {
     does: 'explore a state model (MODEL.mjs) for broken rules; exits 1 when one breaks',
     options: [
@@ -111,6 +123,9 @@ function helpText(cmd) {
     'output options (map, focus, path, hubs):',
     ...optionLines(OUTPUT_OPTIONS),
     '',
+    'graph filters (map, focus, path, hubs; --collapse in focus --file and hubs):',
+    ...optionLines([...FILTER_OPTIONS, COLLAPSE_OPTION]),
+    '',
     'exit codes: 0 ok · 1 a check found a broken rule · 2 usage or input error · 3 a tool or file failed',
   ].join('\n');
 }
@@ -136,6 +151,38 @@ const intArg = (v, name) => {
   if (!Number.isInteger(n) || n <= 0) throw new UsageError(`--${name} needs a positive integer, got "${v}"`);
   return n;
 };
+
+const listArg = (v) => (typeof v === 'string' ? v.split(',').map((s) => s.trim()).filter(Boolean) : undefined);
+
+/**
+ * The graph a lens reads: the extracted one cut down by the filter options.
+ * @param {{withCollapse?: boolean}} [opts] whether --collapse folds this graph too
+ */
+function filtered(graph, args, { withCollapse = false } = {}) {
+  for (const name of ['exclude', 'focus', 'reaches', ...(withCollapse ? ['collapse'] : [])]) checkPattern(args, name);
+  if (!withCollapse && args.collapse !== undefined) throw new UsageError(`--collapse works in focus --file and hubs only`);
+  return query(graph, {
+    prefix: listArg(args.prefix),
+    lang: listArg(args.lang),
+    exclude: args.exclude,
+    focus: args.focus,
+    depth: args['focus-depth'] === '0' ? 0 : intArg(args['focus-depth'], 'focus-depth'),
+    reaches: args.reaches,
+    collapse: withCollapse ? args.collapse : undefined,
+  });
+}
+
+function checkPattern(args, name) {
+  if (args[name] === undefined) return;
+  if (typeof args[name] !== 'string') throw new UsageError(`--${name} needs a value`);
+  try { new RegExp(args[name]); } catch (err) { throw new UsageError(`--${name}: ${err.message}`); }
+}
+
+/** A file the user named must survive the filters, or the lens would answer about nothing. */
+function requireFile(view, file) {
+  if (view.files.includes(file)) return;
+  throw new UsageError(`${file} is not in the graph the filters leave (paths are repo-relative)`);
+}
 
 // --- process helpers ---
 
@@ -369,8 +416,9 @@ function loadModel(cache, args) {
 }
 
 async function cmdMap(args) {
-  const { cache, graph } = await extract(args.repo ?? process.cwd());
+  const { cache, graph: extracted } = await extract(args.repo ?? process.cwd());
   const { model } = loadModel(cache, args);
+  const graph = filtered(extracted, args);
   const changes = args.changes || args['open-changes'] ? readJson(path.join(cache.dir, 'changes.json')) : null;
   if ((args.changes || args['open-changes']) && !changes) throw new UsageError('no changes recorded — run `changes` first');
   let open = typeof args.open === 'string' ? args.open.split(',').map((s) => s.trim()).filter(Boolean) : [];
@@ -445,8 +493,8 @@ const lineCount = (text) => (text === '' ? 0 : text.split('\n').length - (text.e
 
 async function cmdFocus(args) {
   const { root, cache, graph } = await extract(args.repo ?? process.cwd());
-  const modelFile = path.join(cache.dir, 'model.json');
-  const model = readJson(modelFile);
+  // group names are a help here, not a need: without --model a missing or broken cached model is skipped
+  const model = args.model ? loadModel(cache, args).model : readJson(path.join(cache.dir, 'model.json'));
   const assigned = model && !validateModel(model).length ? assignFiles(model, graph.files) : { owner: new Map(), excluded: [] };
   const { owner } = assigned;
   const excluded = new Set(assigned.excluded);
@@ -465,9 +513,25 @@ async function cmdFocus(args) {
   if (onPath('codegraph')) notes.push('codegraph is installed — for call-level answers run `codegraph callers|impact <symbol> --json` (after `codegraph init`)');
   if (args.file) {
     if (!graph.files.includes(args.file)) throw new UsageError(`${args.file} is not a source file in the graph (paths are repo-relative)`);
-    const { nodes, edges } = fileFocus(graph, args.file, intArg(args.depth, 'depth') ?? 2);
-    const list = [...nodes].sort((a, b) => a[1] - b[1]).map(([file, hop]) => ({ id: file, role: hop === 0 ? 'focus' : hop < 0 ? 'dependency' : 'user', group: groupName(file) }));
-    const { text, dropped } = output({ title: `Who depends on ${args.file}`, nodes: list, edges }, args, provenance);
+    checkPattern(args, 'collapse');
+    // the focus file must stay a node of its own, so folding comes after the lens
+    const view = filtered(graph, { ...args, collapse: undefined });
+    requireFile(view, args.file);
+    const { nodes, edges } = fileFocus(view, args.file, intArg(args.depth, 'depth') ?? 2);
+    const roleOf = (hop) => (hop === 0 ? 'focus' : hop < 0 ? 'dependency' : 'user');
+    let list = [...nodes].sort((a, b) => a[1] - b[1]).map(([file, hop]) => ({ id: file, role: roleOf(hop), group: groupName(file) }));
+    let shown = edges;
+    if (args.collapse) {
+      const folded = query({ files: list.map((n) => n.id), edges }, { collapse: args.collapse, unfolded: [args.file] });
+      const byId = new Map(list.map((n) => [n.id, n]));
+      list = Object.entries(folded.members).map(([id, files]) => {
+        const roles = files.map((f) => byId.get(f).role);
+        const groups = new Set(files.map((f) => byId.get(f).group));
+        return { id, role: ['focus', 'user', 'dependency'].find((r) => roles.includes(r)), group: groups.size === 1 ? [...groups][0] : null, count: files.length };
+      });
+      shown = folded.edges;
+    }
+    const { text, dropped } = output({ title: `Who depends on ${args.file}`, nodes: list, edges: shown }, args, provenance);
     if (dropped) notes.push(`${dropped} file(s) left off the chart`);
     notes.push(`importers by hop: ${[...nodes].filter(([, h]) => h > 0).length}, imported by it: ${[...nodes].filter(([, h]) => h < 0).length}`);
     return { text, notes };
@@ -485,7 +549,11 @@ async function cmdFocus(args) {
       if (t.defs.length) f.defs = [{ name, kind: 'text' }];
       if (t.users.length) f.refs = [name];
     }
-    const { defs, users } = symbolFocus(facts, name, graph);
+    const view = filtered(graph, args);
+    const kept = new Set(view.files);
+    const found = symbolFocus(facts, name, view);
+    const defs = found.defs.filter((f) => kept.has(f));
+    const users = found.users.filter((u) => kept.has(u.file));
     const approximate = facts.some((f) => f.extractor === 'regex');
     if (!defs.length) notes.push(`no declaration of "${name}" found`);
     const edges = users.flatMap((u) => defs.map((d) => ({ from: u.file, to: d, label: u.suspect ? 'no import — same name?' : undefined })));
@@ -506,10 +574,12 @@ async function cmdPath(args) {
   for (const f of [args.from, args.to]) {
     if (!graph.files.includes(f)) throw new UsageError(`${f} is not a source file in the graph (paths are repo-relative)`);
   }
-  let steps = pathBetween(graph, args.from, args.to);
+  const view = filtered(graph, args);
+  for (const f of [args.from, args.to]) requireFile(view, f);
+  let steps = pathBetween(view, args.from, args.to);
   const notes = [];
   if (!steps) {
-    steps = pathBetween(graph, args.to, args.from);
+    steps = pathBetween(view, args.to, args.from);
     if (!steps) return { text: '', notes: [`no chain of edges joins ${args.from} and ${args.to} in either direction`] };
     notes.push(`no chain from ${args.from} to ${args.to}; showing the reverse, ${args.to} depends on ${args.from}`);
   }
@@ -523,7 +593,7 @@ async function cmdPath(args) {
 
 async function cmdHubs(args) {
   const { graph } = await extract(args.repo ?? process.cwd());
-  const top = hubs(graph, intArg(args.top, 'top') ?? 10);
+  const top = hubs(filtered(graph, args, { withCollapse: true }), intArg(args.top, 'top') ?? 10);
   const nodes = [...top.in.map((h) => ({ id: h.file, role: 'in', count: h.count })), ...top.out.map((h) => ({ id: h.file, role: 'out', count: h.count }))];
   return output({ title: 'Files most depended on (in) and depending on most (out)', nodes, edges: [] }, args, provenanceOf(args, graph.stamp, graph.builtAt), { defaultFormat: 'json' });
 }

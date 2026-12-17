@@ -74,14 +74,15 @@ export function pathBetween(graph, from, to) {
 
 /**
  * The files with the most incoming edges (depended on) and the most outgoing ones (depend on most).
- * @param {{edges: Array<{from: string, to: string}>}} graph
+ * @param {{edges: Array<{from: string, to: string, count?: number}>}} graph an edge of a collapsed
+ *   graph weighs as many file edges as it stands for
  * @param {number} [top]
  * @returns {{in: Array<{file: string, count: number}>, out: Array<{file: string, count: number}>}}
  */
 export function hubs(graph, top = 10) {
   const count = (key) => {
     const n = new Map();
-    for (const e of graph.edges) n.set(e[key], (n.get(e[key]) ?? 0) + 1);
+    for (const e of graph.edges) n.set(e[key], (n.get(e[key]) ?? 0) + (e.count ?? 1));
     return [...n].map(([file, c]) => ({ file, count: c }))
       .sort((a, b) => b.count - a.count || a.file.localeCompare(b.file)).slice(0, top);
   };

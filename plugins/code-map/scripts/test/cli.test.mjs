@@ -314,6 +314,73 @@ test('help lists every command; a command with --help lists its own options; no 
   assert.match(none.stderr, /^ {2}extract\b/m);
 });
 
+test('hubs, focus and path read the graph through the shared filters, and --collapse folds what they show', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const { repo } = committedRepo(tmp, {
+    'src/app/main.ts': "import '../lib/util';\nimport '../lib/fmt';\n",
+    'src/lib/util.ts': "import './fmt';\n",
+    'src/lib/fmt.ts': '',
+    'src/lib/util.spec.ts': "import './util';\n",
+    'tools/gen.ts': "import '../src/lib/util';\n",
+  });
+  const cache = path.join(tmp, 'cache');
+  const json = (argv) => {
+    const r = cm([...argv, '--format', 'json', '--repo', repo], cache);
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout);
+  };
+  const ins = (out) => Object.fromEntries(out.nodes.filter((n) => n.role === 'in').map((n) => [n.id, n.count]));
+
+  assert.deepEqual(ins(json(['hubs'])), { 'src/lib/util.ts': 3, 'src/lib/fmt.ts': 2 });
+  assert.deepEqual(ins(json(['hubs', '--prefix', 'src/', '--exclude', '\\.spec\\.'])), { 'src/lib/fmt.ts': 2, 'src/lib/util.ts': 1 });
+  // src/app/ -> src/lib/ stands for two file edges, tools/gen.ts -> src/lib/ for one
+  assert.deepEqual(ins(json(['hubs', '--collapse', '2'])), { 'src/lib/': 3 });
+
+  const focus = json(['focus', '--file', 'src/lib/util.ts', '--exclude', '\\.spec\\.|^tools/']);
+  assert.deepEqual(focus.nodes.map((n) => n.id).sort(), ['src/app/main.ts', 'src/lib/fmt.ts', 'src/lib/util.ts']);
+
+  const route = cm(['path', '--from', 'src/app/main.ts', '--to', 'src/lib/fmt.ts', '--lang', 'py', '--repo', repo], cache);
+  assert.equal(route.status, 2);
+  assert.match(route.stderr, /src\/app\/main\.ts is not in the graph the filters leave/);
+
+  const bad = cm(['hubs', '--exclude', '(', '--repo', repo], cache);
+  assert.equal(bad.status, 2);
+  assert.match(bad.stderr, /--exclude/);
+});
+
+test('map drops what the filters drop; focus takes --model for group names and folds its result with --collapse', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const { repo } = committedRepo(tmp, {
+    'app/a.ts': "import '../core/x/b';\nimport '../core/y/c';\n",
+    'core/x/b.ts': '',
+    'core/y/c.ts': '',
+    'tools/t.ts': "import '../core/x/b';\n",
+  });
+  const cache = path.join(tmp, 'cache');
+  const model = path.join(tmp, 'model.json');
+  fs.writeFileSync(model, JSON.stringify({
+    name: 'Shop',
+    groups: [{ id: 'app', name: 'App', paths: ['app/**'] }, { id: 'core', name: 'Core', paths: ['core/**'] }, { id: 'tools', name: 'Tools', paths: ['tools/**'] }],
+  }));
+  const run = (argv) => {
+    const r = cm([...argv, '--format', 'json', '--repo', repo], cache);
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout);
+  };
+  const boxes = (out) => out.edges.map((e) => `${e.from} -> ${e.to}`).sort();
+  assert.deepEqual(boxes(run(['map', '--model', model])), ['app -> core', 'tools -> core']);
+  assert.deepEqual(boxes(run(['map', '--model', model, '--exclude', '^tools/'])), ['app -> core']);
+
+  const focus = run(['focus', '--file', 'core/x/b.ts', '--model', model, '--collapse', '1']);
+  assert.deepEqual(focus.nodes.map((n) => [n.id, n.role, n.group]).sort(), [['app/', 'user', 'App'], ['core/x/b.ts', 'focus', 'Core'], ['tools/', 'user', 'Tools']]);
+
+  const missing = cm(['focus', '--file', 'core/x/b.ts', '--model', path.join(tmp, 'none.json'), '--repo', repo], cache);
+  assert.equal(missing.status, 2);
+  assert.match(missing.stderr, /no model at/);
+});
+
 test('a graph extracted by another build of code-map is extracted again even at the same commit', (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));

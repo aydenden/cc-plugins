@@ -1,0 +1,97 @@
+/**
+ * Graph query — the one place a file graph is cut down before any lens draws it. Pure.
+ *
+ * map, focus, path and hubs all take the graph this returns, so a filter means the same thing in
+ * every command. The option names follow dependency-cruiser's CLI (`--focus`, `--reaches`,
+ * `--exclude`, `--collapse`).
+ */
+
+import { langOf } from './packs.mjs';
+
+/**
+ * @typedef {object} QueryOptions
+ * @property {string[]} [prefix] keep only files under one of these path prefixes
+ * @property {string[]} [lang] keep only files of these languages (the ids extract lists in `langs`)
+ * @property {string} [exclude] drop files matching this regular expression
+ * @property {string} [focus] keep files matching this regular expression and their neighbours
+ * @property {number} [depth] hops of neighbours --focus keeps, either direction (default 1)
+ * @property {string} [reaches] keep files matching this regular expression and all that depend on them
+ * @property {string} [collapse] fold files into folders, last: a folder depth (`2`) or a regular
+ *   expression whose match names the folder (`^packages/[^/]+/`)
+ * @property {string[]} [unfolded] files --collapse leaves as themselves, such as a lens's focus
+ */
+
+/**
+ * The part of a graph the options ask for: its files, and the edges between them. Files are cut
+ * by prefix, language and exclude first; focus and reaches then walk what is left.
+ * @param {{files: string[], edges: Array<{from: string, to: string, kind: string}>}} graph
+ * @param {QueryOptions} [opts]
+ * @returns {{files: string[], edges: Array<{from: string, to: string, kind: string, count?: number}>, members?: Record<string, string[]>}}
+ *   after --collapse, files are folders, an edge counts the file edges it stands for, and members
+ *   lists the files folded into each
+ */
+export function query(graph, { prefix, lang, exclude, focus, depth = 1, reaches, collapse, unfolded = [] } = {}) {
+  const excluded = exclude ? new RegExp(exclude) : null;
+  const langs = lang?.length ? new Set(lang) : null;
+  let files = graph.files.filter((f) => (!prefix?.length || prefix.some((p) => f.startsWith(p)))
+    && (!langs || langs.has(langOf(f)))
+    && !excluded?.test(f));
+  let edges = between(graph.edges, new Set(files));
+  if (focus) {
+    const near = walk(files.filter((f) => new RegExp(focus).test(f)), edges, depth, 'both');
+    files = files.filter((f) => near.has(f));
+    edges = between(edges, near);
+  }
+  if (reaches) {
+    const users = walk(files.filter((f) => new RegExp(reaches).test(f)), edges, Infinity, 'in');
+    files = files.filter((f) => users.has(f));
+    edges = between(edges, users);
+  }
+  return collapse ? collapsed({ ...graph, files, edges }, collapse, new Set(unfolded)) : { ...graph, files, edges };
+}
+
+/**
+ * Fold files into folders: `N` keeps a file's first N folders, a pattern keeps what it matches.
+ * A file the rule does not reach stays itself. Edges inside one folder go; the rest are merged,
+ * each counting the file edges it stands for.
+ */
+function collapsed(graph, rule, unfolded) {
+  const re = /^\d+$/.test(rule) ? null : new RegExp(rule);
+  const n = Number(rule);
+  const nodeOf = (f) => {
+    if (unfolded.has(f)) return f;
+    if (re) return re.exec(f)?.[0] || f;
+    const parts = f.split('/');
+    return parts.length > n ? `${parts.slice(0, n).join('/')}/` : f;
+  };
+  const merged = new Map();
+  for (const e of graph.edges) {
+    const from = nodeOf(e.from);
+    const to = nodeOf(e.to);
+    if (from === to) continue;
+    const key = `${from}\0${to}`;
+    if (merged.has(key)) merged.get(key).count++;
+    else merged.set(key, { from, to, kind: e.kind, count: 1 });
+  }
+  const members = {};
+  for (const f of graph.files) (members[nodeOf(f)] ??= []).push(f);
+  return { ...graph, files: Object.keys(members), edges: [...merged.values()], members };
+}
+
+const between = (edges, kept) => edges.filter((e) => kept.has(e.from) && kept.has(e.to));
+
+/** Files reached from `start` in up to `hops` steps: against edge direction (`in`), or either way. */
+function walk(start, edges, hops, direction) {
+  const next = new Map();
+  const link = (a, b) => { if (!next.has(a)) next.set(a, []); next.get(a).push(b); };
+  for (const e of edges) {
+    link(e.to, e.from);
+    if (direction === 'both') link(e.from, e.to);
+  }
+  const seen = new Set(start);
+  let frontier = start;
+  for (let hop = 0; hop < hops && frontier.length; hop++) {
+    frontier = frontier.flatMap((f) => next.get(f) ?? []).filter((f) => !seen.has(f) && seen.add(f));
+  }
+  return seen;
+}
