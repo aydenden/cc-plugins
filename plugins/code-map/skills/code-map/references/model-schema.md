@@ -38,7 +38,7 @@
 
 ## 사실 층이 읽는 것과 못 읽는 것
 
-정규식 추출이다(atlas 와 같은 선택). 아래 표에서 "못 읽음"에 해당하는 것은 화살표가 빠질 수 있다. 중요하면 `links` 로 보탠다.
+tree-sitter 문법으로 읽고, 문법이 설치돼 있지 않으면 정규식으로 내려간다. 아래 표에서 "못 읽음"에 해당하는 것은 화살표가 빠질 수 있다. 중요하면 `links` 로 보탠다.
 
 | 언어 | 읽음 | 못 읽음 |
 |---|---|---|
@@ -48,3 +48,4 @@
 | Java/Kotlin | `import a.b.C`, `a.b.*`, `import static` | 같은 패키지 안 암묵 참조 |
 | C/C++ | `#include "…"`(옆 → include 루트), `<…>`(루트) | 시스템·생성 헤더(무시) |
 | Rust | `mod x;`, `use crate::…`, `use super::…` | `#[path]`, 매크로가 만든 모듈 |
+| C# | `using` 네임스페이스 → 그 안에서 파일이 타입 자리에 쓴 이름(멤버 이름 `x.Name`·네임스페이스 조각 제외)을 선언한 파일. 가장 안쪽 둘러싼 네임스페이스가 using 보다 먼저다. `using static A.Type` → `Type` 파일. `.csproj` `ProjectReference` 가 있으면 자기·(전이) 참조 프로젝트 안에서만 잇는다. partial 타입은 (네임스페이스, 이름, 타입 매개변수 수)가 같은 부분끼리 다른 부분의 멤버를 참조할 때 `partial` 간선. using 둘이 같은 이름을 들여오면 양쪽 간선에 `ambiguous` | 별칭 `using X = …` 이 고른 쪽, `global using`·ImplicitUsings, 식 안의 완전 수식 이름(`A.B.Type.M()`), `$(…)` 로 만든 `ProjectReference` 경로, 이름만 맞추므로 같은 이름의 지역 변수·멤버를 타입으로 볼 수 있음 |
