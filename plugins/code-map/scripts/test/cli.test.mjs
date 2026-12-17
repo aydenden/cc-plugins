@@ -265,6 +265,22 @@ test('check --expect turns the model into a regression test: exit 0 when every v
   assert.match(typo.stderr, /expect: ChargedTwice is not a rule of this model/);
 });
 
+test('the checkout model in states-model.md prints the report the text shows and passes the expect file it shows', (t) => {
+  const doc = fs.readFileSync(new URL('../../skills/code-map/references/states-model.md', import.meta.url), 'utf8');
+  const model = /```js\n([\s\S]*?)```/.exec(doc)[1];
+  const shown = /```text\n([\s\S]*?)```/.exec(doc.slice(doc.indexOf('## 출력')))[1];
+  const expect = /```json\n([\s\S]*?)```/.exec(doc.slice(doc.indexOf('--expect')))[1];
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  writeTree(tmp, { 'checkout.model.mjs': model, 'checkout.expect.json': expect });
+  const cache = path.join(tmp, 'cache');
+  const r = cm(['check', path.join(tmp, 'checkout.model.mjs'), '--repo', tmp], cache);
+  assert.equal(r.status, 1, r.stderr);
+  assert.ok(r.stderr.includes(shown), `report:\n${r.stderr}\ndoc shows:\n${shown}`);
+  const e = cm(['check', path.join(tmp, 'checkout.model.mjs'), '--expect', path.join(tmp, 'checkout.expect.json'), '--repo', tmp], cache);
+  assert.equal(e.status, 0, e.stderr);
+});
+
 test('the request template in states-model.md runs and breaks its rule the way the text says', (t) => {
   const doc = fs.readFileSync(new URL('../../skills/code-map/references/states-model.md', import.meta.url), 'utf8');
   const section = doc.slice(doc.indexOf('## 요청·응답·취소 템플릿'));
@@ -276,6 +292,7 @@ test('the request template in states-model.md runs and breaks its rule the way t
   assert.equal(r.status, 1, r.stderr);
   assert.match(r.stderr, /LateReplyDoesNotOverwrite: BREAKS in 6 step\(s\)\n {2}0\. start[^\n]*\n {2}1\. SEND[^\n]*\n {2}2\. CLIENT_TIMEOUT[^\n]*\n {2}3\. RECEIVE[^\n]*\n {2}4\. SEND[^\n]*\n {2}5\. SAVE_OK[^\n]*\n {2}6\. DELIVER/);
   assert.doesNotMatch(r.stderr, /NoDeadlock/);
+  assert.doesNotMatch(r.stderr, /vacuously/);
 });
 
 test('🚨 check rejects a model without a machine and names the shape it wants', (t) => {
