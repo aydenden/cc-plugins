@@ -485,6 +485,8 @@ function moduleIndex(facts) {
   return byLang;
 }
 
+const stemOf = (file) => path.posix.basename(file).replace(/\.[^.]+$/, '');
+
 /** File → the type names it declares. */
 function typeIndex(facts) {
   return new Map(facts.map((f) => [f.path, (f.defs ?? []).filter((d) => d.kind === 'type').map((d) => d.name)]));
@@ -599,9 +601,11 @@ export function buildGraph({ facts, extractors }, ctx) {
         }
         continue;
       }
-      const whole = narrow && langCtx.modules?.has(spec);
+      // a name no file declares as a namespace may still name a type, `using static A.Type`, whose
+      // file stands alone; otherwise it fell back to a parent namespace and reaches only what it mentions
+      const typeNamed = narrow && !langCtx.modules?.has(spec) ? spec.slice(spec.lastIndexOf(packOf(lang).resolve.sep) + 1) : null;
       for (const to of r.files) {
-        if (whole && !(types.get(to) ?? []).some((t) => refs.has(t))) continue;
+        if (narrow && stemOf(to) !== typeNamed && !(types.get(to) ?? []).some((t) => refs.has(t))) continue;
         add(from, to, 'import');
       }
     }

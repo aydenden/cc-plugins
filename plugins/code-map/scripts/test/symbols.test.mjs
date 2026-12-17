@@ -88,6 +88,17 @@ test('a C# using reaches only the files declaring a type the file mentions, and 
   ]);
 });
 
+test('a C# namespace no file declares reaches nothing through its parent, unless it names a type of it', () => {
+  assert.deepEqual(edgesOf([
+    cs('Server/Program.cs', { modules: ['Acme.Server'], types: ['Program'] }),
+    cs('Server/Invoice.cs', { modules: ['Acme.Server'], types: ['Invoice'] }),
+    // Acme.Server.Impl is declared nowhere: it encloses this file and is written in a using
+    cs('Server/Impl/Data/Repo.cs', { modules: ['Acme.Server.Impl.Data'], imports: ['Acme.Server.Impl'], types: ['Repo'] }),
+    // `using static Acme.Server.Invoice` names a type; the file reaches it without mentioning it
+    cs('Web/Pay.cs', { modules: ['Acme.Web'], imports: ['Acme.Server.Invoice'] }),
+  ]), ['Web/Pay.cs → Server/Invoice.cs']);
+});
+
 test('🚨 a C# file read by regex has no references, so its using keeps the whole namespace', () => {
   assert.deepEqual(edgesOf([
     cs('Core/Invoice.cs', { modules: ['Acme.Core'], types: ['Invoice'] }),
