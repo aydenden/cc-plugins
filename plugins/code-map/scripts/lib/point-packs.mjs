@@ -72,7 +72,7 @@ export const MATCH_FIELDS = ['site', 'callee', 'from', 'on', 'within', 'type', '
 
 const JS = ['js'];
 const CS = ['cs'];
-const JAVA = ['java'];
+const JVM = ['java', 'kt'];
 const PY = ['py'];
 const VERBS = 'get|post|put|patch|delete|head|options';
 
@@ -95,9 +95,9 @@ export const ROWS = [
   { rule: 'nest-route', langs: JS, kind: 'http', role: 'serve', match: { site: 'ann', callee: '^(Get|Post|Put|Patch|Delete|Head|Options|All)$', on: 'member' }, take: { key: 0, optional: true, method: '$verb', base: '$cls' } },
   { rule: 'aspnet-controller', langs: CS, kind: 'http', role: 'prefix', tokens: 'aspnet', match: { site: 'ann', callee: '^Route$', on: 'class' }, take: { key: 0, id: '$cls' } },
   { rule: 'aspnet-action', langs: CS, kind: 'http', role: 'serve', tokens: 'aspnet', match: { site: 'ann', callee: '^Http(Get|Post|Put|Patch|Delete|Head|Options)$', on: 'member' }, take: { key: 0, optional: true, method: '$verb', base: '$cls' } },
-  { rule: 'spring-controller', langs: JAVA, kind: 'http', role: 'prefix', match: { site: 'ann', callee: '^RequestMapping$', on: 'class' }, take: { ...ROUTE_KEY, id: '$cls' } },
-  { rule: 'spring-route', langs: JAVA, kind: 'http', role: 'serve', match: { site: 'ann', callee: '^(Get|Post|Put|Patch|Delete)Mapping$', on: 'member' }, take: { ...ROUTE_KEY, method: '$verb', base: '$cls' } },
-  { rule: 'spring-request', langs: JAVA, kind: 'http', role: 'serve', match: { site: 'ann', callee: '^RequestMapping$', on: 'member' }, take: { ...ROUTE_KEY, method: 'opt:method|*', base: '$cls' } },
+  { rule: 'spring-controller', langs: JVM, kind: 'http', role: 'prefix', match: { site: 'ann', callee: '^RequestMapping$', on: 'class' }, take: { ...ROUTE_KEY, id: '$cls' } },
+  { rule: 'spring-route', langs: JVM, kind: 'http', role: 'serve', match: { site: 'ann', callee: '^(Get|Post|Put|Patch|Delete)Mapping$', on: 'member' }, take: { ...ROUTE_KEY, method: '$verb', base: '$cls' } },
+  { rule: 'spring-request', langs: JVM, kind: 'http', role: 'serve', match: { site: 'ann', callee: '^RequestMapping$', on: 'member' }, take: { ...ROUTE_KEY, method: 'opt:method|*', base: '$cls' } },
 
   // --- ASP.NET Minimal API; conventional routing is noticed, not read ---
   { rule: 'aspnet-group', langs: CS, kind: 'http', role: 'prefix', match: { site: 'call', callee: '\\.MapGroup$' }, take: { key: 0, id: '$as', base: '$recv' } },
@@ -164,9 +164,9 @@ export const ROWS = [
   { rule: 'ef-dbset', langs: CS, kind: 'table', role: 'map', conf: 'inferred', match: { site: 'member', on: 'field', type: '^DbSet$' }, take: { key: '$name', entity: '$typeArg0' } },
   { rule: 'ef-table', langs: CS, kind: 'table', role: 'map', match: { site: 'ann', callee: '^Table$', on: 'class' }, take: { key: [0, 'Name'], entity: '$cls' } },
   { rule: 'ef-to-table', langs: CS, kind: 'table', role: 'map', match: { site: 'call', callee: '\\.ToTable$' }, take: { key: 0, literal: true, entity: '$recvType' } },
-  { rule: 'jpa-table', langs: JAVA, kind: 'table', role: 'map', match: { site: 'ann', callee: '^Table$', on: 'class' }, take: { key: 'name', entity: '$cls' } },
-  { rule: 'jpa-entity-named', langs: JAVA, kind: 'table', role: 'map', conf: 'inferred', tokens: 'snake', match: { site: 'ann', callee: '^Entity$', on: 'class' }, take: { key: 'name', entity: '$cls' } },
-  { rule: 'jpa-entity', langs: JAVA, kind: 'table', role: 'map', conf: 'inferred', tokens: 'snake', match: { site: 'ann', callee: '^Entity$', on: 'class' }, take: { key: '$cls', entity: '$cls' } },
+  { rule: 'jpa-table', langs: JVM, kind: 'table', role: 'map', match: { site: 'ann', callee: '^Table$', on: 'class' }, take: { key: 'name', entity: '$cls' } },
+  { rule: 'jpa-entity-named', langs: JVM, kind: 'table', role: 'map', conf: 'inferred', tokens: 'snake', match: { site: 'ann', callee: '^Entity$', on: 'class' }, take: { key: 'name', entity: '$cls' } },
+  { rule: 'jpa-entity', langs: JVM, kind: 'table', role: 'map', conf: 'inferred', tokens: 'snake', match: { site: 'ann', callee: '^Entity$', on: 'class' }, take: { key: '$cls', entity: '$cls' } },
   { rule: 'sqlalchemy-tablename', langs: PY, kind: 'table', role: 'map', match: { site: 'member', callee: '^__tablename__$' }, take: { key: 0, entity: '$cls' } },
   { rule: 'sqlalchemy-table', langs: PY, kind: 'table', role: 'map', match: { site: 'call', callee: '^(sa\\.|sqlalchemy\\.)?Table$' }, take: { key: 0, literal: true } },
   { rule: 'typeorm-entity', langs: JS, kind: 'table', role: 'map', match: { site: 'ann', callee: '^Entity$', on: 'class' }, take: { key: [0, 'name'], entity: '$cls' } },
@@ -176,8 +176,8 @@ export const ROWS = [
   { rule: 'ef-raw-sql', ...ESCAPE, langs: CS, match: { site: 'call', callee: '\\.(FromSql|SqlQuery|ExecuteSql)(Raw|Interpolated)?(Async)?$' } },
   { rule: 'ado-raw-sql', ...ESCAPE, langs: CS, match: { site: 'call', callee: '\\.(ExecuteNonQuery|ExecuteReader|ExecuteScalar)(Async)?$|(^|\\.)_?[cC]onn(ection)?\\w*\\.(Query|Execute)\\w*$' } },
   { rule: 'mediatr-send', ...ESCAPE, kind: 'rpc', langs: CS, match: { site: 'call', callee: '(^|\\.)_?[mM]ediator\\.(Send|Publish)$|(^|\\.)_?[sS]ender\\.Send$' } },
-  { rule: 'jdbc-raw-sql', ...ESCAPE, langs: JAVA, match: { site: 'call', callee: '(^|\\.)\\w*[jJ]dbc\\w*\\.(query\\w*|update|batchUpdate|execute)$' } },
-  { rule: 'jpa-native-sql', ...ESCAPE, langs: JAVA, match: { site: 'call', callee: '\\.createNative\\w*Query$' } },
+  { rule: 'jdbc-raw-sql', ...ESCAPE, langs: JVM, match: { site: 'call', callee: '(^|\\.)\\w*[jJ]dbc\\w*\\.(query\\w*|update|batchUpdate|execute)$' } },
+  { rule: 'jpa-native-sql', ...ESCAPE, langs: JVM, match: { site: 'call', callee: '\\.createNative\\w*Query$' } },
   { rule: 'py-raw-sql', ...ESCAPE, langs: PY, match: { site: 'call', callee: '^(sa\\.|sqlalchemy\\.)?text$|(^|\\.)cur(sor)?\\.(execute|executemany)$|\\.objects\\.raw$' } },
   { rule: 'js-raw-sql', ...ESCAPE, langs: JS, match: { site: 'call', callee: '\\.\\$(queryRaw|executeRaw)(Unsafe)?$|^(?!String\\.)[\\w$.]*\\.raw$|(^|\\.)sequelize\\.query$|^sql(\\.raw|\\.unsafe)?$|(^|\\.)([dD]ataSource|[mM]anager|queryRunner)\\.query$' } },
 

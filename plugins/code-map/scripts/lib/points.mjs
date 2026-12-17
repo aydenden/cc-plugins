@@ -24,7 +24,7 @@ import { ROWS } from './point-packs.mjs';
  */
 
 const FAMILIES = {
-  javascript: 'js', typescript: 'js', tsx: 'js', c_sharp: 'cs', java: 'java', python: 'py',
+  javascript: 'js', typescript: 'js', tsx: 'js', c_sharp: 'cs', java: 'java', kotlin: 'kt', python: 'py',
 };
 
 /**
@@ -52,6 +52,13 @@ const SYNTAX = {
     concat: 'binary_expression', names: ['identifier', 'field_access'],
     arrays: ['element_value_array_initializer'], objects: [], fns: ['lambda_expression'],
     classes: ['class_declaration', 'interface_declaration', 'record_declaration'], calls: ['method_invocation'], anns: ['annotation', 'marker_annotation'],
+  },
+  kt: {
+    strings: ['string_literal', 'multiline_string_literal'], subst: ['interpolated_expression', 'interpolated_identifier'],
+    content: ['string_content', 'character_escape_seq'],
+    concat: 'additive_expression', names: ['simple_identifier', 'navigation_expression', 'this_expression'],
+    arrays: ['collection_literal'], objects: [], fns: ['lambda_literal'],
+    classes: ['class_declaration', 'object_declaration'], calls: ['call_expression'], anns: ['annotation'],
   },
   py: {
     strings: ['string'], subst: ['interpolation'], content: ['string_content', 'escape_sequence'],
@@ -91,7 +98,8 @@ function partsOf(n, T, consts, first = true) {
     for (const c of n.namedChildren) {
       if (T.subst.includes(c.type)) {
         // C# keeps its braces and format as named nodes around the value
-        const value = c.namedChildren.find((x) => !/brace|format|alignment/.test(x.type));
+        // Kotlin's `$name` is the substitution node itself
+        const value = c.namedChildCount ? c.namedChildren.find((x) => !/brace|format|alignment/.test(x.type)) : c;
         if (value) out.push(...pieceOf(value, first && !out.length, consts));
       } else if (T.content.includes(c.type)) {
         content = true;
@@ -153,15 +161,15 @@ function argsOf(list, T, consts) {
     const pair = ['keyword_argument', 'element_value_pair'].includes(a.type)
       || (key && a.namedChildCount > 1)
       // C#: `Name = "x"` in an attribute, `name: x` in a call
-      || (a.namedChildCount === 2 && a.namedChildren[0].type === 'identifier' && /^\s*[=:]/.test(a.text.slice(a.namedChildren[0].endIndex - a.startIndex)));
+      || (a.namedChildCount === 2 && /^(simple_)?identifier$/.test(a.namedChildren[0].type) && /^\s*[=:]/.test(a.text.slice(a.namedChildren[0].endIndex - a.startIndex)));
     if (pair) {
       const k = key ?? a.namedChildren[0];
       const v = a.childForFieldName('value') ?? a.namedChildren[a.namedChildCount - 1];
       named[k.text] = argOfNode(v, T, consts);
       continue;
     }
-    // C# and some others wrap each argument
-    const value = a.type === 'argument' || a.type === 'attribute_argument' ? a.namedChildren[a.namedChildCount - 1] : a;
+    // C#, Kotlin and some others wrap each argument
+    const value = ['argument', 'attribute_argument', 'value_argument'].includes(a.type) ? a.namedChildren[a.namedChildCount - 1] : a;
     if (value) args.push(argOfNode(value, T, consts));
   }
   return { args, named };
@@ -179,19 +187,28 @@ function boundName(call) {
   while (p && ['await_expression', 'equals_value_clause'].includes(p.type)) p = p.parent;
   if (p?.type === 'variable_declarator') return (p.childForFieldName('name') ?? p.namedChildren[0])?.text;
   if (p?.type === 'assignment_expression' || p?.type === 'assignment') return p.childForFieldName('left')?.text;
+  // Kotlin `val api = …`
+  if (p?.type === 'property_declaration') return p.namedChildren.find((c) => c.type === 'variable_declaration')?.namedChildren[0]?.text;
   return undefined;
 }
 
+// Kotlin's grammar names no fields: a declaration's name is its first identifier child
+const declName = (n) => (n.childForFieldName('name') ?? n.namedChildren.find((c) => /^(type|simple)_identifier$/.test(c.type)))?.text;
+
 function enclosing(n, T) {
-  for (let p = n.parent; p; p = p.parent) if (T.classes.includes(p.type)) return p.childForFieldName('name')?.text;
+  for (let p = n.parent; p; p = p.parent) if (T.classes.includes(p.type)) return declName(p);
   return undefined;
 }
 
 /** A callee's own name and what it is called on. */
 function calleeOf(f, family) {
   if (!f) return null;
-  if (f.type === 'identifier') return { name: f.text, recv: '' };
+  if (f.type === 'identifier' || f.type === 'simple_identifier') return { name: f.text, recv: '' };
   if (f.type === 'generic_name') return { name: f.namedChildren[0].text, recv: '' };
+  if (f.type === 'navigation_expression') {
+    const name = f.namedChildren.at(-1)?.namedChildren.find((c) => c.type === 'simple_identifier')?.text;
+    return name ? { name, recv: flat(f.namedChildren[0].text) } : null;
+  }
   const objField = { js: 'object', cs: 'expression', py: 'object' }[family];
   const nameField = { js: 'property', cs: 'name', py: 'attribute' }[family];
   if (!['member_expression', 'member_access_expression', 'attribute'].includes(f.type)) return null;
@@ -200,17 +217,23 @@ function calleeOf(f, family) {
   return name ? { name, recv: flat(f.childForFieldName(objField)?.text ?? '') } : null;
 }
 
+/**
+ * What a call calls and its argument list. A Kotlin call with a trailing lambda wraps the call
+ * written before the lambda; the wrapper reads as that call.
+ */
+function callOf(c, family) {
+  if (family === 'java') return { who: { name: c.childForFieldName('name').text, recv: flat(c.childForFieldName('object')?.text ?? '') }, list: c.childForFieldName('arguments') };
+  if (family !== 'kt') return { who: calleeOf(c.childForFieldName('function'), family), list: c.childForFieldName('arguments') };
+  const [f, suffix] = c.namedChildren;
+  if (f?.type === 'call_expression') return callOf(f, family);
+  return { who: calleeOf(f, family), list: suffix?.namedChildren.find((x) => x.type === 'value_arguments') ?? null };
+}
+
 function callSite(c, T, family, consts) {
   if (c.parent?.type === 'decorator') return null; // read as the annotation it is
-  let who;
-  let list;
-  if (family === 'java') {
-    who = { name: c.childForFieldName('name').text, recv: flat(c.childForFieldName('object')?.text ?? '') };
-    list = c.childForFieldName('arguments');
-  } else {
-    who = calleeOf(c.childForFieldName('function'), family);
-    list = c.childForFieldName('arguments');
-  }
+  // a Kotlin trailing-lambda wrapper: its call is read where it is written
+  if (family === 'kt' && c.namedChildren[0]?.type === 'call_expression') return null;
+  const { who, list } = callOf(c, family);
   if (!who) return null;
   // a tagged template, gql`…`: the template is the one argument
   const args = T.strings.includes(list?.type) ? { args: [argOfNode(list, T, consts)], named: {} } : argsOf(list, T, consts);
@@ -224,12 +247,12 @@ function callSite(c, T, family, consts) {
 function outerCalls(c, T, family, consts) {
   const out = [];
   for (let p = c.parent; p; p = p.parent) {
-    if (!T.calls.includes(p.type) || p.childForFieldName('arguments') === null) continue;
-    const list = p.childForFieldName('arguments');
-    if (c.startIndex < list.startIndex) continue; // inside the callee, not an argument
-    const who = family === 'java'
-      ? { name: p.childForFieldName('name').text, recv: flat(p.childForFieldName('object')?.text ?? '') }
-      : calleeOf(p.childForFieldName('function'), family);
+    if (!T.calls.includes(p.type)) continue;
+    // a Kotlin wrapper around a call this one sits in: that call was met already
+    if (p.namedChildren[0]?.type === 'call_expression' && c.startIndex < p.namedChildren[0].endIndex) continue;
+    const { who, list } = callOf(p, family);
+    // inside the callee, not an argument
+    if (!list || c.startIndex < list.startIndex) continue;
     if (who) out.push({ ...who, ...argsOf(list, T, consts), as: boundName(p) });
   }
   return out;
@@ -240,6 +263,14 @@ function targetOf(a, family, T) {
   let host = a.parent;
   if (family === 'cs' || family === 'java') host = host?.parent; // attribute_list, modifiers
   if (family === 'py') host = host?.childForFieldName('definition');
+  if (family === 'kt') {
+    // annotations before a top-level declaration may parse as an expression ahead of it
+    if (host?.type === 'prefix_expression') {
+      while (host.parent?.type === 'prefix_expression') host = host.parent;
+      host = host.nextNamedSibling;
+    } else host = host?.parent; // modifiers
+    if (!/^(class|object|function|property)_declaration$/.test(host?.type ?? '')) return null;
+  }
   // `@Controller() export class …`: the decorator belongs to the exported class
   if (family === 'js' && host?.type === 'export_statement') host = host.childForFieldName('declaration');
   if (family === 'js' && host?.type === 'class_body') {
@@ -248,7 +279,7 @@ function targetOf(a, family, T) {
     host = next;
   }
   if (!host) return null;
-  const name = host.childForFieldName('name')?.text;
+  const name = declName(host);
   if (T.classes.includes(host.type)) return { on: 'class', cls: name };
   return { on: 'member', fn: name, cls: enclosing(host, T) };
 }
@@ -263,6 +294,17 @@ function annSite(a, T, family, consts) {
       who = calleeOf(inner.childForFieldName('function'), family);
       list = inner.childForFieldName('arguments');
     } else who = calleeOf(inner, family);
+  } else if (family === 'kt') {
+    const inv = a.namedChildren.find((c) => c.type === 'constructor_invocation');
+    const type = (inv ?? a).namedChildren.find((c) => c.type === 'user_type');
+    who = { name: type?.namedChildren.filter((c) => c.type === 'type_identifier').at(-1)?.text ?? '', recv: '' };
+    list = inv?.namedChildren.find((c) => c.type === 'value_arguments') ?? null;
+    // `@RequestMapping("/x")` misparsed ahead of a top-level class: its argument is the parenthesized expression after it
+    const next = a.nextNamedSibling;
+    if (!list && a.parent?.type === 'prefix_expression' && next?.type === 'parenthesized_expression') {
+      const target = targetOf(a, family, T);
+      return target && { site: 'ann', ...who, args: [argOfNode(next, T, consts)], named: {}, line: line(a), ...target };
+    }
   } else {
     // C# drops the Attribute suffix when it is written; Java names may be qualified
     const name = lastName(a.childForFieldName('name')?.text ?? '');

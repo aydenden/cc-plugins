@@ -144,6 +144,35 @@ test('Spring: a class mapping prefixes method mappings; the method comes from th
   ]);
 });
 
+test('Kotlin: Spring mappings, JPA entities and raw SQL read as they do in Java, a class annotation the grammar parses as an expression included', needsInstall, async () => {
+  assert.deepEqual(brief(await pointsOf('src/main/kotlin/a/UserApi.kt', [
+    'package a',
+    '@RestController',
+    '@RequestMapping("/api/users")',
+    'class UserApi(private val jdbcTemplate: JdbcTemplate) {',
+    '  @GetMapping("/{id}") fun one(@PathVariable id: Long): User? = null',
+    '  @PostMapping fun add() {}',
+    '  @RequestMapping(path = ["/x", "/y"], method = [RequestMethod.PUT]) fun x() {}',
+    '  @DeleteMapping("/${ID}/items") fun del() {}',
+    '  fun raw() { jdbcTemplate.query("select 1", mapper) }',
+    '}',
+    '@Entity',
+    '@Table(name = "app_users")',
+    'class UserAccount',
+    '@Entity class OrderLine',
+  ])), [
+    'http prefix /api/users id=UserApi @3',
+    'http serve GET /{id} base=UserApi @5',
+    'http serve POST base=UserApi @6',
+    'http serve PUT /x base=UserApi @7',
+    'http serve DELETE /{ID}/items base=UserApi @8',
+    'table escape query @9',
+    'table map user_account entity=UserAccount inferred @11',
+    'table map app_users entity=UserAccount @12',
+    'table map order_line entity=OrderLine inferred @14',
+  ]);
+});
+
 test('FastAPI: a router prefix, decorated routes under it, and include_router mounting it under the app', needsInstall, async () => {
   const ps = await pointsOf('srv/users.py', [
     'app = FastAPI()',
