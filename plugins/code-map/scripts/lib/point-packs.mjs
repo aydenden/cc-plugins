@@ -19,6 +19,7 @@
  *   - `on` class | member — what an annotation sits on; method | field — what a member is (a C#
  *     method only when public)
  *   - `within` regex on the enclosing class's name; `type` regex on a member's type name
+ *   - `args` regex on the names passed, joined by `,` (an argument that is not a name is empty)
  * - `take` where the point's pieces are:
  *   - `key` argument index, or the name(s) of a named argument or option; absent for an empty key;
  *     `$file` the URL the file's path spells, an `index` file naming its directory; any other
@@ -149,6 +150,10 @@ export const ROWS = [
   { rule: 'trpc-procedure', langs: JS, kind: 'rpc', role: 'serve', match: { site: 'key', type: '^(query|mutation|subscription)$' }, take: { key: '$name', base: `$outer:${TRPC_ROUTER}` } },
   { rule: 'trpc-mount', langs: JS, kind: 'rpc', role: 'mount', match: { site: 'key', type: '^name$' }, take: { key: '$name', base: `$outer:${TRPC_ROUTER}`, onto: '$arg0' } },
   { rule: 'trpc-client', langs: JS, kind: 'rpc', role: 'call', conf: 'inferred', match: { site: 'call', callee: '^[\\w$]+(\\.[\\w$]+)+\\.(useQuery|useSuspenseQuery|useInfiniteQuery|useSuspenseInfiniteQuery|useMutation|useSubscription|query|mutate|subscribe|queryOptions|mutationOptions)$' }, take: { key: '$tail' } },
+
+  // --- Connect: a client for a generated service descriptor, methods called on it ---
+  { rule: 'connect-client', langs: JS, kind: 'rpc', role: 'prefix', match: { site: 'call', callee: '^create(Promise|Callback)?Client$', args: '^([\\w$]+\\.)*[\\w$]+Service,' }, take: { key: 0, ref: true, id: '$as' } },
+  { rule: 'connect-call', langs: JS, kind: 'rpc', role: 'call', match: { site: 'call', callee: '^[\\w$]+\\.[\\w$]+$', from: ['connect-client'] }, take: { key: '$name', base: '$recv' } },
 
   // --- GraphQL: Type.field ---
   { rule: 'graphql-operation', langs: JS, kind: 'rpc', role: 'call', tokens: 'graphql', match: { site: 'call', callee: '^(gql|graphql)$' }, take: { key: 0, literal: true } },

@@ -482,6 +482,7 @@ function matches(row, s, boundBy, path) {
   if (m.on && m.on !== s.on) return false;
   if (m.within && !re(m.within).test(s.cls ?? '')) return false;
   if (m.type && !re(m.type).test(s.type ?? '')) return false;
+  if (m.args && !re(m.args).test(s.args.map((a) => nameIn(a) ?? '').join(','))) return false;
   return true;
 }
 

@@ -252,6 +252,7 @@ test('generated clients: openapi-fetch calls by upper-case method under its clie
     'http call POST /blogposts base=client @3',
     'http call /pets/{this.configuration.encodeParam({ name: "petId", value: petId })} inferred @4',
     'http call /api/Users/{id} inferred @5',
+    'rpc prefix ElizaService id=other @8',
     'http call /pet/{petId} inferred @9',
   ]);
 });
@@ -306,6 +307,21 @@ test('tRPC: a router is a prefix, each procedure key serves under it, a router k
     'await client.health.query();',
     'const res = await db.query("select 1");',
   ])), ['rpc call user/get inferred @1', 'rpc call user/rename inferred @2', 'rpc call health inferred @3']);
+});
+
+test('Connect: a client made for a service is a prefix named by the service, each method called on it a call under it', needsInstall, async () => {
+  assert.deepEqual(brief(await pointsOf('web/eliza.ts', [
+    "const transport = createConnectTransport({ baseUrl: '/api' });",
+    'const client = createClient(ElizaService, transport);',
+    'const legacy = createPromiseClient(gen.ElizaService, transport);',
+    'await client.say({ sentence: "hi" });',
+    'const db = createClient(supabaseUrl, supabaseKey);',
+    'db.from("x");',
+  ])), [
+    'rpc prefix ElizaService id=client @2',
+    'rpc prefix ElizaService id=legacy @3',
+    'rpc call say base=client @4',
+  ]);
 });
 
 test('GraphQL: an operation is keyed by its type and first root field; a resolver map or a resolver decorator serves that key', needsInstall, async () => {
