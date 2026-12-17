@@ -36,9 +36,11 @@
  *     passed, `$opt:<name>` a name passed as an option, `$outer:<regex>` the nearest call around this
  *     one with a matching callee — its receiver, or else its bound name; a list takes the first found.
  *     A row needing `$argN`, `$opt:` or `$outer:` does not apply where that name is missing
+ *   - `entity` a table mapping's class: `$cls`, `$typeArg0` a member type's first type argument
+ *     (`DbSet<User>`), `$recvType` the type argument on the receiver (`Entity<Order>()`)
  * - `mounted` a prefix reached only through its mounts — a router
  * - `tokens` `aspnet`: route tokens and rooted templates; `sveltekit`: a rest parameter that also
- *   matches no segment; `graphql`: an operation document keyed by its root type and first root field
+ *   matches no segment; `snake`: Spring Boot's default table naming (`UserAccount` → `user_account`); `graphql`: an operation document keyed by its root type and first root field
  * - `conf` inferred when a convention, not the code, supplies the key
  * - role `escape` marks where a kind's keys leave the code (raw SQL, conventional routing): it makes
  *   no link but keeps the kind's coverage from claiming an absence
@@ -127,6 +129,18 @@ export const ROWS = [
   { rule: 'graphql-operation', langs: JS, kind: 'rpc', role: 'call', tokens: 'graphql', match: { site: 'call', callee: '^(gql|graphql)$' }, take: { key: 0, literal: true } },
   { rule: 'graphql-resolver-map', langs: JS, kind: 'rpc', role: 'serve', match: { site: 'key', within: GQL_ROOT }, take: { key: '$cls.$name' } },
   { rule: 'graphql-resolver-decorator', langs: JS, kind: 'rpc', role: 'serve', match: { site: 'ann', callee: GQL_ROOT, on: 'member' }, take: { key: '$name.$fn' } },
+
+  // --- ORM tables: a written name is a fact, a convention's is inferred ---
+  { rule: 'ef-dbset', langs: CS, kind: 'table', role: 'map', conf: 'inferred', match: { site: 'member', on: 'field', type: '^DbSet$' }, take: { key: '$name', entity: '$typeArg0' } },
+  { rule: 'ef-table', langs: CS, kind: 'table', role: 'map', match: { site: 'ann', callee: '^Table$', on: 'class' }, take: { key: [0, 'Name'], entity: '$cls' } },
+  { rule: 'ef-to-table', langs: CS, kind: 'table', role: 'map', match: { site: 'call', callee: '\\.ToTable$' }, take: { key: 0, literal: true, entity: '$recvType' } },
+  { rule: 'jpa-table', langs: JAVA, kind: 'table', role: 'map', match: { site: 'ann', callee: '^Table$', on: 'class' }, take: { key: 'name', entity: '$cls' } },
+  { rule: 'jpa-entity-named', langs: JAVA, kind: 'table', role: 'map', conf: 'inferred', tokens: 'snake', match: { site: 'ann', callee: '^Entity$', on: 'class' }, take: { key: 'name', entity: '$cls' } },
+  { rule: 'jpa-entity', langs: JAVA, kind: 'table', role: 'map', conf: 'inferred', tokens: 'snake', match: { site: 'ann', callee: '^Entity$', on: 'class' }, take: { key: '$cls', entity: '$cls' } },
+  { rule: 'sqlalchemy-tablename', langs: PY, kind: 'table', role: 'map', match: { site: 'member', callee: '^__tablename__$' }, take: { key: 0, entity: '$cls' } },
+  { rule: 'sqlalchemy-table', langs: PY, kind: 'table', role: 'map', match: { site: 'call', callee: '^(sa\\.|sqlalchemy\\.)?Table$' }, take: { key: 0, literal: true } },
+  { rule: 'typeorm-entity', langs: JS, kind: 'table', role: 'map', match: { site: 'ann', callee: '^Entity$', on: 'class' }, take: { key: [0, 'name'], entity: '$cls' } },
+  { rule: 'drizzle-table', langs: JS, kind: 'table', role: 'map', match: { site: 'call', callee: '^(pg|mysql|sqlite)Table$' }, take: { key: 0, literal: true } },
 
   // --- FE HTTP clients ---
   { rule: 'fetch', langs: JS, kind: 'http', role: 'call', match: { site: 'call', callee: '^(fetch|\\$fetch|ofetch|useFetch|useLazyFetch)$' }, take: { key: 0, method: 'opt:method|GET' } },

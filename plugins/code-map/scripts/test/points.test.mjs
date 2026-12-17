@@ -337,6 +337,48 @@ test('GraphQL: an operation is keyed by its type and first root field; a resolve
   ])), ['rpc serve Query.user @3', 'rpc serve Mutation.addUser @4']);
 });
 
+test('ORM tables: a written table name is a fact for its entity, a name a convention gives is inferred', needsInstall, async () => {
+  assert.deepEqual(brief(await pointsOf('Data/AppDb.cs', [
+    'public class AppDb : DbContext {',
+    '  public DbSet<User> Users { get; set; }',
+    '  public DbSet<Models.Order> Orders => Set<Order>();',
+    '  protected override void OnModelCreating(ModelBuilder b) {',
+    '    b.Entity<Order>().ToTable("order_rows");',
+    '  }',
+    '}',
+    '[Table("people")]',
+    'public class Person {}',
+  ])), [
+    'table map Users entity=User inferred @2',
+    'table map Orders entity=Order inferred @3',
+    'table map order_rows entity=Order @5',
+    'table map people entity=Person @8',
+  ]);
+  assert.deepEqual(brief(await pointsOf('src/main/java/a/UserAccount.java', [
+    '@Entity',
+    '@Table(name = "app_users")',
+    'public class UserAccount {}',
+    '@Entity(name = "Person")',
+    'class PersonRecord {}',
+    '@Entity class OrderLine {}',
+  ])), [
+    'table map user_account entity=UserAccount inferred @1',
+    'table map app_users entity=UserAccount @2',
+    'table map person entity=PersonRecord inferred @4',
+    'table map order_line entity=OrderLine inferred @6',
+  ]);
+  assert.deepEqual(brief(await pointsOf('srv/models.py', [
+    'class User(Base):',
+    '    __tablename__ = "users"',
+    'orders = Table("orders", metadata)',
+  ])), ['table map users entity=User @2', 'table map orders @3']);
+  assert.deepEqual(brief(await pointsOf('srv/entity.ts', [
+    '@Entity("accounts") export class Account {}',
+    '@Entity() export class Plain {}',
+    'export const users = pgTable("users", { id: serial("id") });',
+  ])), ['table map accounts entity=Account @1', 'table map users @3']);
+});
+
 test('Express: an app or router is a prefix, a handler route serves under it, `use` mounts a router', needsInstall, async () => {
   const ps = await pointsOf('srv/app.js', [
     'const app = express();',

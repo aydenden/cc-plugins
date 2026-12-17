@@ -408,6 +408,12 @@ function nameOf(s, how) {
   if (how === '$as') return s.as;
   if (how === '$recv') return s.recv || undefined;
   if (how === '$cls') return s.cls;
+  if (how === '$typeArg0') return s.typeArgs?.[0];
+  // `b.Entity<Order>().ToTable(…)`: the type argument written on the receiver
+  if (how === '$recvType') {
+    const t = /<([\w.]+)>/.exec(s.recv)?.[1];
+    return t && lastName(t);
+  }
   const arg = /^\$arg(\d)$/.exec(how);
   if (arg) return nameIn(s.args[Number(arg[1])]);
   if (how.startsWith('$opt:')) return nameIn(argOf(s, how.slice(5)));
@@ -531,6 +537,8 @@ function pointOf(row, s, path) {
     if (t.tail) parts = parts.slice(Math.max(0, parts.findIndex((p) => 'lit' in p)));
   }
   if (t.nest) parts = nested(parts, s, t.nest);
+  // Spring Boot's default physical naming: `UserAccount` → `user_account`
+  if (row.tokens === 'snake') parts = parts.map((p) => ('lit' in p ? lit(p.lit.replace(/([a-z\d])([A-Z])/g, '$1_$2').toLowerCase()) : p));
   if (row.tokens === 'graphql') {
     const field = graphqlRoot(parts.map((p) => p.lit ?? '').join(''));
     if (!field) return null;
@@ -540,7 +548,7 @@ function pointOf(row, s, path) {
   // a SvelteKit rest parameter matches zero segments too: the optional catch-all's spelling
   if (row.tokens === 'sveltekit') parts = parts.map((p) => ('lit' in p ? lit(p.lit.replace(/(^|\/)\[(\.\.\.[^\]]+)\](?=\/|$)/g, '$1[[$2]]')) : p));
   const method = t.method === '$file' ? route?.method ?? '*' : methodOf(from, t.method);
-  const names = { id: nameOf(s, t.id), base: nameOf(s, t.base), onto: nameOf(s, t.onto) };
+  const names = { id: nameOf(s, t.id), base: nameOf(s, t.base), onto: nameOf(s, t.onto), entity: nameOf(s, t.entity) };
   if (['id', 'base', 'onto'].some((k) => t[k] && needed(t[k]) && !names[k])) return null;
   // an ASP.NET action template starting at the root ignores the controller's route
   if (row.tokens === 'aspnet' && /^~?\//.test(parts[0]?.lit ?? '')) delete names.base;
