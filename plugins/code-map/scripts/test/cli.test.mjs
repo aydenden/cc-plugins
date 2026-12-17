@@ -183,6 +183,51 @@ test('check --per-rule sets how many counterexamples each broken rule shows', (t
   assert.match(one.stderr, /2 breaking state\(s\) in all/);
 });
 
+test('check --replay walks a recorded trace instead of exploring, and exits 1 when it breaks a rule or leaves the model', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  writeTree(tmp, {
+    'wallet.model.mjs': `export default ({ assign }) => ({
+  machine: {
+    initial: 'open',
+    context: { spent: 0 },
+    states: {
+      open: { on: { PAY: { actions: assign({ spent: ({ context, event }) => context.spent + event.amount }) }, CLOSE: 'closed' } },
+      closed: { type: 'final' },
+    },
+  },
+  events: { PAY: [{ amount: 1 }] },
+  invariants: { Budget: (s) => s.context.spent <= 5 },
+});
+`,
+    'ok.json': JSON.stringify([{ type: 'PAY', amount: 2 }, { type: 'CLOSE' }]),
+    'over.json': JSON.stringify([{ type: 'PAY', amount: 4 }, { type: 'PAY', amount: 4 }]),
+    'off.json': JSON.stringify([{ type: 'CLOSE' }, { type: 'PAY', amount: 1 }]),
+  });
+  const cache = path.join(tmp, 'cache');
+  const run = (trace) => cm(['check', path.join(tmp, 'wallet.model.mjs'), '--replay', path.join(tmp, trace), '--out', path.join(tmp, 'out'), '--repo', tmp], cache);
+
+  const ok = run('ok.json');
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.match(ok.stdout, /Replayed 2 of 2 step\(s\)/);
+  assert.match(ok.stdout, /- Budget: holds along the trace/);
+
+  const over = run('over.json');
+  assert.equal(over.status, 1, over.stderr);
+  assert.match(over.stdout, /2\. PAY → open \{spent: 8\}/);
+  assert.match(over.stdout, /- Budget: BREAKS at step 2/);
+  assert.match(fs.readFileSync(path.join(tmp, 'out', 'replay.txt'), 'utf8'), /^# code-map@.* check .*--replay/);
+
+  const off = run('off.json');
+  assert.equal(off.status, 1, off.stderr);
+  assert.match(off.stdout, /Replayed 1 of 2 step\(s\) — step 2 left the model: PAY gives no next state here/);
+
+  fs.writeFileSync(path.join(tmp, 'bad.json'), '{"type": "PAY"}');
+  const bad = run('bad.json');
+  assert.equal(bad.status, 2);
+  assert.match(bad.stderr, /--replay needs a JSON array/);
+});
+
 test('the request template in states-model.md runs and breaks its rule the way the text says', (t) => {
   const doc = fs.readFileSync(new URL('../../skills/code-map/references/states-model.md', import.meta.url), 'utf8');
   const section = doc.slice(doc.indexOf('## 요청·응답·취소 템플릿'));

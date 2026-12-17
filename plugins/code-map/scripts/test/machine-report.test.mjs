@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { explore, report } from '../lib/check.mjs';
+import { explore, replay, report } from '../lib/check.mjs';
 import { fromMachine, loadXstate } from '../lib/machine.mjs';
 
 const installed = fileURLToPath(new URL('../../node_modules', import.meta.url));
@@ -47,6 +47,26 @@ test('premises read the snapshot like rules do, so a statechart rule can be flag
   const model = fromMachine(await loadXstate(installed), spec);
   const r = explore(model);
   assert.equal(r.vacuity.get('AtMostOne').premiseSeen, false);
+});
+
+test('a replayed event carries its own payload, and an event the state ignores diverges', needsInstall, async () => {
+  const wallet = ({ assign }) => ({
+    machine: {
+      initial: 'open',
+      context: { spent: 0 },
+      states: {
+        open: { on: { PAY: { actions: assign({ spent: ({ context, event }) => context.spent + event.amount }) }, CLOSE: 'closed' } },
+        closed: { type: 'final' },
+      },
+    },
+    events: { PAY: [{ amount: 1 }] },
+    invariants: { Budget: (s) => s.context.spent <= 5 },
+  });
+  const model = fromMachine(await loadXstate(installed), wallet);
+  const r = replay(model, [{ type: 'PAY', amount: 4 }, { type: 'PAY', amount: 4 }, { type: 'CLOSE' }, { type: 'PAY', amount: 1 }]);
+  assert.deepEqual(r.steps.map((s) => s.state.context.spent), [0, 4, 8, 8]);
+  assert.deepEqual(r.broken, [{ rule: 'Budget', at: 2 }]);
+  assert.equal(r.diverged.at, 3);
 });
 
 test('a path line shows the leaf state and only the context keys the rule read', needsInstall, async () => {

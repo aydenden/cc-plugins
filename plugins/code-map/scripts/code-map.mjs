@@ -16,7 +16,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { evict, openRepoCache, readJson, touch, writeAtomic } from './lib/cache.mjs';
-import { chartOf, explore, report } from './lib/check.mjs';
+import { chartOf, explore, replay, replayReport, report } from './lib/check.mjs';
 import { ghChanges, gitChanges, summarize, worktreeFiles } from './lib/changes.mjs';
 import { emit, provenanceLine } from './lib/emit.mjs';
 import { blobOid, mergeFacts, planFacts } from './lib/fact-cache.mjs';
@@ -100,6 +100,7 @@ const HELP = {
       ['--out DIR', 'write chart.mmd and report.txt here (default: <cache>/states/<name>/)'],
       ['--max-states N', 'stop exploring after N states'],
       ['--per-rule N', 'counterexamples kept per broken rule, one per state label (default 3)'],
+      ['--replay FILE', 'walk a JSON trace of events instead of exploring; writes replay.txt, exits 1 if it breaks a rule or leaves the model'],
       REPO_OPTION,
     ],
   },
@@ -631,6 +632,7 @@ async function cmdCheck(args) {
   const def = typeof spec === 'function' && xstate ? spec(xstate) : spec;
   if (xstate && !def?.machine) throw new UsageError(`${file} has no machine — write the model as references/states-model.md shows`);
   const model = fromMachine(xstate, def);
+  if (args.replay !== undefined) return replayCheck(args, abs, model);
   const result = explore(model, { maxStates: intArg(args['max-states'], 'max-states'), perRule: intArg(args['per-rule'], 'per-rule') });
   const chart = chartOf(model, result);
   const { root, git } = repoRootOf(args.repo ?? process.cwd());
@@ -650,6 +652,36 @@ async function cmdCheck(args) {
   if (chart.arrows.length > 20) notes.push(`${chart.arrows.length} arrows (> 20) — coarsen view.state or return null from view.step for steps the reader does not need`);
   if (result.limitReached && onPath('fizz')) notes.push('state limit reached and FizzBee is installed — consider moving this model to a FizzBee spec');
   return { text, notes, broken: result.broken.size > 0 };
+}
+
+function readTrace(file) {
+  if (typeof file !== 'string') throw new UsageError('--replay needs a JSON array file of events: [{"type": "PAY", …}, …]');
+  let trace;
+  try {
+    trace = JSON.parse(fs.readFileSync(path.resolve(file), 'utf8'));
+  } catch (err) {
+    throw new UsageError(`--replay could not read ${file}: ${err.message}`);
+  }
+  if (!Array.isArray(trace) || !trace.every((e) => e && typeof (e.type ?? e.action) === 'string')) {
+    throw new UsageError(`--replay needs a JSON array of events ({"type": …}) or steps ({"action": …, "pick"?: n}); ${file} is not one`);
+  }
+  return trace;
+}
+
+function replayCheck(args, abs, model) {
+  const trace = readTrace(args.replay);
+  const result = replay(model, trace);
+  const summary = replayReport(model, result, trace.length);
+  const { root, git } = repoRootOf(args.repo ?? process.cwd());
+  const provenance = provenanceOf(args, treeStamp(root, git), null);
+  const name = args.name ?? path.basename(abs).replace(/\.model\.mjs$|\.mjs$/, '');
+  const cache = openRepoCache(root);
+  const outDir = typeof args.out === 'string' ? path.resolve(args.out) : path.join(cache.dir, 'states', name);
+  writeAtomic(path.join(outDir, 'replay.txt'), `# ${provenanceLine(provenance)}\n${summary}`);
+  touch(cache);
+  evict(cache);
+  // a trace that leaves the model is a finding, like a broken rule
+  return { text: summary, notes: [`replay: ${outDir}`], broken: result.broken.length > 0 || result.diverged !== undefined };
 }
 
 function cmdCache() {

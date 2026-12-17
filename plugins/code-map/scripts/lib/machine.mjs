@@ -85,6 +85,13 @@ export function fromMachine(xstate, spec) {
     holds(Object.create(snap, { context: { value: context } }));
     return Object.fromEntries([...keys].map((k) => [k, snap.context[k]]));
   };
+  // a replayed event keeps the payload it was recorded with, not the variants listed for exploring
+  const send = (s, event) => {
+    const snap = snapshotOf(s);
+    if (snap.status === 'done') return null;
+    const next = transition(machine, snap, event)[0];
+    return next === snap ? null : plain(next);
+  };
   // getNextTransitions lists what the state defines without running guards; can() runs them
   const moves = (s) => {
     const snap = snapshotOf(s);
@@ -98,6 +105,7 @@ export function fromMachine(xstate, spec) {
   return {
     init: plain(initialTransition(machine)[0]),
     actions,
+    send,
     moves,
     invariants,
     premises,

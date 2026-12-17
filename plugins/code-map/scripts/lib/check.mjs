@@ -150,6 +150,46 @@ export function pathTo(result, id) {
 }
 
 /**
+ * Walk one recorded trace through the model — a counterexample re-run, or a sequence seen in the
+ * real system — and say where each rule first broke. It never throws: a step the model cannot take
+ * ends the replay with `diverged`, since a trace that leaves the model is itself the finding.
+ * @param {object} model
+ * @param {Array<{action: string, pick?: number}|{type: string}>} trace an event `{type, …payload}` goes
+ *   through `model.send` when the model has one, else `type` names the action
+ * @returns {{steps: Array<{action: string|null, state: object}>, broken: Array<{rule: string, at: number}>,
+ *           diverged?: {at: number, reason: string}}}
+ */
+export function replay(model, trace) {
+  const invariants = Object.entries(model.invariants ?? {});
+  const broken = [];
+  const steps = [];
+  const check = (state, at) => {
+    for (const [rule, holds] of invariants) if (!broken.some((b) => b.rule === rule) && !holds(state)) broken.push({ rule, at });
+  };
+  const first = asList(model.init)[0];
+  steps.push({ action: null, state: first });
+  check(first, 0);
+  for (const [i, step] of trace.entries()) {
+    const s = steps.at(-1).state;
+    const name = step.action ?? step.type;
+    let nexts;
+    try {
+      if (step.action === undefined && typeof model.send === 'function') nexts = asList(model.send(s, step));
+      else if (typeof model.actions[name] !== 'function') return { steps, broken, diverged: { at: i, reason: `no action "${name}" in the model` } };
+      else nexts = asList(model.actions[name](s));
+    } catch (err) {
+      return { steps, broken, diverged: { at: i, reason: `${name} threw: ${err.message}` } };
+    }
+    if (!nexts.length) return { steps, broken, diverged: { at: i, reason: `${name} gives no next state here` } };
+    const pick = step.pick ?? 0;
+    if (pick >= nexts.length) return { steps, broken, diverged: { at: i, reason: `${name}: pick ${pick} but only ${nexts.length} next state(s)` } };
+    steps.push({ action: name, state: nexts[pick] });
+    check(nexts[pick], steps.length - 1);
+  }
+  return { steps, broken };
+}
+
+/**
  * Project the explored graph through the view into chart states and arrows.
  * Above CHART_BUDGET model states only the paths to broken rules are drawn.
  * @param {object} model
@@ -216,7 +256,6 @@ export function chartOf(model, result) {
  * @returns {string}
  */
 export function report(model, result) {
-  const view = model.view ?? {};
   const lines = [`Explored ${result.nodes.length} state(s)${result.limitReached ? ` — stopped at the limit; rules below hold only for the states explored` : ''}.`];
   const rules = [...Object.keys(model.invariants ?? {}), ...(result.broken.has('NoDeadlock') ? ['NoDeadlock'] : [])];
   for (const rule of rules) {
@@ -231,8 +270,7 @@ export function report(model, result) {
     lines.push(`- ${rule}: BREAKS in ${result.nodes[id].depth} step(s)`);
     const steps = pathTo(result, id);
     steps.forEach((st, i) => {
-      const what = st.action == null ? 'start' : view.step ? view.step(st.action, steps[i - 1].state, st.state) ?? st.action : st.action;
-      lines.push(`  ${i}. ${what} → ${stateLabel(model, st.state)}${shownReads(model, rule, st.state)}`);
+      lines.push(`  ${i}. ${stepText(model, st.action, steps[i - 1]?.state, st.state)} → ${stateLabel(model, st.state)}${shownReads(model, [rule], st.state)}`);
     });
     const stuck = (sid) => (rule === 'NoDeadlock' && result.deadlockKinds?.has(sid) ? stuckText(model, result.deadlockKinds.get(sid)) : null);
     if (stuck(id)) lines.push(`  stuck: ${stuck(id)}`);
@@ -249,17 +287,44 @@ export function report(model, result) {
  * whole state. A model whose rules read something other than the state's own keys (the xstate
  * adapter reads the snapshot's context) supplies `view.reads(rule, s)`.
  */
-function shownReads(model, rule, s) {
-  const holds = model.invariants?.[rule];
-  if (!holds) return '';
-  let read;
-  if (model.view?.reads) read = model.view.reads(rule, s);
-  else if (s && typeof s === 'object') {
-    const keys = new Set();
-    holds(new Proxy(s, { get: (t, k) => { if (typeof k === 'string' && Object.hasOwn(t, k)) keys.add(k); return t[k]; } }));
-    read = Object.fromEntries([...keys].map((k) => [k, s[k]]));
+function shownReads(model, rules, s) {
+  const read = {};
+  for (const rule of rules) {
+    const holds = model.invariants?.[rule];
+    if (!holds) continue;
+    if (model.view?.reads) Object.assign(read, model.view.reads(rule, s));
+    else if (s && typeof s === 'object') {
+      const keys = new Set();
+      holds(new Proxy(s, { get: (t, k) => { if (typeof k === 'string' && Object.hasOwn(t, k)) keys.add(k); return t[k]; } }));
+      for (const k of keys) read[k] = s[k];
+    }
   }
-  const entries = Object.entries(read ?? {});
+  const entries = Object.entries(read);
   if (!entries.length) return '';
   return ` {${entries.map(([k, v]) => `${k}: ${v !== null && typeof v === 'object' ? canonical(v) : String(v)}`).join(', ')}}`;
+}
+
+const stepText = (model, action, from, to) => (action == null ? 'start' : model.view?.step ? model.view.step(action, from, to) ?? action : action);
+
+/**
+ * A plain-language account of a replay: each step taken, where it left the model, and every rule's
+ * verdict along the trace.
+ * @param {object} model
+ * @param {ReturnType<typeof replay>} result
+ * @param {number} length how many steps the trace asked for
+ * @returns {string}
+ */
+export function replayReport(model, result, length) {
+  const rules = Object.keys(model.invariants ?? {});
+  const taken = result.steps.length - 1;
+  const off = result.diverged ? ` — step ${result.diverged.at + 1} left the model: ${result.diverged.reason}` : '';
+  const lines = [`Replayed ${taken} of ${length} step(s)${off}.`];
+  result.steps.forEach((st, i) => {
+    lines.push(`  ${i}. ${stepText(model, st.action, result.steps[i - 1]?.state, st.state)} → ${stateLabel(model, st.state)}${shownReads(model, rules, st.state)}`);
+  });
+  for (const rule of rules) {
+    const b = result.broken.find((x) => x.rule === rule);
+    lines.push(b ? `- ${rule}: BREAKS at step ${b.at}` : `- ${rule}: holds along the trace`);
+  }
+  return lines.join('\n');
 }
