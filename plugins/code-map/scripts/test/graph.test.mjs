@@ -242,6 +242,17 @@ test('an HTTP base no file defines â€” an injected client, a router passed in â€
   assert.deepEqual(g.unresolved, [{ file: 'web/a.ts', line: 7, kind: 'state', why: 'base-unknown' }]);
 });
 
+test('a file a grammar did not read leaves a gap in the kinds its language could hold, so their absence is not claimed', () => {
+  const facts = [
+    fact('srv/legacy.py', [], { lang: 'py', extractor: 'regex' }),
+    fact('cmd/main.go', [], { lang: 'go', extractor: 'regex' }),
+    fact('web/a.ts', [{ kind: 'http', role: 'call', method: 'GET', parts: [lit('/x')], line: 1 }]),
+  ];
+  const g = buildGraph({ facts, extractors: { js: 'tree-sitter', py: 'regex', go: 'regex' } }, ctxOf(facts.map((f) => f.path)));
+  assert.deepEqual(g.coverage.http, { complete: false, gaps: [{ file: 'srv/legacy.py', why: 'unread' }] });
+  assert.deepEqual(g.coverage.table.gaps, [{ file: 'srv/legacy.py', why: 'unread' }]);
+});
+
 test('the graph records which extractor read each language', async () => {
   const sources = [{ path: 'a.ts', text: '' }, { path: 'm.py', text: '' }];
   const g = buildGraph(await extractFacts(sources), ctxOf(['a.ts', 'm.py']));

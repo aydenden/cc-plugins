@@ -11,7 +11,8 @@
 import path from 'node:path';
 
 import { link } from './link.mjs';
-import { packOf } from './packs.mjs';
+import { grammarOf, packOf } from './packs.mjs';
+import { pointKinds } from './points.mjs';
 import { resolveByRule } from './resolve.mjs';
 
 export { langOf } from './packs.mjs';
@@ -780,7 +781,10 @@ export function buildGraph({ facts, extractors }, ctx) {
  */
 function integrationOf(facts, filesOf) {
   const points = globalNames(facts, filesOf);
-  const r = link(points);
+  const unread = facts.filter((f) => f.extractor === 'regex')
+    .map((f) => ({ file: f.path, kinds: pointKinds(grammarOf(f.path)) }))
+    .filter((u) => u.kinds.length);
+  const r = link(points, { unread });
   return {
     links: r.links.map((l) => ({
       from: l.from.file, to: l.to.file, kind: l.kind, key: l.key, conf: l.conf, lines: [l.from.line, l.to.line], ...(l.ambiguous && { ambiguous: true }),

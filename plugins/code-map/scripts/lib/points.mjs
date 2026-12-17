@@ -678,6 +678,16 @@ function pointOf(row, s, path) {
 }
 
 /**
+ * The kinds of point a grammar's files can hold — what a file of it left unread may hide.
+ * @param {string} grammar
+ * @returns {string[]}
+ */
+export function pointKinds(grammar) {
+  const family = FAMILIES[grammar];
+  return family ? [...new Set(ROWS.filter((r) => r.langs.includes(family)).map((r) => r.kind))] : [];
+}
+
+/**
  * Read a file's integration points.
  * @param {import('web-tree-sitter').Node} root
  * @param {string} grammar
