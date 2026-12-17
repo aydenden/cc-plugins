@@ -70,16 +70,17 @@ test('files named in `unfolded` stay themselves when the rest collapse', () => {
 });
 
 test('--fold-barrels sends each edge into a barrel on to the files its imported names come from, and drops the barrel', () => {
+  // side.ts names nothing, so it reaches everything the barrel passes on
   const g = {
     files: ['app/page.ts', 'app/side.ts', 'ui/index.ts', 'ui/button.ts', 'ui/card.ts'],
     edges: [
       { from: 'app/page.ts', to: 'ui/index.ts', kind: 'import', via: ['ui/button.ts'] },
-      { from: 'app/side.ts', to: 'ui/index.ts', kind: 'import', via: ['ui/button.ts', 'ui/card.ts'] },
+      { from: 'app/side.ts', to: 'ui/index.ts', kind: 'import' },
       { from: 'app/page.ts', to: 'ui/button.ts', kind: 'import' },
       { from: 'ui/index.ts', to: 'ui/button.ts', kind: 'import' },
       { from: 'ui/index.ts', to: 'ui/card.ts', kind: 'import' },
     ],
-    barrels: ['ui/index.ts'],
+    barrels: { 'ui/index.ts': ['ui/button.ts', 'ui/card.ts'] },
   };
   const q = query(g, { foldBarrels: true });
   assert.deepEqual([...q.files].sort(), ['app/page.ts', 'app/side.ts', 'ui/button.ts', 'ui/card.ts']);

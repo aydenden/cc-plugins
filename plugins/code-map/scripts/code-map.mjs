@@ -612,7 +612,7 @@ async function cmdHubs(args) {
   const { graph } = await extract(args.repo ?? process.cwd());
   const top = hubs(filtered(graph, args, { withCollapse: true }), intArg(args.top, 'top') ?? 10);
   const nodes = [...top.in.map((h) => ({ id: h.file, role: 'in', count: h.count })), ...top.out.map((h) => ({ id: h.file, role: 'out', count: h.count }))];
-  const barrels = new Set(graph.barrels ?? []);
+  const barrels = new Set(Object.keys(graph.barrels ?? {}));
   const shown = [...new Set(nodes.map((n) => n.id).filter((f) => barrels.has(f)))];
   const { text } = output({ title: 'Files most depended on (in) and depending on most (out)', nodes, edges: [] }, args, provenanceOf(args, graph.stamp, graph.builtAt), { defaultFormat: 'json' });
   // a barrel is a hub only because every importer passes through it

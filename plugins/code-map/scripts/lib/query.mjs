@@ -10,8 +10,8 @@ import { langOf } from './packs.mjs';
 
 /**
  * @typedef {object} QueryOptions
- * @property {boolean} [foldBarrels] drop barrel files (graph.barrels), sending each edge into one on
- *   to the files its `via` lists
+ * @property {boolean} [foldBarrels] drop barrel files (graph.barrels: barrel → every file it passes
+ *   on), sending each edge into one on to the files its `via` lists, or to all of them without one
  * @property {string[]} [prefix] keep only files under one of these path prefixes
  * @property {string[]} [lang] keep only files of these languages (the ids extract lists in `langs`)
  * @property {string} [exclude] drop files matching this regular expression
@@ -35,7 +35,7 @@ import { langOf } from './packs.mjs';
  */
 export function query(graph, { foldBarrels, prefix, lang, exclude, focus, depth = 1, reaches, collapse, unfolded = [] } = {}) {
   // folded before any filter, so a consumer keeps its edge to a definition whatever cuts the barrel
-  const source = foldBarrels && graph.barrels?.length ? folded(graph) : graph;
+  const source = foldBarrels && Object.keys(graph.barrels ?? {}).length ? folded(graph) : graph;
   const excluded = exclude ? new RegExp(exclude) : null;
   const langs = lang?.length ? new Set(lang) : null;
   let files = source.files.filter((f) => (!prefix?.length || prefix.some((p) => f.startsWith(p)))
@@ -58,10 +58,11 @@ export function query(graph, { foldBarrels, prefix, lang, exclude, focus, depth 
 
 /**
  * The graph without its barrels: an edge into one goes on to the files its `via` names — where
- * the imported names are defined — and the barrel's own edges go with it.
+ * the imported names are defined — or, without one, to every file the barrel passes on; the
+ * barrel's own edges go with it.
  */
 function folded(graph) {
-  const barrels = new Set(graph.barrels);
+  const barrels = new Map(Object.entries(graph.barrels));
   const edges = new Map();
   const add = (e) => {
     const key = `${e.from}\0${e.to}`;
@@ -70,8 +71,8 @@ function folded(graph) {
   for (const e of graph.edges) {
     if (barrels.has(e.from)) continue;
     if (!barrels.has(e.to)) { add(e); continue; }
-    const { via = [], ...rest } = e;
-    for (const to of via) if (!barrels.has(to)) add({ ...rest, to });
+    const { via, ...rest } = e;
+    for (const to of via ?? barrels.get(e.to)) if (!barrels.has(to)) add({ ...rest, to });
   }
   return { ...graph, files: graph.files.filter((f) => !barrels.has(f)), edges: [...edges.values()] };
 }
