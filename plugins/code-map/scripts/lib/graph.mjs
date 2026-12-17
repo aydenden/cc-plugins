@@ -502,6 +502,55 @@ function enclosing(modules = [], sep = '.') {
   return [...out];
 }
 
+/**
+ * The files a file's type names resolve to, looked up as the C# compiler does: in the innermost
+ * enclosing namespace that declares the name, else in every using that brings it in. Usings that
+ * bring in one name from different namespaces would not compile, or an alias settles it; each file
+ * is kept and marked ambiguous.
+ * @param {Array<{spec: string, files: string[]}>} reached what each using and enclosing namespace resolved to
+ * @param {string[]} around the enclosing namespaces, innermost first
+ * @param {Set<string>} names the names the file writes where a type stands
+ * @param {{types: Map<string, string[]>, spaces: Map<string, string>, modules?: Map<string, string[]>, sep: string}} index
+ * @returns {{targets: Set<string>, ambiguous: Set<string>}}
+ */
+function typeTargets(reached, around, names, { types, spaces, modules, sep }) {
+  const targets = new Set();
+  const clear = new Set();
+  const byName = new Map();
+  for (const { spec, files } of reached) {
+    const depth = around.indexOf(spec);
+    const level = depth < 0 ? Infinity : depth;
+    // a name no file declares as a namespace may still name a type, `using static A.Type`, whose
+    // file stands alone; otherwise it fell back to a parent namespace and reaches only what it mentions
+    const typeNamed = modules?.has(spec) ? null : spec.slice(spec.lastIndexOf(sep) + 1);
+    for (const to of files) {
+      if (stemOf(to) === typeNamed) {
+        targets.add(to);
+        clear.add(to);
+        continue;
+      }
+      for (const t of types.get(to) ?? []) {
+        if (!names.has(t)) continue;
+        if (!byName.has(t)) byName.set(t, []);
+        byName.get(t).push({ to, level });
+      }
+    }
+  }
+  const ambiguous = new Set();
+  for (const found of byName.values()) {
+    const best = Math.min(...found.map((f) => f.level));
+    const chosen = found.filter((f) => f.level === best);
+    // parts of one partial type, or one file reached twice, share a namespace
+    const torn = best === Infinity && new Set(chosen.map((f) => spaces.get(f.to))).size > 1;
+    for (const { to } of chosen) {
+      targets.add(to);
+      (torn ? ambiguous : clear).add(to);
+    }
+  }
+  for (const to of clear) ambiguous.delete(to);
+  return { targets, ambiguous };
+}
+
 // <user-list> renders UserList, so case and dashes do not tell tags apart
 const tagKey = (tag) => tag.toLowerCase().replace(/[-_]/g, '');
 
@@ -579,6 +628,7 @@ export function buildGraph({ facts, extractors }, ctx) {
     return ctxByLang.get(lang);
   };
   const types = typeIndex(facts);
+  const spaces = new Map(facts.map((f) => [f.path, (f.modules ?? []).join(',')]));
   // the barrel pass asks again about specifiers this loop resolves; resolving costs most of the build
   const resolvedSpecs = new Map();
   for (const fact of facts) {
@@ -587,8 +637,10 @@ export function buildGraph({ facts, extractors }, ctx) {
     const langCtx = langCtxOf(lang);
     // refs exist only where a grammar read the file; without them a namespace keeps all its files
     const narrow = packOf(lang)?.resolve?.narrow === 'types' && fact.extractor === 'tree-sitter';
-    const refs = narrow ? new Set(fact.typeRefs ?? fact.refs) : null;
-    const specs = narrow ? [...imports, ...enclosing(fact.modules, packOf(lang).resolve.sep)] : imports;
+    const sep = narrow ? packOf(lang).resolve.sep : null;
+    const around = narrow ? enclosing(fact.modules, sep) : [];
+    const specs = narrow ? [...imports, ...around] : imports;
+    const reached = [];
     for (const spec of specs) {
       const r = resolve(lang, from, spec, langCtx);
       resolvedSpecs.set(`${from}\0${spec}`, r?.files ?? []);
@@ -601,12 +653,16 @@ export function buildGraph({ facts, extractors }, ctx) {
         }
         continue;
       }
-      // a name no file declares as a namespace may still name a type, `using static A.Type`, whose
-      // file stands alone; otherwise it fell back to a parent namespace and reaches only what it mentions
-      const typeNamed = narrow && !langCtx.modules?.has(spec) ? spec.slice(spec.lastIndexOf(packOf(lang).resolve.sep) + 1) : null;
-      for (const to of r.files) {
-        if (narrow && stemOf(to) !== typeNamed && !(types.get(to) ?? []).some((t) => refs.has(t))) continue;
+      if (narrow) reached.push({ spec, files: r.files });
+      else for (const to of r.files) add(from, to, 'import');
+    }
+    if (narrow) {
+      const names = new Set(fact.typeRefs ?? fact.refs);
+      const { targets, ambiguous } = typeTargets(reached, around, names, { types, spaces, modules: langCtx.modules, sep });
+      for (const to of targets) {
         add(from, to, 'import');
+        const edge = edges.get(`${from}\0${to}`);
+        if (edge && ambiguous.has(to)) edge.ambiguous = true;
       }
     }
   }

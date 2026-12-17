@@ -100,6 +100,33 @@ test('a C# using reaches a type the file names where a type stands, not one name
   ]), ['Web/Api.cs → Core/Invoice.cs']);
 });
 
+const edgeList = (facts) => buildGraph({ facts, extractors: {} }, makeContext(facts.map((f) => f.path))).edges
+  .map((x) => `${x.from} → ${x.to}${x.ambiguous ? ' ambiguous' : ''}`).sort();
+
+test('a C# type name resolves in the innermost enclosing namespace that declares it before any using', () => {
+  assert.deepEqual(edgeList([
+    cs('Web/Money.cs', { modules: ['Acme.Web'], types: ['Money'] }),
+    cs('Money.cs', { modules: ['Acme'], types: ['Money'] }),
+    cs('Core/Money.cs', { modules: ['Acme.Core'], types: ['Money'] }),
+    cs('Web/Api.cs', { modules: ['Acme.Web'], imports: ['Acme.Core'], typeRefs: ['Money'] }),
+  ]), ['Web/Api.cs → Web/Money.cs']);
+});
+
+test('a C# type name two usings both bring in links each, marked ambiguous; parts of one namespace are not', () => {
+  assert.deepEqual(edgeList([
+    cs('Core/Money.cs', { modules: ['Acme.Core'], types: ['Money'] }),
+    cs('Billing/Money.cs', { modules: ['Acme.Billing'], types: ['Money'] }),
+    cs('Core/Ledger.cs', { modules: ['Acme.Core'], types: ['Ledger'] }),
+    cs('Core/Ledger.Post.cs', { modules: ['Acme.Core'], types: ['Ledger'] }),
+    cs('Web/Api.cs', { modules: ['Acme.Web'], imports: ['Acme.Core', 'Acme.Billing'], typeRefs: ['Money', 'Ledger'] }),
+  ]), [
+    'Web/Api.cs → Billing/Money.cs ambiguous',
+    'Web/Api.cs → Core/Ledger.Post.cs',
+    'Web/Api.cs → Core/Ledger.cs',
+    'Web/Api.cs → Core/Money.cs ambiguous',
+  ]);
+});
+
 test('a C# namespace no file declares reaches nothing through its parent, unless it names a type of it', () => {
   assert.deepEqual(edgesOf([
     cs('Server/Program.cs', { modules: ['Acme.Server'], types: ['Program'] }),
