@@ -200,19 +200,22 @@ function extractorSalt() {
  * Facts for every source file, parsing only those whose blob changed since the cached extract.
  * @param {Map<string, string>} known blob ids git already holds, by path
  * @param {string} salt names the extractor build, from extractorSalt()
- * @returns {Promise<{facts: object[], extractors: Record<string, string>, stats: {parsed: number, reused: number}}>}
+ * @returns {Promise<{facts: object[], extractors: Record<string, string>, stats: {parsed: number, reused: number}, work: Work}>}
  */
 async function extractWithCache(root, files, known, cache, salt) {
   const small = (f) => fs.statSync(path.join(root, f)).size <= MAX_FILE_BYTES;
   const bytes = new Map();
+  const read = (f) => {
+    if (!bytes.has(f)) bytes.set(f, fs.readFileSync(path.join(root, f)));
+    return bytes.get(f);
+  };
   const keyed = [];
   for (const f of files) {
     if (!langOf(f)) continue;
     let oid = known.get(f);
     if (!oid) {
       if (!small(f)) continue;
-      bytes.set(f, fs.readFileSync(path.join(root, f)));
-      oid = blobOid(bytes.get(f));
+      oid = blobOid(read(f));
     }
     keyed.push({ path: f, oid });
   }
@@ -222,14 +225,26 @@ async function extractWithCache(root, files, known, cache, salt) {
   const { reused, toParse } = planFacts(keyed, prev, salt);
   const sources = toParse
     .filter((f) => bytes.has(f) || small(f))
-    .map((f) => ({ path: f, text: (bytes.get(f) ?? fs.readFileSync(path.join(root, f))).toString('utf8') }));
-  const { facts: parsed } = await extractInParallel(sources);
+    .map((f) => ({ path: f, text: read(f).toString('utf8') }));
+  const { facts: parsed, parser, workers } = await extractInParallel(sources);
   const merged = mergeFacts(keyed, reused, parsed, salt);
   const unchanged = !parsed.length && prev?.salt === salt && Object.keys(prev.entries).length === merged.facts.length;
   // written before the graph is built, so nothing the graph adds to a fact is cached with it
   if (!unchanged) writeAtomic(factsFile, JSON.stringify(merged.cache));
-  return { facts: merged.facts, extractors: merged.extractors, stats: { parsed: sources.length, reused: reused.size } };
+  return {
+    facts: merged.facts,
+    extractors: merged.extractors,
+    stats: { parsed: sources.length, reused: reused.size },
+    work: { read: bytes.size, parsed: sources.length, parser, workers },
+  };
 }
+
+/**
+ * What an extract cost, in steps rather than time, so a test can hold it without a clock.
+ * @typedef {{read: number, parsed: number, parser: boolean, workers: number}} Work
+ *   read: source files read from disk; parsed: of those, parsed; parser: a parser runtime started
+ */
+const NO_WORK = { read: 0, parsed: 0, parser: false, workers: 0 };
 
 function readSources(root, files) {
   const sources = [];
@@ -300,25 +315,27 @@ async function extract(repoDir) {
   let graph = prev;
   let reused = false;
   let factCache = null;
+  let work = NO_WORK;
   const salt = extractorSalt();
   // a graph from another build of code-map may hold edges this build would not draw
   if (prev && stamp && !stamp.dirty && prev.stamp?.head === stamp.head && !prev.stamp?.dirty && prev.salt === salt) reused = true;
   else {
     const { files, oids } = listFiles(root, stamp);
     const manifests = Object.fromEntries(files.filter(isManifest).map((f) => [f, fs.readFileSync(path.join(root, f), 'utf8')]));
-    const { stats, ...facts } = await extractWithCache(root, files, oids, cache, salt);
+    const { stats, work: done, ...facts } = await extractWithCache(root, files, oids, cache, salt);
     factCache = stats;
+    work = done;
     const g = buildGraph(facts, makeContext(files, manifests));
     graph = { repo: root, stamp: stamp && { head: stamp.head, dirty: stamp.dirty }, salt, builtAt: new Date().toISOString(), ...g, allFiles: files };
     writeAtomic(graphFile, JSON.stringify(graph));
   }
   touch(cache);
   const eviction = evict(cache);
-  return { root, git, cache, graph, reused, factCache, eviction };
+  return { root, git, cache, graph, reused, factCache, work, eviction };
 }
 
 async function cmdExtract(args) {
-  const { root, cache, graph, reused, factCache, eviction } = await extract(args.repo ?? process.cwd());
+  const { root, cache, graph, reused, factCache, work, eviction } = await extract(args.repo ?? process.cwd());
   const modelFile = path.join(cache.dir, 'model.json');
   const externals = Object.entries(graph.externals).sort((a, b) => b[1].length - a[1].length).slice(0, 20).map(([k, v]) => `${k} (${v.length})`);
   const folders = {};
@@ -330,6 +347,7 @@ async function cmdExtract(args) {
     repo: root,
     reused,
     factCache,
+    work,
     sourceFiles: graph.files.length,
     langs: graph.langs,
     extractors: graph.extractors,

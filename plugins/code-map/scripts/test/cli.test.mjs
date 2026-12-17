@@ -74,6 +74,27 @@ test('extract after editing one file parses only that file and builds the graph 
   assert.deepEqual(edges(warm.graph), edges(cold.graph));
 });
 
+test('extract does only the work a change calls for: none at an unchanged commit, no parser without a changed file', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const { repo } = committedRepo(tmp, { 'src/a.ts': "import { b } from './b';\n", 'src/b.ts': 'export const b = 1;\n' });
+  const cache = path.join(tmp, 'cache');
+  const first = extractIn(repo, cache);
+  assert.deepEqual(first.out.work, { read: 2, parsed: 2, parser: true, workers: 0 });
+
+  const again = extractIn(repo, cache);
+  assert.equal(again.out.reused, true);
+  assert.deepEqual(again.out.work, { read: 0, parsed: 0, parser: false, workers: 0 });
+
+  fs.rmSync(path.join(first.out.cache.dir, 'graph.json'));
+  const rebuilt = extractIn(repo, cache);
+  assert.equal(rebuilt.out.reused, false);
+  assert.deepEqual(rebuilt.out.work, { read: 0, parsed: 0, parser: false, workers: 0 });
+
+  fs.writeFileSync(path.join(repo, 'src/a.ts'), '');
+  assert.deepEqual(extractIn(repo, cache).out.work, { read: 1, parsed: 1, parser: true, workers: 0 });
+});
+
 test('a dirty tree lists edited, renamed and untracked files, drops deleted ones, and reuses only what is untouched', (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
@@ -312,5 +333,7 @@ test('outside git, an unchanged file is recognised by its content', (t) => {
   writeTree(repo, { 'a.ts': "import './b';\n", 'b.ts': '' });
   const cache = path.join(tmp, 'cache');
   extractIn(repo, cache);
-  assert.deepEqual(extractIn(repo, cache).out.factCache, { parsed: 0, reused: 2 });
+  const { out } = extractIn(repo, cache);
+  assert.deepEqual(out.factCache, { parsed: 0, reused: 2 });
+  assert.deepEqual(out.work, { read: 2, parsed: 0, parser: false, workers: 0 });
 });

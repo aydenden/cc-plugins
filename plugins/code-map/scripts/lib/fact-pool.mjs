@@ -25,17 +25,20 @@ const PLUGIN_NODE_MODULES = fileURLToPath(new URL('../../node_modules', import.m
  * @param {Array<{path: string, text: string}>} sources
  * @param {{threads?: number, batch?: number, nodeModules?: string}} [opts]
  *   threads: workers at most (1 keeps everything on this thread); batch: sources per message
- * @returns {Promise<{facts: import('./facts.mjs').Fact[], extractors: Record<string, string>}>}
+ * @returns {Promise<{facts: import('./facts.mjs').Fact[], extractors: Record<string, string>, parser: boolean, workers: number}>}
+ *   parser: whether a parser runtime was started, here or in a worker; workers: how many were started
  */
 export async function extractInParallel(sources, {
   threads = Math.min(os.availableParallelism() - 1, Math.ceil(sources.length / FILES_PER_WORKER)),
   batch = 32,
   nodeModules = PLUGIN_NODE_MODULES,
 } = {}) {
+  // starting the parser runtime costs more than an extract that reuses every fact
+  if (!sources.length) return { facts: [], extractors: {}, parser: false, workers: 0 };
   const batches = [];
   for (let i = 0; i < sources.length; i += batch) batches.push(sources.slice(i, i + batch));
   const count = Math.min(threads, batches.length);
-  if (count <= 1) return extractFacts(sources, { grammars: await openGrammars(nodeModules) });
+  if (count <= 1) return { ...await extractFacts(sources, { grammars: await openGrammars(nodeModules) }), parser: true, workers: 0 };
 
   const results = new Array(batches.length);
   let next = 0;
@@ -64,5 +67,5 @@ export async function extractInParallel(sources, {
   const lost = results.findIndex((r) => r === undefined);
   if (lost >= 0) throw new Error(`fact workers left batch ${lost} unread`);
   const facts = results.flat();
-  return { facts, extractors: extractorsOf(facts) };
+  return { facts, extractors: extractorsOf(facts), parser: true, workers: count };
 }

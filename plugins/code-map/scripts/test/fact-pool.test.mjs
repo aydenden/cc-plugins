@@ -23,6 +23,11 @@ const sources = [
 
 test('facts read across worker threads equal those read in one thread, in the same order', needsInstall, async () => {
   const expected = await extractFacts(sources, { grammars: await openGrammars(installed) });
-  const actual = await extractInParallel(sources, { threads: 3, batch: 1 });
-  assert.deepEqual(actual, expected);
+  const { facts, extractors, workers } = await extractInParallel(sources, { threads: 3, batch: 1 });
+  assert.deepEqual({ facts, extractors }, expected);
+  assert.equal(workers, 3);
+});
+
+test('with nothing to parse no parser runtime is started', async () => {
+  assert.deepEqual(await extractInParallel([], { nodeModules: 'nowhere' }), { facts: [], extractors: {}, parser: false, workers: 0 });
 });
