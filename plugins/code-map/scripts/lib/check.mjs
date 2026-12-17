@@ -104,8 +104,31 @@ export function explore(model, { maxStates = model.maxStates ?? DEFAULT_MAX_STAT
   // BFS takes states in depth order, so deadlocks are already shallowest first
   if (model.checkDeadlock !== false && !Object.hasOwn(model.invariants ?? {}, 'NoDeadlock')) for (const id of deadlocks) record('NoDeadlock', id);
   for (const ce of counterexamples.values()) delete ce.seen;
-  return { nodes, edges, starts, parent, broken, counterexamples, deadlocks, limitReached };
+  const deadlockKinds = new Map(deadlocks.map((id) => [id, deadlockKind(model, nodes[id].state)]));
+  return { nodes, edges, starts, parent, broken, counterexamples, deadlocks, deadlockKinds, limitReached };
 }
+
+/**
+ * Why a state has no step out. `moves(s)` lists the transitions the state defines, guard or not:
+ * none is a transition the model never wrote, all disabled is guards that block every way out.
+ * Anything else — no `moves`, or an enabled move that led nowhere — is not guessed at.
+ * @returns {'undefined'|'guarded'|'unclassified'}
+ */
+function deadlockKind(model, s) {
+  if (typeof model.moves !== 'function') return 'unclassified';
+  const moves = model.moves(s) ?? [];
+  if (!moves.length) return 'undefined';
+  return moves.every((m) => !m.enabled) ? 'guarded' : 'unclassified';
+}
+
+const STUCK = {
+  undefined: 'no transition is defined out of this state',
+  guarded: 'every transition out of it is blocked by a guard',
+  unclassified: 'the model gives no moves(), so a missing transition cannot be told from a blocked guard',
+};
+
+const stuckText = (model, kind) =>
+  (kind === 'unclassified' && typeof model.moves === 'function' ? 'moves() calls a transition enabled here, yet no step left this state' : STUCK[kind]);
 
 /**
  * The shortest path from a start state to `id`, as steps.
@@ -192,7 +215,10 @@ export function report(model, result) {
   const rules = [...Object.keys(model.invariants ?? {}), ...(result.broken.has('NoDeadlock') ? ['NoDeadlock'] : [])];
   for (const rule of rules) {
     const id = result.broken.get(rule);
-    if (id === undefined) { lines.push(`- ${rule}: holds`); continue; }
+    if (id === undefined) {
+      lines.push(result.limitReached ? `- ${rule}: not broken in the ${result.nodes.length} state(s) explored — not proven` : `- ${rule}: holds`);
+      continue;
+    }
     const ce = result.counterexamples?.get(rule);
     lines.push(`- ${rule}: BREAKS in ${result.nodes[id].depth} step(s)`);
     const steps = pathTo(result, id);
@@ -200,7 +226,11 @@ export function report(model, result) {
       const what = st.action == null ? 'start' : view.step ? view.step(st.action, steps[i - 1].state, st.state) ?? st.action : st.action;
       lines.push(`  ${i}. ${what} → ${stateLabel(model, st.state)}${shownReads(model, rule, st.state)}`);
     });
-    for (const e of ce?.examples ?? []) if (e.id !== id) lines.push(`  also: ${e.label} in ${result.nodes[e.id].depth} step(s)`);
+    const stuck = (sid) => (rule === 'NoDeadlock' && result.deadlockKinds?.has(sid) ? stuckText(model, result.deadlockKinds.get(sid)) : null);
+    if (stuck(id)) lines.push(`  stuck: ${stuck(id)}`);
+    for (const e of ce?.examples ?? []) {
+      if (e.id !== id) lines.push(`  also: ${e.label} in ${result.nodes[e.id].depth} step(s)${stuck(e.id) ? ` — ${stuck(e.id)}` : ''}`);
+    }
     if (ce && ce.total > 1) lines.push(`  ${ce.total} breaking state(s) in all`);
   }
   return lines.join('\n');

@@ -23,6 +23,25 @@ const counter = ({ assign }) => ({
   checkDeadlock: false,
 });
 
+test('a statechart deadlock is told apart: no transition written, or every one blocked by its guard', needsInstall, async () => {
+  const job = {
+    machine: {
+      initial: 'idle',
+      context: { ready: false },
+      states: {
+        idle: { on: { START: 'waiting', JAM: 'jammed' } },
+        waiting: { on: { DONE: { guard: ({ context }) => context.ready, target: 'done' } } },
+        jammed: {},
+        done: { type: 'final' },
+      },
+    },
+  };
+  const model = fromMachine(await loadXstate(installed), job);
+  const r = explore(model);
+  const kindAt = Object.fromEntries([...r.deadlockKinds].map(([id, kind]) => [r.nodes[id].state.value, kind]));
+  assert.deepEqual(kindAt, { waiting: 'guarded', jammed: 'undefined' });
+});
+
 test('a path line shows the leaf state and only the context keys the rule read', needsInstall, async () => {
   const model = fromMachine(await loadXstate(installed), counter);
   const text = report(model, explore(model));

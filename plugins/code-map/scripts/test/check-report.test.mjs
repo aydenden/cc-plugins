@@ -39,6 +39,44 @@ test('the report walks the first counterexample in full and gives each other one
   assert.deepEqual(lines.slice(at + 1, at + 6).map((l) => l.trim().split(' → ')[0]), ['0. start', '1. pay', '2. retry', 'also: Paid in 3 step(s)', '2 breaking state(s) in all']);
 });
 
+// a door that jams for good, or locks with the key inside; moves() lists the transitions each state defines
+const door = {
+  init: { at: 'closed', key: false },
+  actions: {
+    open: (s) => (s.at === 'closed' && s.key ? { ...s, at: 'open' } : null),
+    jam: (s) => (s.at === 'closed' ? { ...s, at: 'jammed' } : null),
+    lock: (s) => (s.at === 'closed' ? { ...s, at: 'locked' } : null),
+  },
+  moves: (s) => ({
+    closed: [{ action: 'open', enabled: s.key }, { action: 'jam', enabled: true }, { action: 'lock', enabled: true }],
+    jammed: [],
+    locked: [{ action: 'unlock', enabled: s.key }],
+  })[s.at],
+};
+
+test('a deadlock is classed as no transition defined, or every transition blocked by its guard', () => {
+  const r = explore(door);
+  const kindAt = Object.fromEntries([...r.deadlockKinds].map(([id, kind]) => [r.nodes[id].state.at, kind]));
+  assert.deepEqual(kindAt, { jammed: 'undefined', locked: 'guarded' });
+  const text = report(door, r);
+  assert.match(text, /- NoDeadlock: BREAKS in 1 step\(s\)\n(?: {2}\d\..*\n)+ {2}stuck: no transition is defined out of this state/);
+  assert.match(text, /also: .* in 1 step\(s\) — every transition out of it is blocked by a guard/);
+});
+
+test('🚨 without moves() a deadlock is reported as unclassified, not guessed', () => {
+  const { moves, ...bare } = door;
+  const r = explore(bare);
+  assert.deepEqual([...new Set(r.deadlockKinds.values())], ['unclassified']);
+  assert.match(report(bare, r), /stuck: the model gives no moves\(\), so a missing transition cannot be told from a blocked guard/);
+});
+
+test('🚨 a rule unbroken when the search hit its limit is reported as not proven, never as holding', () => {
+  const counter = { init: { n: 0 }, actions: { inc: (s) => ({ n: s.n + 1 }) }, invariants: { Small: (s) => s.n < 1000 } };
+  const text = report(counter, explore(counter, { maxStates: 100 }));
+  assert.match(text, /- Small: not broken in the 100 state\(s\) explored — not proven/);
+  assert.doesNotMatch(text, /Small: holds/);
+});
+
 test('a path line names the state by its label and shows only what the rule read', () => {
   const text = report(checkout, explore(checkout));
   assert.match(text, /2\. retry → Paying \{charges: 2\}/);

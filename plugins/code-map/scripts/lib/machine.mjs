@@ -83,10 +83,20 @@ export function fromMachine(xstate, spec) {
     holds(Object.create(snap, { context: { value: context } }));
     return Object.fromEntries([...keys].map((k) => [k, snap.context[k]]));
   };
+  // getNextTransitions lists what the state defines without running guards; can() runs them
+  const moves = (s) => {
+    const snap = snapshotOf(s);
+    const types = [...new Set(xstate.getNextTransitions(snap).map((t) => t.eventType))];
+    return types.map((type) => {
+      const variants = Object.hasOwn(payloads, type) ? payloads[type] : [{}];
+      return { action: type, enabled: variants.some((p) => snap.can({ ...p, type })) };
+    });
+  };
   const view = def.view ?? {};
   return {
     init: plain(initialTransition(machine)[0]),
     actions,
+    moves,
     invariants,
     view: {
       title: view.title,
