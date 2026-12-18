@@ -232,6 +232,8 @@ export function makeContext(files, manifests = {}) {
     jsFiles: new Map(),
     // resolver answers that depend only on the key, not on which file asks
     answers: new Map(),
+    // a bare JS specifier's answer per alias scope, the scope object being the key
+    bareByScope: new Map(),
     jvmByStem: once(() => group(jvm().map((f) => [path.posix.basename(f).replace(/\.(java|kt)$/, ''), f]))),
     jvmByDir: once(() => group(jvm().map((f) => [path.posix.basename(path.posix.dirname(f)), f]))),
     swiftByModule: once(() => group(files.filter((f) => f.endsWith('.swift'))
@@ -333,11 +335,11 @@ function aliasScopeOf(ctx, from) {
 }
 
 /**
- * The repo file a path alias names, under the nearest config scope above the file. An alias that
- * finds no file falls through, as TypeScript falls back to node_modules.
+ * The repo file a path alias names under one config scope (the nearest above the asking file). An
+ * alias that finds no file falls through, as TypeScript falls back to node_modules.
  */
-function aliasFile(ctx, from, spec) {
-  for (const r of aliasScopeOf(ctx, from)?.rules ?? []) {
+function aliasFile(ctx, scope, spec) {
+  for (const r of scope?.rules ?? []) {
     const fits = r.star
       ? spec.startsWith(r.pre) && spec.endsWith(r.post) && spec.length >= r.pre.length + r.post.length
       : spec === r.pre;
@@ -351,21 +353,37 @@ function aliasFile(ctx, from, spec) {
   return null;
 }
 
+// most files of a monorepo import the same packages and siblings, so an answer is worked out once
+// per question: a bare specifier depends on the asking file only through its alias scope, a
+// relative one through its folder
 function jsTargets(from, spec, ctx) {
   // '/vite.svg' is a URL the dev server serves from its public folder, not a module or a package
   if (!spec || spec.startsWith('/')) return null;
   if (!spec.startsWith('.')) {
     if (spec.startsWith('node:')) return { external: 'node' };
-    const aliased = aliasFile(ctx, from, spec);
-    if (aliased) return { files: [aliased] };
-    const parts = spec.split('/');
-    const name = spec.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0];
-    const pkg = ctx.packages?.get(name);
-    if (!pkg) return { external: name };
-    const hit = workspaceFile(ctx, pkg, spec.slice(name.length + 1));
-    return hit ? { files: [hit] } : null;
+    const scope = aliasScopeOf(ctx, from);
+    const byScope = ctx.index.bareByScope;
+    if (!byScope.has(scope)) byScope.set(scope, new Map());
+    const memo = byScope.get(scope);
+    if (!memo.has(spec)) memo.set(spec, bareTargets(ctx, scope, spec));
+    return memo.get(spec);
   }
-  const hit = jsFile(ctx, path.posix.join(path.posix.dirname(from), spec));
+  const dir = path.posix.dirname(from);
+  return remembered(ctx, `js\0${dir}\0${spec}`, () => {
+    const hit = jsFile(ctx, path.posix.join(dir, spec));
+    return hit ? { files: [hit] } : null;
+  });
+}
+
+/** A bare specifier under one alias scope: an alias target, a workspace package's source, or an outside package. */
+function bareTargets(ctx, scope, spec) {
+  const aliased = aliasFile(ctx, scope, spec);
+  if (aliased) return { files: [aliased] };
+  const parts = spec.split('/');
+  const name = spec.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0];
+  const pkg = ctx.packages?.get(name);
+  if (!pkg) return { external: name };
+  const hit = workspaceFile(ctx, pkg, spec.slice(name.length + 1));
   return hit ? { files: [hit] } : null;
 }
 

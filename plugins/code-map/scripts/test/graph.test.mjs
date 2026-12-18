@@ -52,6 +52,15 @@ test('JS relative specifiers resolve through extensions, .js→.ts and index fil
   assert.equal(resolve('js', 'src/main.ts', './missing', ctx), null);
 });
 
+test('one relative JS specifier asked from two folders resolves in each folder, the second ask included', () => {
+  const ctx = ctxOf(['web/util.ts', 'web/main.ts', 'api/util.js', 'api/main.ts', 'api/deep/x.ts']);
+  for (let round = 0; round < 2; round++) {
+    assert.deepEqual(resolve('js', 'web/main.ts', './util', ctx), { files: ['web/util.ts'] });
+    assert.deepEqual(resolve('js', 'api/main.ts', './util', ctx), { files: ['api/util.js'] });
+    assert.equal(resolve('js', 'api/deep/x.ts', './util', ctx), null);
+  }
+});
+
 test('JS paths that normalize to a folder find its index, at the root and through ..', () => {
   const ctx = ctxOf(['index.ts', 'main.ts', 'src/b/index.tsx', 'src/b/c/d.ts', 'src/e.mjs']);
   assert.deepEqual(resolve('js', 'main.ts', './', ctx), { files: ['index.ts'] });
