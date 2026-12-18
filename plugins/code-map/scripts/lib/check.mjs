@@ -209,6 +209,61 @@ export function replay(model, trace) {
 }
 
 /**
+ * A path as a message sequence: one lane per part of the model, a note for what a part does on its
+ * own, an arrow where a message lands, a crossed arrow where one is lost. A layer-crossing bug reads
+ * as "who sent what and what came late" better than as a walk through states.
+ *
+ * The adapter says what each step was through `view.sequence(action, from, to)`:
+ * `{lane, text, sends?: [{key, text?}], receive?: {key, from?, text}, lost?: {from, to, text}}`.
+ * A receive that names no sender lands from the lane of the earliest unmatched send with its key.
+ * @param {object} model
+ * @param {Array<{action: string|null, state: object}>} steps from pathTo or replay
+ * @returns {{title?: string, lanes: string[], rows: Array<{kind: 'note', lane: string, text: string}
+ *           |{kind: 'arrow', from: string, to: string, text: string, lost?: true}>}|null} null when the
+ *   model has no lanes to draw
+ */
+export function sequenceOf(model, steps) {
+  const view = model.view ?? {};
+  if (typeof view.sequence !== 'function' || !view.lanes?.length) return null;
+  const pending = new Map();
+  const rows = [];
+  steps.forEach((st, i) => {
+    if (i === 0) return;
+    const r = view.sequence(st.action, steps[i - 1].state, st.state);
+    let row;
+    if (r.lost) row = { kind: 'arrow', from: r.lost.from, to: r.lost.to, text: `${i}. ${r.lost.text} lost`, lost: true };
+    else if (r.receive) {
+      const from = r.receive.from ?? pending.get(r.receive.key)?.shift();
+      row = from ? { kind: 'arrow', from, to: r.lane, text: `${i}. ${r.receive.text}` } : { kind: 'note', lane: r.lane, text: `${i}. ${r.receive.text} (no send on this path)` };
+    } else row = { kind: 'note', lane: r.lane, text: `${i}. ${r.text}` };
+    rows.push(row);
+    const sends = r.sends ?? [];
+    for (const s of sends) (pending.get(s.key) ?? pending.set(s.key, []).get(s.key)).push(r.lane);
+    const said = sends.filter((s) => s.text).map((s) => s.text);
+    if (!said.length) return;
+    if (row.kind === 'note' && row.lane === r.lane) row.text += ` — sends ${said.join(', ')}`;
+    else rows.push({ kind: 'note', lane: r.lane, text: `${i}. sends ${said.join(', ')}` });
+  });
+  return { title: view.title, lanes: view.lanes, rows };
+}
+
+/**
+ * The model seen through one lane only — a parallel region, or one machine among channels — so its
+ * chart has that part's states and the steps that move it. Exploring is unchanged; the same result
+ * can be charted whole and projected.
+ * @param {object} model with `view.lanes` and `view.laneState(lane, s)`
+ * @param {string} lane
+ * @returns {object} the model with its state labels narrowed to the lane
+ */
+export function projectOnto(model, lane) {
+  const lanes = model.view?.lanes ?? [];
+  if (!lanes.includes(lane) || typeof model.view.laneState !== 'function') {
+    throw new Error(`"${lane}" is not a region of this model${lanes.length ? ` — it has ${lanes.join(', ')}` : ''}`);
+  }
+  return { ...model, view: { ...model.view, title: model.view.title ? `${model.view.title} — ${lane}` : lane, state: (s) => model.view.laneState(lane, s) } };
+}
+
+/**
  * Project the explored graph through the view into chart states and arrows.
  * Above CHART_BUDGET model states only the paths to broken rules are drawn.
  * @param {object} model

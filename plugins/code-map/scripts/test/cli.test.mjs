@@ -253,6 +253,7 @@ test('check --replay walks a recorded trace instead of exploring, and exits 1 wh
   assert.match(over.stdout, /2\. PAY → open \{spent: 8\}/);
   assert.match(over.stdout, /- Budget: BREAKS at step 2/);
   assert.match(fs.readFileSync(path.join(tmp, 'out', 'replay.txt'), 'utf8'), /^# code-map@.* check .*--replay/);
+  assert.match(fs.readFileSync(path.join(tmp, 'out', 'sequence.mmd'), 'utf8'), /^sequenceDiagram\n%% code-map@[^]*Note over L0: 2\. PAY/);
 
   const off = run('off.json');
   assert.equal(off.status, 1, off.stderr);
@@ -331,6 +332,29 @@ test('the request template in states-model.md runs and breaks its rule the way t
   assert.doesNotMatch(r.stderr, /vacuously/);
 });
 
+test('the search model of machines in states-model.md breaks the way the text shows, as a report and as a sequence', (t) => {
+  const doc = fs.readFileSync(new URL('../../skills/code-map/references/states-model.md', import.meta.url), 'utf8');
+  const section = doc.slice(doc.indexOf('## 모듈 사이의 메시지'));
+  const code = /```js\n([\s\S]*?)```/.exec(section)[1];
+  const shown = /```text\n([\s\S]*?)```/.exec(section)[1];
+  const drawn = /```mermaid\n([\s\S]*?)```/.exec(section)[1];
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  writeTree(tmp, { 'search.model.mjs': code });
+  const out = path.join(tmp, 'out');
+  const r = cm(['check', path.join(tmp, 'search.model.mjs'), '--out', out, '--repo', tmp], path.join(tmp, 'cache'));
+  assert.equal(r.status, 1, r.stderr);
+  assert.ok(r.stderr.includes(shown), `report:\n${r.stderr}\ndoc shows:\n${shown}`);
+  const seq = fs.readFileSync(path.join(out, 'sequence-ShowsLatest.mmd'), 'utf8').split('\n').filter((l) => !l.startsWith('%%')).join('\n');
+  assert.equal(`${seq}\n`, drawn);
+
+  // the fix the text names makes the rule hold
+  writeTree(tmp, { 'fixed.model.mjs': code.replace("RESULT: { target: '.idle',", "RESULT: { guard: ({ context, event }) => event.id === context.req, target: '.idle',") });
+  const fixed = cm(['check', path.join(tmp, 'fixed.model.mjs'), '--repo', tmp], path.join(tmp, 'cache'));
+  assert.equal(fixed.status, 0, fixed.stderr);
+  assert.match(fixed.stderr, /ShowsLatest: holds\n/);
+});
+
 test('🚨 check rejects a model without a machine and names the shape it wants', (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
@@ -342,6 +366,39 @@ test('🚨 check rejects a model without a machine and names the shape it wants'
   assert.equal(r.status, 2);
   assert.match(r.stderr, /machine/);
   assert.match(r.stderr, /states-model\.md/);
+});
+
+test('check explores machines that message each other, writes each broken rule as a sequence, and --region narrows the chart', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  writeTree(tmp, {
+    'ping.model.mjs': `export default ({ sendTo }) => ({
+  machines: {
+    client: { outside: ['GO'], machine: { initial: 'idle', states: { idle: { on: { GO: { target: 'waiting', actions: sendTo('server', { type: 'PING' }) } } }, waiting: { on: { PONG: 'done' } }, done: { type: 'final' } } } },
+    server: { machine: { initial: 'up', states: { up: { on: { PING: { target: 'served', actions: sendTo('client', { type: 'PONG' }) } } }, served: { type: 'final' } } } },
+  },
+  lossy: true,
+});
+`,
+  });
+  const cache = path.join(tmp, 'cache');
+  const out = path.join(tmp, 'out');
+  const r = cm(['check', path.join(tmp, 'ping.model.mjs'), '--out', out, '--repo', tmp], cache);
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stderr, /NoDeadlock: BREAKS in 2 step\(s\)/);
+  const seq = fs.readFileSync(path.join(out, 'sequence-NoDeadlock.mmd'), 'utf8');
+  assert.match(seq, /^sequenceDiagram\n%% code-map@/);
+  assert.match(seq, /L0-xL1: 2\. PING lost/);
+  assert.match(r.stderr, /sequence-NoDeadlock\.mmd/);
+
+  const narrowed = cm(['check', path.join(tmp, 'ping.model.mjs'), '--region', 'client', '--out', out, '--repo', tmp], cache);
+  assert.equal(narrowed.status, 1, narrowed.stderr);
+  assert.match(narrowed.stdout, /state "waiting"/);
+  assert.doesNotMatch(narrowed.stdout, /served/);
+
+  const typo = cm(['check', path.join(tmp, 'ping.model.mjs'), '--region', 'clinet', '--repo', tmp], cache);
+  assert.equal(typo.status, 2, typo.stderr);
+  assert.match(typo.stderr, /clinet.*client, server/);
 });
 
 const VERSION = JSON.parse(fs.readFileSync(new URL('../../.claude-plugin/plugin.json', import.meta.url), 'utf8')).version;

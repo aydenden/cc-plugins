@@ -16,7 +16,8 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { evict, openRepoCache, readJson, touch, writeAtomic } from './lib/cache.mjs';
-import { chartOf, compareExpect, explore, replay, replayReport, report } from './lib/check.mjs';
+import { chartOf, compareExpect, explore, pathTo, projectOnto, replay, replayReport, report, sequenceOf } from './lib/check.mjs';
+import { fromChannels } from './lib/channels.mjs';
 import { ghChanges, gitChanges, summarize, worktreeFiles } from './lib/changes.mjs';
 import { emit, provenanceLine } from './lib/emit.mjs';
 import { blobOid, mergeFacts, planFacts } from './lib/fact-cache.mjs';
@@ -29,7 +30,7 @@ import { fromMachine, loadXstate } from './lib/machine.mjs';
 import { openGrammars } from './lib/grammars.mjs';
 import { assignFiles, buildView, busiestBoxes, foldChanges, groupsWithChanges, validateModel, viewWarnings } from './lib/model.mjs';
 import { query } from './lib/query.mjs';
-import { renderStates, renderStructure } from './lib/render.mjs';
+import { renderSequence, renderStates, renderStructure } from './lib/render.mjs';
 import { skeletonOf } from './lib/skeleton.mjs';
 
 const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', 'build', 'target', 'vendor', '.venv', 'venv', '__pycache__', '.next', 'out', 'coverage']);
@@ -110,14 +111,15 @@ const HELP = {
   },
   hubs: { does: 'files with the most incoming and outgoing edges', options: [['--top N', 'how many of each (default 10)'], ...FILTER_OPTIONS, COLLAPSE_OPTION, ...OUTPUT_OPTIONS, REPO_OPTION] },
   check: {
-    does: 'explore a state model (MODEL.mjs) for broken rules; exits 1 when one breaks',
+    does: 'explore a state model (MODEL.mjs: one machine, or machines that message each other) for broken rules; exits 1 when one breaks',
     options: [
       ['--name NAME', 'name of the result folder (default: the model file name)'],
-      ['--out DIR', 'write chart.mmd and report.txt here (default: <cache>/states/<name>/)'],
+      ['--out DIR', 'write chart.mmd, report.txt and sequence-<rule>.mmd here (default: <cache>/states/<name>/)'],
+      ['--region NAME', 'chart one parallel region, or one machine of a model of machines'],
       ['--max-states N', 'stop exploring after N states'],
       ['--per-rule N', 'counterexamples kept per broken rule, one per state label (default 3)'],
       ['--expect FILE', 'JSON of {"Rule": "holds"|"breaks"}; exit 1 only when a verdict differs from it'],
-      ['--replay FILE', 'walk a JSON trace of events instead of exploring; writes replay.txt, exits 1 if it breaks a rule or leaves the model'],
+      ['--replay FILE', 'walk a JSON trace of events instead of exploring; writes replay.txt and sequence.mmd, exits 1 if it breaks a rule or leaves the model'],
       REPO_OPTION,
     ],
   },
@@ -716,15 +718,17 @@ async function cmdCheck(args) {
   const spec = mod.default ?? mod;
   const xstate = await loadXstate();
   const def = typeof spec === 'function' && xstate ? spec(xstate) : spec;
-  if (xstate && !def?.machine) throw new UsageError(`${file} has no machine — write the model as references/states-model.md shows`);
-  const model = fromMachine(xstate, def);
+  if (xstate && !def?.machine && !def?.machines) throw new UsageError(`${file} has no machine (or machines) — write the model as references/states-model.md shows`);
+  const model = def?.machines ? fromChannels(xstate, def) : fromMachine(xstate, def);
   if (args.replay !== undefined) return replayCheck(args, abs, model);
   const result = explore(model, { maxStates: intArg(args['max-states'], 'max-states'), perRule: intArg(args['per-rule'], 'per-rule') });
-  const chart = chartOf(model, result);
+  const shown = regionOf(model, args.region);
+  const chart = chartOf(shown, result);
   const { root, git } = repoRootOf(args.repo ?? process.cwd());
   // a model is read from its file, not from the graph, so no graph time goes in the line
   const provenance = provenanceOf(args, treeStamp(root, git), null);
   const { text } = emit({ mermaid: renderStates(chart) }, { provenance });
+  const sequences = [...result.broken].map(([rule, id]) => [rule, sequenceOf(model, pathTo(result, id))]).filter(([, seq]) => seq?.rows.length);
   const expected = args.expect === undefined ? null : readExpect(args.expect);
   const verdicts = expected && compareExpect(model, result, expected);
   const expectLines = !verdicts ? [] : verdicts.mismatches.length
@@ -736,14 +740,34 @@ async function cmdCheck(args) {
   const outDir = typeof args.out === 'string' ? path.resolve(args.out) : path.join(cache.dir, 'states', name);
   writeAtomic(path.join(outDir, 'chart.mmd'), text);
   writeAtomic(path.join(outDir, 'report.txt'), `# ${provenanceLine(provenance)}\n${summary}`);
+  const seqFiles = sequences.map(([rule, seq]) => {
+    const f = path.join(outDir, `sequence-${rule.replace(/[^\w.-]+/g, '_')}.mmd`);
+    writeAtomic(f, emit({ mermaid: renderSequence(seq) }, { provenance }).text);
+    return f;
+  });
   touch(cache);
   evict(cache);
   const notes = [summary, `chart and report: ${outDir}`];
+  if (seqFiles.length) notes.push(`each broken rule's path as a message sequence: ${seqFiles.map((f) => path.basename(f)).join(', ')}`);
   if (chart.onlyBugPaths) notes.push(`more than 500 states — the chart draws only the paths to broken rules`);
-  if (chart.arrows.length > 20) notes.push(`${chart.arrows.length} arrows (> 20) — coarsen view.state or return null from view.step for steps the reader does not need`);
+  if (chart.arrows.length > 20) {
+    // one picture at a time: the other regions are offered as commands, not drawn
+    const lanes = shown === model ? (model.view?.lanes ?? []) : [];
+    notes.push(`${chart.arrows.length} arrows (> 20) — coarsen view.state or return null from view.step for steps the reader does not need${lanes.length > 1 ? `, or draw one region: ${lanes.map((l) => `--region ${l}`).join(' | ')}` : ''}`);
+  }
   if (result.limitReached && onPath('fizz')) notes.push('state limit reached and FizzBee is installed — consider moving this model to a FizzBee spec');
   // with an expect file a known break is the expected answer; only a changed verdict fails
   return { text, notes, broken: verdicts ? verdicts.mismatches.length > 0 : result.broken.size > 0 };
+}
+
+function regionOf(model, region) {
+  if (region === undefined) return model;
+  if (typeof region !== 'string') throw new UsageError('--region needs the name of a parallel region (or of a machine, for a model of machines)');
+  try {
+    return projectOnto(model, region);
+  } catch (err) {
+    throw new UsageError(err.message);
+  }
 }
 
 function readExpect(file) {
@@ -783,6 +807,8 @@ function replayCheck(args, abs, model) {
   const cache = openRepoCache(root);
   const outDir = typeof args.out === 'string' ? path.resolve(args.out) : path.join(cache.dir, 'states', name);
   writeAtomic(path.join(outDir, 'replay.txt'), `# ${provenanceLine(provenance)}\n${summary}`);
+  const seq = sequenceOf(model, result.steps);
+  if (seq?.rows.length) writeAtomic(path.join(outDir, 'sequence.mmd'), emit({ mermaid: renderSequence(seq) }, { provenance }).text);
   touch(cache);
   evict(cache);
   // a trace that leaves the model is a finding, like a broken rule

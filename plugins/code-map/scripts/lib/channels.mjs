@@ -103,7 +103,21 @@ export function fromChannels(xstate, spec) {
     return read;
   };
   const view = def.view ?? {};
-  const init = { ...Object.fromEntries(names.map((n) => [n, machines[n].init()])), [NET]: [] };
+  const sequence = (action, from, to) => {
+    const e = eventOf(names, action);
+    const lost = action.startsWith('lost ');
+    const taken = e ? null : from[NET].find((m) => messageName(m) === (lost ? action.slice(5) : action));
+    const before = taken ? from[NET].filter((m) => m !== taken) : from[NET];
+    const sends = without(to[NET], before).map((m) => ({ key: canonical(m), text: `${payloadText(m.event)} to ${m.to}` }));
+    if (e) {
+      const text = view.step?.(action, seen(from), seen(to));
+      return { lane: e.machine, text: text ?? eventLabel(e.type), sends };
+    }
+    const text = payloadText(taken.event);
+    if (lost) return { lane: taken.to, text, lost: { from: taken.from, to: taken.to, text } };
+    return { lane: taken.to, text, receive: { key: canonical(taken), from: taken.from, text }, sends };
+  };
+  const init ={ ...Object.fromEntries(names.map((n) => [n, machines[n].init()])), [NET]: [] };
   return {
     init,
     actions: {},
@@ -123,6 +137,9 @@ export function fromChannels(xstate, spec) {
         const text = view.step?.(action, seen(from), seen(to));
         return text === undefined ? actionLabel(names, action) : text;
       },
+      lanes: names,
+      laneState: (lane, s) => valueLabel(s[lane].value),
+      sequence,
     },
     terminal: (s) => names.every((n) => machines[n].snapshotOf(s[n]).status === 'done') && !s[NET].length,
     checkDeadlock: def.checkDeadlock,
@@ -148,6 +165,17 @@ function eventOf(names, action) {
 function actionLabel(names, action) {
   const e = eventOf(names, action);
   return e ? `${e.machine}: ${eventLabel(e.type)}` : action;
+}
+
+/** The messages of `after` left once each one in `before` is matched off — a multiset difference. */
+function without(after, before) {
+  const left = new Map();
+  for (const m of before) left.set(canonical(m), (left.get(canonical(m)) ?? 0) + 1);
+  return after.filter((m) => {
+    const n = left.get(canonical(m)) ?? 0;
+    if (n) left.set(canonical(m), n - 1);
+    return !n;
+  });
 }
 
 function defaultLabel(names, s) {

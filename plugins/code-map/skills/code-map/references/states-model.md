@@ -1,6 +1,6 @@
 # states 렌즈 — 모델 작성 규칙
 
-`code-map.mjs check <이름>.model.mjs` 는 XState v5 statechart 하나를 너비 우선(BFS)으로 끝까지 탐색한다. 이벤트 하나가 무엇을 하는지(중첩·병렬 상태, `always`, `raise`, 가드, context)는 XState 가 정하고, 어떤 상태가 있는지·어느 규칙이 깨지는지·가장 짧은 경로가 무엇인지는 검사기가 정한다. 규칙을 깨는 상태를 처음 만났을 때 그 경로가 **가장 짧은 반례**다. 탐색은 깨진 상태 뒤로도 계속되므로, 한 번 실행으로 모든 규칙을 본다. Java·TLA+ 없이 node 만 쓴다.
+`code-map.mjs check <이름>.model.mjs` 는 XState v5 statechart 하나(또는 `sendTo` 로 서로 메시지를 보내는 여러 개)를 너비 우선(BFS)으로 끝까지 탐색한다. 이벤트 하나가 무엇을 하는지(중첩·병렬 상태, `always`, `raise`, 가드, context)는 XState 가 정하고, 어떤 상태가 있는지·어느 규칙이 깨지는지·가장 짧은 경로가 무엇인지는 검사기가 정한다. 규칙을 깨는 상태를 처음 만났을 때 그 경로가 **가장 짧은 반례**다. 탐색은 깨진 상태 뒤로도 계속되므로, 한 번 실행으로 모든 규칙을 본다. Java·TLA+ 없이 node 만 쓴다.
 
 ```js
 // checkout.model.mjs — ES 모듈, default export 하나
@@ -44,14 +44,14 @@ export default ({ assign }) => ({
 - 가드가 이벤트의 값을 읽으면(`event.amount`) `events: { PAY: [{ amount: 2 }, { amount: 3 }] }` 처럼 후보 값을 적는다. 적힌 값마다 한 번씩 보낸다. 적지 않은 이벤트는 `{ type }` 만 보낸다.
 - `raise` 로만 쓰는 내부 이벤트도 바깥에서 올 수 있는 것으로 탐색된다. 바깥에서 오면 안 되는 이벤트라면 이름을 따로 두거나 가드로 막는다.
 - 모듈을 건너는 흐름이라면 아래 "통합 지점에서 시작하기"의 `skeleton` 으로 영역·이벤트 뼈대부터 만든다.
-- 지원하지 않는 것: history 상태(상태를 JSON 으로 되돌릴 때 기록이 남지 않는다), invoke·spawn 한 자식 액터와 `sendTo`(자식은 움직이지 않는다). 여러 컴포넌트가 주고받는 흐름은 병렬 영역과 `raise` 로 한 머신 안에 쓴다.
+- 지원하지 않는 것: history 상태(상태를 JSON 으로 되돌릴 때 기록이 남지 않는다), invoke·spawn 한 자식 액터(자식은 움직이지 않는다), `sendParent`. 한 머신 안에서는 병렬 영역과 `raise` 로 주고받는다. 머신끼리 `sendTo` 로 주고받는 흐름은 아래 "모듈 사이의 메시지"처럼 `machines` 로 쓴다.
 - 상태 수가 폭발하지 않게 상수를 작게 둔다(사용자 2명, 재시도 2번). 카운터처럼 끝없이 커지는 값에는 상한 가드를 단다. 상한에 닿으면 보고에 "stopped at the limit"이 나오고, 깨지지 않은 규칙은 holds 가 아니라 `not broken in the N state(s) explored — not proven` 이다. 상한 도달은 교착이 아니다.
 
 ## 규칙
 
 - 독자가 동의한 문장 하나를 invariant 하나로 쓴다. 모델에 그 규칙을 표현할 변수가 없으면 context 에 추가한다. **규칙이 성립하게 만들려고 규칙을 약하게 고치지 않는다.**
 - 나갈 길이 없는 상태는 `NoDeadlock` 위반이다. 정상적인 끝은 `type: 'final'` 로 표시한다. 교착을 아예 검사하지 않으려면 `checkDeadlock: false` 를 쓴다.
-- 교착은 이유와 함께 나온다(`stuck:` 줄). **전이가 정의돼 있지 않음**(`no transition is defined out of this state`)은 모델에서 빠뜨린 전이를 의심하고, **모든 전이가 가드에 막힘**(`every transition out of it is blocked by a guard`)은 가드 조건의 조합을 의심한다. XState 의 `getNextTransitions`(가드를 평가하지 않음)와 `snapshot.can`(가드를 평가함)으로 가른다.
+- 교착은 이유와 함께 나온다(`stuck:` 줄). **전이가 정의돼 있지 않음**(`no transition is defined out of this state`)은 모델에서 빠뜨린 전이를 의심하고, **모든 전이가 가드에 막힘**(`every transition out of it is blocked by a guard`)은 가드 조건의 조합을 의심한다. XState 의 `getNextTransitions`(가드를 평가하지 않음)와 `snapshot.can`(가드를 평가함)으로 가른다. `machines` 모델에서 **메시지를 기다리는데 전송 중인 것이 없음**(`every way out waits for a message, and none is in flight`)은 잃은 메시지나 보내지 않은 응답을 의심한다.
 - 규칙에 전제가 있으면("요청이 오면 응답이 맞다") `premises: { 규칙이름: (s) => 전제 }` 를 적는다. 탐색한 어느 상태에서도 전제가 참이 아니면 그 규칙의 통과는 `holds — vacuously: its premise never held in any state explored` 로 나온다.
 
 ## 모델이 증거가 되려면
@@ -70,6 +70,14 @@ export default ({ assign }) => ({
 
 - 현실의 시간 제약("응답은 30초 안에", "타이머는 요청 뒤에만 시작")은 **가드나 이벤트 순서**로 쓴다. 시계 값은 상태를 무한히 늘린다.
 - 지연(`after`)은 아무 때나 끝날 수 있는 이벤트로 탐색된다. 그래서 반례가 말하는 것은 "이 순서로 이벤트가 오면 이 상태에 닿는다"이지 "얼마나 자주·얼마나 오래"가 아니다. BREAKS 를 기간이나 확률로 읽지 않는다. 시간에 상한을 두면 그 상한 안에서 나타나는 오류만 찾는다.
+- 반례 경로에 타이머가 끼어 있으면 보고에 `timer: this path needs after 30000ms to fire …` 줄이 붙는다. 실제 시간으로는 그 순서가 일어날 수 없다면("서버는 늘 30초 안에 답한다") 규칙을 약하게 하지 말고 그 시간 가정을 가드나 이벤트 순서로 모델에 쓴다.
+- "타임아웃"이라는 말은 세 가지로 갈린다. 모델에 옮길 때 어느 것인지 고른다.
+
+  | 뜻 | 모델에서 |
+  |---|---|
+  | 기다리던 쪽이 포기한다("30초 기다리다 포기") | 그 머신의 `after` |
+  | 네트워크가 메시지를 잃는다("응답이 끝내 안 온다") | `machines` 모델의 `lossy: true` |
+  | 배달에 기한이 있다("응답은 30초 안에 반드시 온다") | 시계가 없으므로 가드나 이벤트 순서로 쓴다 |
 
 ## 요청·응답·취소 템플릿
 
@@ -124,6 +132,75 @@ export default ({ assign }) => ({
 
 규칙을 "보이는 결과의 번호 = 현재 번호"(`shown === req`)로 쓰지 않는다. 새 요청을 보낸 순간 지난 결과가 화면에 남아 있는 정상 상태까지 깨진 것으로 본다 — 문장과 식의 범위가 어긋난 예다.
 
+## 모듈 사이의 메시지 (`machines`)
+
+구성요소가 서로의 상태를 볼 수 없고 메시지로만 아는 흐름(화면 ↔ 서버, 서비스 ↔ 서비스)은 머신을 따로 쓰고 `sendTo('<상대 이름>', 이벤트)` 로 주고받는다. 보내기는 메시지를 네트워크에 올려 둘 뿐이고, **도착과 유실은 각각 따로 일어나는 단계**로 탐색된다. 그래서 위 템플릿처럼 발사와 도착을 손으로 나누지 않아도 그 사이에 끼어드는 일이 모두 탐색되고, "불법적 전역 지식"도 생기지 않는다.
+
+```js
+// search.model.mjs — 화면(client)과 서버(server)가 메시지로만 주고받는다
+export default ({ assign, sendTo }) => ({
+  machines: {
+    client: {
+      outside: ['SEARCH'],                                   // 바깥(사용자)에서 오는 이벤트. 나머지는 메시지로만 도착한다
+      machine: {
+        initial: 'idle',
+        context: { req: 0, shown: null, stale: false },
+        states: { idle: {}, waiting: {} },
+        on: {
+          SEARCH: {
+            guard: ({ context }) => context.req < 2,
+            target: '.waiting',
+            actions: [assign({ req: ({ context }) => context.req + 1 }), sendTo('server', ({ context }) => ({ type: 'QUERY', id: context.req }))],
+          },
+          // 응답은 보낼 때의 요청 번호를 들고 온다
+          RESULT: { target: '.idle', actions: assign(({ context, event }) => ({ shown: event.id, stale: context.stale || event.id !== context.req })) },
+        },
+      },
+    },
+    server: {
+      machine: { initial: 'up', states: { up: { on: { QUERY: { actions: sendTo('client', ({ event }) => ({ type: 'RESULT', id: event.id })) } } } } },
+    },
+  },
+  ordering: 'unordered',                                     // 선택 — 'ordered' 는 보내는 쪽·받는 쪽 쌍마다 보낸 순서대로 도착
+  lossy: false,                                              // 선택 — true 면 전송 중인 메시지를 아무거나 잃을 수 있다
+  checkDeadlock: false,
+  invariants: { ShowsLatest: (s) => !s.client.context.stale },  // 규칙은 머신 이름으로 각 스냅샷을, net 으로 전송 중인 메시지를 읽는다
+  premises: { ShowsLatest: (s) => s.client.context.shown !== null },
+});
+```
+
+```text
+- ShowsLatest: BREAKS in 4 step(s)
+  0. start → client.idle / server.up {client.stale: false}
+  1. client: SEARCH → client.waiting / server.up | in flight: client→server QUERY {"id":1} {client.stale: false}
+  2. client: SEARCH → client.waiting / server.up | in flight: client→server QUERY {"id":1}, client→server QUERY {"id":2} {client.stale: false}
+  3. client→server QUERY {"id":1} → client.waiting / server.up | in flight: server→client RESULT {"id":1}, client→server QUERY {"id":2} {client.stale: false}
+  4. server→client RESULT {"id":1} → client.idle / server.up | in flight: client→server QUERY {"id":2} {client.stale: true}
+```
+
+깨진 규칙마다 같은 경로가 `sequence-<규칙>.mmd` 에 머신별 레인으로도 나온다. 보낸 곳에는 메모, 도착한 곳에는 화살표, 잃은 곳에는 `-x` 화살표가 그려진다.
+
+```mermaid
+sequenceDiagram
+  participant L0 as client
+  participant L1 as server
+  Note over L0: 1. SEARCH — sends QUERY {#quot;id#quot;:1} to server
+  Note over L0: 2. SEARCH — sends QUERY {#quot;id#quot;:2} to server
+  L0->>L1: 3. QUERY {#quot;id#quot;:1}
+  Note over L1: 3. sends RESULT {#quot;id#quot;:1} to client
+  L1->>L0: 4. RESULT {#quot;id#quot;:1}
+```
+
+`RESULT` 에 `guard: ({ context, event }) => event.id === context.req` 를 더하면 성립한다.
+
+- **바깥 이벤트는 `outside` 에 적은 것뿐이다.** 적지 않은 이벤트는 다른 머신이 보낸 메시지로만 도착한다. `after` 타이머는 적지 않아도 늘 아무 때나 끝날 수 있다.
+- **도착 순서**: `ordering: 'unordered'`(기본)는 전송 중인 메시지가 아무 순서로나 도착한다. `'ordered'` 는 같은 보내는 쪽 → 받는 쪽 쌍 안에서 보낸 순서를 지킨다(TCP 연결 하나, 순서 보장 큐). 다른 쌍끼리는 순서가 없다.
+- **늦게 보내기**(`sendTo(…, { delay, id })`)는 `ordered` 에서도 뒤에 보낸 메시지에 추월당할 수 있다. 도착하기 전에 `cancel(id)` 가 실행되면 네트워크에서 빠진다.
+- 받는 쪽이 지금 상태에서 처리하지 않는 메시지도 도착하면 네트워크에서 빠진다(XState 처럼 무시된다).
+- 규칙·전제·`view` 함수는 `{ client: 스냅샷, server: 스냅샷, net: [{ from, to, event }] }` 를 받는다. 그래서 "서버가 저장했으면 화면도 저장됨을 보인다"처럼 **머신을 건너는 규칙**을 바로 쓸 수 있다. 머신 이름으로 `net` 은 쓰지 못한다.
+- 상대는 `machines` 의 이름으로 가리킨다. 없는 이름으로 보내면 탐색이 오류로 멈춘다. `sendParent` 는 쓰지 않는다.
+- `--replay` 의 단계는 보고에 나온 단계 이름(`{ "action": "client: SEARCH" }`, `{ "action": "client→server QUERY {\"id\":1}" }`)으로 적는다.
+
 ## 그림(view)
 
 - `state(s)` 는 문자열을 돌려준다. 생략하면 들어가 있는 말단 상태(`paying`, 병렬이면 `A.a2 / B.b4`)가 라벨이다. 라벨은 독자가 보거나 신경 쓰는 것으로 짓는다("Paying", "Lease held, write pending"). 변수 이름은 넣지 않는다.
@@ -135,6 +212,8 @@ export default ({ assign }) => ({
   - 한 화살표의 단계를 일부만 숨기지 않는다.
   - 무엇을 숨겼는지 답에 적는다.
 - 모델 상태가 500개를 넘으면 그림에는 깨진 규칙까지의 경로만 그린다(`bugPath` 파랑 테두리).
+- 병렬 영역이 여럿이면 영역 조합마다 상자가 생겨 그림이 커진다. `--region <영역 이름>`(`machines` 모델이면 머신 이름)은 탐색은 그대로 두고 **그 영역의 상태만** 상자로, 그 영역을 움직이는 단계만 화살표로 그린다. 화살표가 20개를 넘으면 보고 끝에 영역마다 `--region` 명령을 제안한다 — 그림은 한 번에 한 장이다.
+- 깨진 규칙의 경로는 영역(또는 머신)별 레인의 `sequenceDiagram` 으로도 나온다(`sequence-<규칙>.mmd`). `skeleton` 뼈대처럼 `SEND_<키>`·`RECEIVE_<키>` 이벤트를 쓰면 `RECEIVE_` 가 그 앞의 같은 키 `SEND_` 영역에서 오는 화살표로 그려진다. 앞에 짝이 없으면 `(no send on this path)` 메모다.
 
 ## 출력
 
@@ -153,7 +232,7 @@ Explored 7 state(s).
   3 breaking state(s) in all
 ```
 
-결과는 `<cache>/<repo-key>/states/<이름>/chart.mmd`·`report.txt` 에도 남는다. `--out DIR` 을 주면 그 폴더에 쓴다 — 다음 작업이 다시 돌려 볼 근거로 남길 때 쓴다. `report.txt` 첫 줄과 그림의 선언 다음 줄에는 출처 머리줄(`code-map@<판> check <인자> | HEAD <커밋>(dirty) | graph none | at <시각>`)이 붙는다. 종료코드는 깨진 규칙이 있으면 1, 없으면 0 이다. `machine` 이 없는 모델이나 형식이 틀린 `--expect`·`--replay` 파일은 종료코드 2, 플러그인 설치에 xstate 가 없으면 종료코드 3 으로 멈춘다(플러그인을 다시 설치하거나 업데이트한다).
+결과는 `<cache>/<repo-key>/states/<이름>/chart.mmd`·`report.txt`(깨진 규칙이 있으면 `sequence-<규칙>.mmd` 도)에 남는다. `--out DIR` 을 주면 그 폴더에 쓴다 — 다음 작업이 다시 돌려 볼 근거로 남길 때 쓴다. `report.txt` 첫 줄과 그림의 선언 다음 줄에는 출처 머리줄(`code-map@<판> check <인자> | HEAD <커밋>(dirty) | graph none | at <시각>`)이 붙는다. 종료코드는 깨진 규칙이 있으면 1, 없으면 0 이다. `machine`(또는 `machines`)이 없는 모델, 모델에 없는 `--region` 이름, 형식이 틀린 `--expect`·`--replay` 파일은 종료코드 2, 플러그인 설치에 xstate 가 없으면 종료코드 3 으로 멈춘다(플러그인을 다시 설치하거나 업데이트한다).
 
 ## 모델을 회귀 테스트로 (`--expect`)
 
@@ -169,7 +248,7 @@ Explored 7 state(s).
 
 모델이 코드를 설명한다면, 보고의 경로를 실제 코드에서 한 이벤트에 한 단계씩 재생한다(테스트나 재현). 재현되지 않으면 코드가 아니라 모델을 의심한다. 반대로 증명할 수 있을 때까지 그렇게 본다. 코드가 이미 XState 머신이면 그 설정을 그대로 `machine` 에 옮긴다.
 
-반대 방향도 있다. 실제 시스템에서 본 이벤트 순서(로그·재현 기록)를 JSON 배열로 적어 `check flow.model.mjs --replay trace.json` 으로 모델에 재생한다. 이벤트는 `{ "type": "PAY", "amount": 4 }` 처럼 페이로드를 그대로 싣는다 — `events` 에 적은 후보 값과 상관없다. 탐색 대신 그 순서만 밟고, 단계마다 상태 라벨과 규칙이 읽은 값, 규칙별 `BREAKS at step N` 또는 `holds along the trace` 를 `replay.txt` 에 쓴다. 모델이 밟을 수 없는 단계에서는 `step N left the model: …` 로 멈춘다 — 실제로 일어난 순서를 모델이 허락하지 않는다는 뜻이므로 모델을 고칠 근거다. 규칙이 깨지거나 모델을 벗어나면 종료코드 1 이다.
+반대 방향도 있다. 실제 시스템에서 본 이벤트 순서(로그·재현 기록)를 JSON 배열로 적어 `check flow.model.mjs --replay trace.json` 으로 모델에 재생한다. 이벤트는 `{ "type": "PAY", "amount": 4 }` 처럼 페이로드를 그대로 싣는다 — `events` 에 적은 후보 값과 상관없다. 탐색 대신 그 순서만 밟고, 단계마다 상태 라벨과 규칙이 읽은 값, 규칙별 `BREAKS at step N` 또는 `holds along the trace` 를 `replay.txt` 에, 밟은 순서를 `sequence.mmd` 에 쓴다. 모델이 밟을 수 없는 단계에서는 `step N left the model: …` 로 멈춘다 — 실제로 일어난 순서를 모델이 허락하지 않는다는 뜻이므로 모델을 고칠 근거다. 규칙이 깨지거나 모델을 벗어나면 종료코드 1 이다.
 
 ## 통합 지점에서 시작하기 (`skeleton`)
 

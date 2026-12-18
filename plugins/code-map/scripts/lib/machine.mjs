@@ -84,8 +84,17 @@ export function machineOf(xstate, def, peers = []) {
   };
   const payloads = def.events ?? {};
   const variants = (type) => (Object.hasOwn(payloads, type) ? payloads[type] : [{}]);
+  const regions = machine.root.type === 'parallel' ? Object.keys(machine.root.states) : [];
   return {
     events: [...machine.root.events],
+    /** Top-level parallel regions, in the order the config writes them; none for a machine that is not parallel. */
+    regions,
+    /** The top-level region whose states define `type` here, if the machine is parallel. */
+    regionOf: (s, type) => {
+      if (!regions.length) return null;
+      const t = xstate.getNextTransitions(snapshotOf(s)).find((x) => x.eventType === type);
+      return t?.source.path[0] ?? null;
+    },
     init: () => plain(initialTransition(machine)[0]),
     snapshotOf,
     variants,
@@ -135,6 +144,20 @@ export function fromMachine(xstate, spec) {
     return read;
   };
   const view = def.view ?? {};
+  const words = (event, from, to) => {
+    const text = view.step?.(event, snapshotOf(from), snapshotOf(to));
+    return text === undefined ? eventLabel(event) : text;
+  };
+  const lanes = one.regions.length ? one.regions : [def.machine.id ?? 'machine'];
+  // a skeleton's SEND_<key> and RECEIVE_<key> are the two ends of one crossing
+  const sequence = (event, from, to) => {
+    const lane = one.regionOf(from, event) ?? lanes[0];
+    const text = words(event, from, to) ?? eventLabel(event);
+    const send = /^SEND_(.+)$/.exec(event)?.[1];
+    const receive = /^RECEIVE_(.+)$/.exec(event)?.[1];
+    if (receive) return { lane, text, receive: { key: receive, text } };
+    return { lane, text, sends: send ? [{ key: send }] : [] };
+  };
   return {
     init: one.init(),
     actions,
@@ -149,10 +172,10 @@ export function fromMachine(xstate, spec) {
       state: (s) => (view.state ? view.state(snapshotOf(s)) : valueLabel(s.value)),
       reads,
       // null hides the arrow; undefined means the view has no words for this event
-      step: (event, from, to) => {
-        const text = view.step?.(event, snapshotOf(from), snapshotOf(to));
-        return text === undefined ? eventLabel(event) : text;
-      },
+      step: words,
+      lanes,
+      laneState: (lane, s) => valueLabel(one.regions.length ? s.value[lane] : s.value),
+      sequence,
     },
     terminal: (s) => snapshotOf(s).status === 'done',
     checkDeadlock: def.checkDeadlock,

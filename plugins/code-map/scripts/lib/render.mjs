@@ -16,7 +16,7 @@ const label = (s) => String(s).replace(/"/g, '#quot;').replace(/[<>]/g, (c) => (
  */
 export function withComment(text, comment) {
   const lines = text.split('\n');
-  const at = lines.findIndex((l) => /^(flowchart|graph|stateDiagram-v2)\b/.test(l));
+  const at = lines.findIndex((l) => /^(flowchart|graph|stateDiagram-v2|sequenceDiagram)\b/.test(l));
   if (at < 0) return text;
   lines.splice(at + 1, 0, `%% ${comment}`);
   return lines.join('\n');
@@ -136,6 +136,26 @@ const STATE_CLASSES = [
   'classDef mayBreak fill:#fff3e6,stroke:#e8730c,stroke-width:2.5px,color:#b85a06',
   'classDef bugPath stroke:#1680f3,stroke-width:2.5px',
 ];
+
+/**
+ * A counterexample as Mermaid sequenceDiagram. Lanes get short ids so any name is safe.
+ * @param {NonNullable<ReturnType<import('./check.mjs').sequenceOf>>} seq
+ * @returns {string}
+ */
+export function renderSequence(seq) {
+  const lines = [];
+  if (seq.title) lines.push('---', `title: ${seq.title.replace(/\n/g, ' ')}`, '---');
+  lines.push('sequenceDiagram');
+  const id = new Map(seq.lanes.map((l, i) => [l, `L${i}`]));
+  // `;` ends a statement and `#` starts an entity in a sequence message
+  const text = (s) => label(String(s).replace(/#/g, '#35;').replace(/;/g, '#59;').replace(/\n/g, ' '));
+  for (const l of seq.lanes) lines.push(`  participant ${id.get(l)} as ${text(l)}`);
+  for (const r of seq.rows) {
+    if (r.kind === 'note') lines.push(`  Note over ${id.get(r.lane)}: ${text(r.text)}`);
+    else lines.push(`  ${id.get(r.from)}${r.lost ? '-x' : '->>'}${id.get(r.to)}: ${text(r.text)}`);
+  }
+  return lines.join('\n');
+}
 
 /**
  * State chart as Mermaid stateDiagram-v2.
