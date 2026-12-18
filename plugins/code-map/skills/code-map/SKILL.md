@@ -1,6 +1,6 @@
 ---
 name: code-map
-description: 코드 분석 — 저장소를 tree-sitter 로 결정적으로 뽑은 import 그래프 위에 의미 단위 그룹을 붙이고, 질문에 맞는 렌즈 하나로 Mermaid 그림을 낸다. 렌즈는 구조도(C4 식 축척, 그룹을 열어 들어감), 변경 겹쳐 보기(PR·커밋 범위·작업 트리, git 또는 gh), 영향 범위(파일 의존자·심볼 선언과 사용처·두 파일 사이 경로·허브), 상태 흐름 검사(XState 머신을 Java 없이 node BFS 로, 불변식·최단 반례·statechart). "이 저장소 구조 보여줘", "아키텍처 그려줘", "이 PR 이 어디를 건드려?", "이 파일 바꾸면 어디가 영향받아?", "이 함수 누가 써?", "결제 흐름에 막다른 상태 있어?", "상태 머신 검사해줘", "statechart 그려줘", "/code-map" 에 사용한다.
+description: 코드 분석 — 저장소를 tree-sitter 로 결정적으로 뽑은 import 그래프 위에 의미 단위 그룹을 붙이고, 질문에 맞는 렌즈 하나로 Mermaid 그림을 낸다. 렌즈는 구조도(C4 식 축척, 그룹을 열어 들어감), 변경 겹쳐 보기(PR·커밋 범위·작업 트리, git 또는 gh), 영향 범위(파일 의존자·심볼 선언과 사용처·두 파일 사이 경로·허브), 상태 흐름 검사(XState 머신을 Java 없이 node BFS 로, 메시지를 주고받는 여러 머신도, 불변식·최단 반례·statechart·sequenceDiagram). "이 저장소 구조 보여줘", "아키텍처 그려줘", "이 PR 이 어디를 건드려?", "이 파일 바꾸면 어디가 영향받아?", "이 함수 누가 써?", "결제 흐름에 막다른 상태 있어?", "상태 머신 검사해줘", "statechart 그려줘", "/code-map" 에 사용한다.
 argument-hint: "[경로] [--pr N | --range A..B | --working | --focus 파일·심볼 | --states 대상]"
 ---
 
@@ -30,7 +30,7 @@ CLI 는 `${CLAUDE_PLUGIN_ROOT}/scripts/code-map.mjs` 하나다. 아래에서는 
 | 이 파일·함수를 바꾸면 어디가 흔들리나 | focus | `CM focus --file P` / `--symbol N` |
 | A 는 어떻게 B 에 닿나, 어디가 중심인가 | focus | `CM path --from A --to B` / `CM hubs [--top N]` |
 | 화면의 호출이 어느 라우트·테이블·상태로 가나 | focus | `CM path --from 화면 --to 테이블파일` / `CM focus --file 서버파일` (`--kinds http,state`) |
-| 흐름이 규칙을 깨는 경로가 있나 | states | `CM check flow.model.mjs` (모듈을 건너면 `CM skeleton --from 파일` 로 뼈대부터) |
+| 흐름이 규칙을 깨는 경로가 있나 | states | `CM check flow.model.mjs` (모듈을 건너면 `CM skeleton --from 파일` 로 뼈대부터, 메시지로만 아는 구성요소는 `machines`) |
 
 **한 번에 렌즈 하나만 쓴다.** 그림은 "어디를 봐야 하나"를 줄일 때 값을 한다. 여러 그림을 한꺼번에 붙이거나 그래프를 통째로 넘기면 독자와 에이전트 모두 더 헤맨다. 근거는 볼트의 `code-graph-context-effect-on-coding-agents`에 있다.
 
@@ -101,9 +101,9 @@ node "$CM" path --from A --to B --fold-barrels                # index.ts 같은 
 
 1. 대상 흐름을 정하고, 독자(그 흐름의 동작이 맞는지 판단하는 사람)가 동의하는 규칙을 문장으로 받는다. 규칙은 코드에서 읽지 않는다 — 코드를 옮긴 모델에 코드에서 읽은 규칙을 걸면 반례는 코드를 다시 말할 뿐이다(`references/states-model.md` "모델이 증거가 되려면").
 2. 흐름이 모듈을 건너면(화면 → 서버 → 테이블, 응답 → 화면 상태) `node "$CM" skeleton --from <시작 파일> --out <이름>.model.mjs` 로 영역·이벤트 뼈대부터 만든다. 이벤트 옆 주석이 코드 위치라 6단계 재생 때 어디를 부를지 알려 준다(`references/states-model.md` "통합 지점에서 시작하기").
-3. 전이가 코드에 명시돼 있으면(enum+switch, reducer, XState 정의) 그것을 그대로 옮긴다. 아니면 코드를 읽고 쓴다. **네가 추론한 전이는 검사 전에 독자에게 보여 확인받는다.** LLM 추출은 시작 상태 누락과 지어낸 전이가 보고돼 있다.
+3. 구성요소가 서로의 상태를 볼 수 없고 메시지로만 아는 흐름이면 머신을 나눠 `machines` 로 쓰고 `sendTo('<상대 이름>', …)` 로 주고받는다. 배달·유실이 따로 탐색되므로 발사와 도착을 손으로 나누지 않는다(`references/states-model.md` "모듈 사이의 메시지"). 전이가 코드에 명시돼 있으면(enum+switch, reducer, XState 정의) 그것을 그대로 옮긴다. 아니면 코드를 읽고 쓴다. **네가 추론한 전이는 검사 전에 독자에게 보여 확인받는다.** LLM 추출은 시작 상태 누락과 지어낸 전이가 보고돼 있다.
 4. 모델은 캐시의 `states/` 나 스크래치 폴더에 `<이름>.model.mjs` 로 쓴다. 대상 저장소에는 쓰지 않는다.
-5. `node "$CM" check <이름>.model.mjs [--out DIR]` 를 돌린다. 종료코드 1 은 규칙이 깨졌다는 뜻이다. holds 는 "이 모델·이 상수에서 반례 없음"이지 안전 증명이 아니다. `vacuously` 가 붙은 holds 는 규칙이 말하는 일이 모델에서 일어나지 않은 것이고, `not proven` 은 상한에서 멈춘 것이다 — 둘 다 "성립"으로 답하지 않는다. 교착의 `stuck:` 줄은 빠진 전이인지 가드 조합인지를 가른다.
+5. `node "$CM" check <이름>.model.mjs [--out DIR]` 를 돌린다. 종료코드 1 은 규칙이 깨졌다는 뜻이다. holds 는 "이 모델·이 상수에서 반례 없음"이지 안전 증명이 아니다. `vacuously` 가 붙은 holds 는 규칙이 말하는 일이 모델에서 일어나지 않은 것이고, `not proven` 은 상한에서 멈춘 것이다 — 둘 다 "성립"으로 답하지 않는다. 교착의 `stuck:` 줄은 빠진 전이인지 가드 조합인지 오지 않는 메시지인지를 가른다. `timer:` 줄이 붙은 반례는 실제 시간으로 가능한 순서인지 독자에게 묻는다. 영역(머신)을 건너는 반례는 `sequence-<규칙>.mmd` 를 보여 주고, 상태도가 크면 `--region <이름>` 으로 한 영역만 그린다.
 6. **버그 경로는 실제 코드에 재생한다.** 테스트나 재현으로, 이벤트 하나에 한 단계씩 따라간다(통합 지점 재생 순서는 `references/states-model.md` "반례를 코드에서 재생하기"). 재현되지 않으면 모델이 틀렸다고 보고 고친다. 실제로 관찰한 이벤트 순서가 있으면 `--replay trace.json` 으로 모델에 재생해 모델이 그 순서를 허락하는지부터 본다.
 7. 판정을 확인했으면 `<이름>.expect.json` 에 적어 두고 다음부터 `--expect` 로 돌린다. 모델이 회귀 테스트가 된다.
 

@@ -1,6 +1,6 @@
 # code-map
 
-코드 분석 스킬 하나 — tree-sitter 로 결정적으로 뽑은 import·선언·참조 그래프 위에 Claude 가 의미 단위 그룹을 붙이고, 질문에 맞는 렌즈 하나(구조도·변경 겹쳐 보기·영향 범위·상태 흐름 검사)를 Mermaid 로 그린다. 모든 렌즈가 같은 그래프 필터(경로·언어·제외·초점·폴더 접기)를 거치고, 재수출 전용 barrel 파일은 정의 파일까지 건너뛸 수 있다. 파일 사이의 통합 지점(HTTP 호출↔라우트, RPC·이벤트, ORM 테이블, 프론트 상태 키)은 import 와 따로 링크로 잇고, path·focus 가 그 링크를 건너가며 확인된 것과 추정한 것을 선 모양으로 가른다(환경 변수로 만든 URL 은 --env 로 값을 준다). 한 파일에서 시작한 흐름의 통합 지점으로 상태 모델 뼈대(영역·이벤트, 규칙은 비움)를 만든다. 결과는 text·json 으로도 내고, 어느 명령·커밋·그래프에서 나왔는지 출처 머리줄을 단다. 상태 흐름은 XState v5 머신을 Java 없이 node BFS 로 끝까지 돌려 규칙별 최단 반례(상태 라벨마다 하나)와 statechart 를 내고, 교착의 원인(전이 없음·가드가 막음)과 공허한 통과를 가려 말하며, 기록한 이벤트 열을 재생하거나 기대 판정 파일과 비교해 모델을 회귀 테스트로 쓴다. C# 은 파일이 타입 자리에 쓴 이름과 .csproj 참조 범위로 using 을 좁히고, partial 부분은 멤버 참조로 잇는다. 내용이 그대로인 파일은 다시 파싱하지 않는다. PR 변경은 git 또는 gh(REST, 최대 3000파일)로 읽는다. 캐시는 `~/.claude/code-map/cache` 에 두고 기본 2G(`CODE_MAP_CACHE_MAX`)를 넘으면 오래 안 쓴 저장소부터 지운다. 의존 패키지 3개(web-tree-sitter·tree-sitter-wasm·xstate)는 플러그인 설치 때 자동으로 깔리고, 문법이 없으면 정규식 추출로 내려간다.
+코드 분석 스킬 하나 — tree-sitter 로 결정적으로 뽑은 import·선언·참조 그래프 위에 Claude 가 의미 단위 그룹을 붙이고, 질문에 맞는 렌즈 하나(구조도·변경 겹쳐 보기·영향 범위·상태 흐름 검사)를 Mermaid 로 그린다. 모든 렌즈가 같은 그래프 필터(경로·언어·제외·초점·폴더 접기)를 거치고, 재수출 전용 barrel 파일은 정의 파일까지 건너뛸 수 있다. 파일 사이의 통합 지점(HTTP 호출↔라우트, RPC·이벤트, ORM 테이블, 프론트 상태 키)은 import 와 따로 링크로 잇고, path·focus 가 그 링크를 건너가며 확인된 것과 추정한 것을 선 모양으로 가른다(환경 변수로 만든 URL 은 --env 로 값을 준다). 한 파일에서 시작한 흐름의 통합 지점으로 상태 모델 뼈대(영역·이벤트, 규칙은 비움)를 만든다. 결과는 text·json 으로도 내고, 어느 명령·커밋·그래프에서 나왔는지 출처 머리줄을 단다. 상태 흐름은 XState v5 머신(sendTo 로 메시지를 주고받는 여러 머신도 — 배달·유실은 따로 일어나는 단계, 순서 보장·유실은 옵션)을 Java 없이 node BFS 로 끝까지 돌려 규칙별 최단 반례(상태 라벨마다 하나)를 statechart 와 머신·병렬 영역별 레인의 sequenceDiagram 으로 내고, 병렬 영역 하나만 투영해 그리며, 교착의 원인(전이 없음·가드가 막음·오지 않는 메시지를 기다림)과 공허한 통과를 가려 말하고, 기록한 이벤트 열을 재생하거나 기대 판정 파일과 비교해 모델을 회귀 테스트로 쓴다. C# 은 파일이 타입 자리에 쓴 이름과 .csproj 참조 범위로 using 을 좁히고, partial 부분은 멤버 참조로 잇는다. 내용이 그대로인 파일은 다시 파싱하지 않는다. PR 변경은 git 또는 gh(REST, 최대 3000파일)로 읽는다. 캐시는 `~/.claude/code-map/cache` 에 두고 기본 2G(`CODE_MAP_CACHE_MAX`)를 넘으면 오래 안 쓴 저장소부터 지운다. 의존 패키지 3개(web-tree-sitter·tree-sitter-wasm·xstate)는 플러그인 설치 때 자동으로 깔리고, 문법이 없으면 정규식 추출로 내려간다.
 
 ## 설치
 
@@ -26,7 +26,7 @@
 | structure | 시스템 → 컨테이너 → 의미 그룹. 그룹 하나를 열어 그 안만 다시 그린다 |
 | change | `--range`·`--working`·`--pr` 의 변경 파일을 그룹 위에 +추가 −삭제로 겹친다 |
 | focus | 파일의 의존자(역 import·통합 링크), 심볼의 선언·사용처, 두 파일 사이 가장 짧은 사슬(통합 링크를 건너감), 허브 파일 |
-| states | XState v5 머신 설정으로 쓴 모델을 BFS 로 끝까지 돌려 규칙별 최단 반례와 stateDiagram 을 낸다. `skeleton --from` 으로 흐름의 통합 지점에서 뼈대를 만들고, `--replay` 로 이벤트 열을 재생하고 `--expect` 로 판정을 고정한다 |
+| states | XState v5 머신 설정으로 쓴 모델을 BFS 로 끝까지 돌려 규칙별 최단 반례와 stateDiagram 을 낸다. 머신 여러 개가 `sendTo` 로 주고받으면 `machines` 로 쓰고(배달·유실이 따로 일어나는 단계, `ordering`·`lossy`), 반례는 레인별 sequenceDiagram(`sequence-<규칙>.mmd`)으로도 나온다. `--region` 은 병렬 영역(또는 머신) 하나만 그린다. `skeleton --from` 으로 흐름의 통합 지점에서 뼈대를 만들고, `--replay` 로 이벤트 열을 재생하고 `--expect` 로 판정을 고정한다 |
 
 ### 통합 지점
 
@@ -54,6 +54,7 @@ CLI 는 직접 돌릴 수도 있다: `node scripts/code-map.mjs --help`, 명령�
 - **한 번에 렌즈 하나.** 코드 그래프를 에이전트에 줬을 때의 이득은 위치 찾기와 토큰 절감에 몰려 있고, 그래프를 통째로 붙이거나 그림만 주면 오히려 나빠졌다(RepoGraph 2-hop 평탄화, SeeRepo 이미지 단독). 그래서 그림을 작게(화살표 25개 이하 경고) 질문 하나에 맞춘다. 넘치면 여러 장을 자동으로 그리지 않고, 가장 바쁜 상자마다 그 상자와 이웃만 그리는 다음 장 명령을 제안한다.
 - **필터는 dependency-cruiser 이름으로, barrel 은 이름 단위로.** `--focus`·`--reaches`·`--collapse` 는 dependency-cruiser CLI 의 뜻을 따른다(단 `--focus` 는 가장 바깥 고리끼리의 화살표를 뺀다 — 초점이 어떻게 이어지는지를 보이는 장이어야 화살표가 준다). barrel 은 eslint-plugin-barrel-files 규칙(export 수 > 선언 수 && > 3)으로 판정하고, 접을 때는 knip 처럼 들여온 이름마다 재수출 사슬을 정의 파일까지 따라간다. 파일 단위로만 접으면 barrel 이 내보내는 모든 파일로 화살표가 부풀기 때문이다. 이름을 따라가지 못하면 그때만 파일 전부로 본다.
 - **TLC 대신 node BFS, 의미론은 XState.** `/pstack:statechart` 는 TLA+ 를 TLC(Java)로 검사한다. 여기서는 이벤트 하나가 하는 일(중첩·병렬·`always`·`raise`·가드)을 XState v5 의 순수 전이 함수에 맡기고, 상태 `{value, context}` 를 canonical JSON 해시와 부모 맵으로 BFS 탐색해 같은 보장(규칙별 최단 반례)을 낸다. `xstate/graph` 는 불변식 검사가 없어 쓰지 않는다. 기본 50,000 상태에서 멈추고, 그보다 큰 모델은 FizzBee(Go, Java 불필요)로 옮긴다.
+- **보내기와 도착은 다른 단계.** 머신끼리의 `sendTo` 는 XState v5 의 순수 전이에서 action 으로만 나온다(대상 자식이 없으면 던지므로 상대 이름마다 자리표시 자식을 넣는다). 검사기가 그것을 꺼내 네트워크에 올리고, 배달·유실을 별도 단계로 탐색한다 — Stateright `Network` 의 방식이다. 그래서 요청과 응답 사이에 끼어드는 일을 모델 작성자가 손으로 쪼개지 않아도 된다. 시간은 세지 않는다: 타이머는 머신의 `after` 로, 유실은 `lossy` 로, 배달 기한은 가드로 쓴다(별도 timeout 옵션을 두지 않는 이유).
 - **다시 읽지 않는다.** 파일별 사실을 git blob id 로 캐시하고, 수정되지 않은 tracked 파일은 읽지도 않는다. 파싱은 파일 100개당 worker thread 하나로 나눈다. 측정한 10개 저장소에서 콜드 추출이 0.1.0 의 17~35%, 내용이 그대로일 때 3~16% 시간에 끝났다(작은 저장소 tauri 는 콜드 85%).
 - **`gh pr view --json files` 를 쓰지 않는다.** GraphQL `files(first: 100)` 고정이라 100개에서 잘린다. REST `pulls/N/files` 를 페이지로 받는다(최대 3000). 로컬 clone 이면 `git diff` 가 한도가 없어 먼저 쓴다.
 - **캐시는 대상 저장소 밖.** 저장소를 더럽히지 않도록 `~/.claude/code-map/cache/<repo-key>/` 에 둔다. `CLAUDE_PLUGIN_DATA` 는 스킬이 부르는 Bash 에도 주어진다는 보장이 없어서 쓰지 않는다. 상한(기본 2G)을 넘으면 LRU 로 저장소 폴더째 지우고, 지금 쓰는 저장소는 남긴다.
@@ -63,7 +64,7 @@ CLI 는 직접 돌릴 수도 있다: `node scripts/code-map.mjs --help`, 명령�
 - 상자를 열고 닫는 대화형 뷰어. atlas 가 이미 한다.
 - 완전한 호출 그래프. 필요하면 codegraph 에 맡긴다.
 - FizzBee 출력(`error-graph.json`)을 Mermaid 로 바꾸는 변환. JSON 키 이름을 실측하지 못해 만들지 않았다.
-- XState 의 history 상태, invoke·spawn 한 자식 액터와 `sendTo`. 여러 컴포넌트의 흐름은 병렬 영역과 `raise` 로 한 머신에 쓴다.
+- XState 의 history 상태, invoke·spawn 한 자식 액터, `sendParent`. 머신끼리의 메시지는 `machines` 모델의 `sendTo` 로 쓴다.
 
 ## 테스트
 
@@ -72,4 +73,4 @@ cd plugins/code-map && npm ci --ignore-scripts   # 로컬에서는 자동 설치
 node --test "plugins/code-map/scripts/test/*.test.mjs"
 ```
 
-결정 로직(`scripts/lib/` 의 graph·syntax·facts·fact-cache·packs·resolve·points·point-packs·link·skeleton·model·render·emit·query·check·changes·focus·cache-policy)은 파일시스템을 만지지 않는다. I/O 는 `scripts/code-map.mjs` 와 어댑터(`cache.mjs`·`grammars.mjs`·`machine.mjs`·`fact-pool.mjs`·`fact-worker.mjs`)가 맡는다. 라이브러리는 어댑터에서만 import 한다.
+결정 로직(`scripts/lib/` 의 graph·syntax·facts·fact-cache·packs·resolve·points·point-packs·link·skeleton·model·render·emit·query·check·changes·focus·cache-policy)은 파일시스템을 만지지 않는다. I/O 는 `scripts/code-map.mjs` 와 어댑터(`cache.mjs`·`grammars.mjs`·`machine.mjs`·`channels.mjs`·`fact-pool.mjs`·`fact-worker.mjs`)가 맡는다. 라이브러리는 어댑터에서만 import 한다.
