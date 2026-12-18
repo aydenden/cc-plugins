@@ -9,7 +9,7 @@
  * Exit codes: 0 ok · 1 a check found a broken rule · 2 usage or input error · 3 a tool or file failed.
  */
 
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -246,6 +246,27 @@ function run(cmd, argv, cwd, { allowFail = false } = {}) {
   return r.status === 0 ? r.stdout : null;
 }
 
+/**
+ * Start a command and collect its output, so independent git calls can run at the same time.
+ * @returns {Promise<{status: number|null, stdout: string, stderr: string}>}
+ */
+function runAsync(cmd, argv, cwd) {
+  return new Promise((resolve, reject) => {
+    const p = spawn(cmd, argv, { cwd, windowsHide: true });
+    const out = [];
+    const err = [];
+    p.stdout.on('data', (b) => out.push(b));
+    p.stderr.on('data', (b) => err.push(b));
+    p.on('error', (e) => reject(new Error(`${cmd} could not start: ${e.message}`)));
+    p.on('close', (status) => resolve({ status, stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8') }));
+  });
+}
+
+const succeeded = (cmd, argv) => (r) => {
+  if (r.status !== 0) throw new Error(`${cmd} ${argv.join(' ')} failed (${r.status}): ${r.stderr.trim()}`);
+  return r.stdout;
+};
+
 function onPath(name, env = process.env) {
   const exts = process.platform === 'win32' ? (env.PATHEXT ?? '.EXE;.CMD;.BAT').split(';') : [''];
   for (const dir of (env.PATH ?? '').split(path.delimiter)) {
@@ -259,18 +280,49 @@ function onPath(name, env = process.env) {
 
 // --- repo reading ---
 
-function repoRootOf(dir) {
-  const top = run('git', ['rev-parse', '--show-toplevel'], dir, { allowFail: true });
-  return { root: top ? top.trim() : path.resolve(dir), git: Boolean(top) };
+const STATUS = ['status', '--porcelain', '-z', '--untracked-files=all'];
+const STAGE = ['ls-files', '-s', '-z'];
+
+/**
+ * The repo a folder is in and its HEAD, with `git status` started alongside: porcelain status
+ * names paths from the repo root whatever folder it runs in, so it need not wait for the root.
+ * @returns {Promise<{root: string, git: boolean, head: string|null, status: Promise<string>|null, calls: number}>}
+ *   status: the porcelain listing, null outside git; calls: git processes started
+ */
+async function openRepo(dir) {
+  const status = runAsync('git', STATUS, dir);
+  const top = await runAsync('git', ['rev-parse', '--show-toplevel', 'HEAD'], dir);
+  if (top.status === 0) {
+    const [root, head] = top.stdout.trim().split('\n');
+    return { root, git: true, head, status: status.then(succeeded('git', STATUS)), calls: 2 };
+  }
+  // HEAD names no commit yet, or the folder is in no repo — then status fails too
+  const s = await status;
+  if (s.status !== 0) return { root: path.resolve(dir), git: false, head: null, status: null, calls: 2 };
+  const root = run('git', ['rev-parse', '--show-toplevel'], dir).trim();
+  return { root, git: true, head: 'no-head', status: Promise.resolve(s.stdout), calls: 3 };
 }
+
+/**
+ * What a provenance line and the cached graph record of the tree: HEAD, and whether it is dirty.
+ * @returns {Promise<{head: string, dirty: boolean, status: string}|null>} null outside git
+ */
+async function treeStamp(repo) {
+  if (!repo.git) return null;
+  const status = await repo.status;
+  return { head: repo.head, dirty: status.length > 0, status };
+}
+
+const stagedFiles = (root) => runAsync('git', STAGE, root).then(succeeded('git', STAGE));
 
 /**
  * Every file of the working tree, and the blob ids git holds for the unedited tracked ones.
  * @param {{status: string}|null} stamp from treeStamp; null outside git
+ * @param {string|null} staged `git ls-files -s -z` of the repo; null outside git
  * @returns {{files: string[], oids: Map<string, string>}}
  */
-function listFiles(root, stamp) {
-  if (stamp) return worktreeFiles(run('git', ['ls-files', '-s', '-z'], root), stamp.status);
+function listFiles(root, stamp, staged) {
+  if (stamp) return worktreeFiles(staged, stamp.status);
   const files = [];
   const walk = (rel) => {
     for (const ent of fs.readdirSync(path.join(root, rel), { withFileTypes: true })) {
@@ -362,8 +414,9 @@ async function extractWith(root, files, known, cache, salt, pool) {
 
 /**
  * What an extract cost, in steps rather than time, so a test can hold it without a clock.
- * @typedef {{read: number, parsed: number, parser: boolean, workers: number}} Work
- *   read: source files read from disk; parsed: of those, parsed; parser: a parser runtime started
+ * @typedef {{read: number, parsed: number, parser: boolean, workers: number, git?: number}} Work
+ *   read: source files read from disk; parsed: of those, parsed; parser: a parser runtime started;
+ *   git: git processes the extract started
  */
 const NO_WORK = { read: 0, parsed: 0, parser: false, workers: 0 };
 
@@ -412,13 +465,6 @@ function output(result, args, provenance, { defaultFormat = 'mermaid' } = {}) {
   return out;
 }
 
-function treeStamp(root, git) {
-  if (!git) return null;
-  const head = run('git', ['rev-parse', 'HEAD'], root, { allowFail: true })?.trim() ?? 'no-head';
-  const status = run('git', ['status', '--porcelain', '-z', '--untracked-files=all'], root);
-  return { head, dirty: status.length > 0, status };
-}
-
 // --- commands ---
 
 function cmdDetect() {
@@ -434,21 +480,29 @@ const sameEnv = (a = {}, b = {}) => JSON.stringify(Object.entries(a).sort()) ===
  * @param {Record<string, string>} [given] `--env` values; the cached graph's when not given
  */
 async function extract(repoDir, given) {
-  const { root, git } = repoRootOf(repoDir);
+  const repo = await openRepo(repoDir);
+  const { root, git } = repo;
   const cache = openRepoCache(root);
-  const stamp = treeStamp(root, git);
   const graphFile = path.join(cache.dir, 'graph.json');
   const prev = readJson(graphFile);
   let graph = prev;
   let reused = false;
   let factCache = null;
   let work = NO_WORK;
+  let calls = repo.calls;
   const salt = extractorSalt();
   const env = given ?? prev?.env ?? {};
   // a graph from another build of code-map may hold edges this build would not draw
-  if (prev && stamp && !stamp.dirty && prev.stamp?.head === stamp.head && !prev.stamp?.dirty && prev.salt === salt && sameEnv(prev.env, env)) reused = true;
-  else {
-    const { files, oids } = listFiles(root, stamp);
+  const fits = prev && git && prev.stamp?.head === repo.head && !prev.stamp?.dirty && prev.salt === salt && sameEnv(prev.env, env);
+  // only a dirty tree, which status has yet to tell, can still rule the cached graph out
+  const listing = git && !fits ? stagedFiles(root) : null;
+  const stamp = await treeStamp(repo);
+  if (fits && !stamp.dirty) {
+    reused = true;
+  } else {
+    const staged = git ? await (listing ?? stagedFiles(root)) : null;
+    if (git) calls++;
+    const { files, oids } = listFiles(root, stamp, staged);
     const pool = earlyPool(files, cache);
     const manifests = Object.fromEntries(files.filter(isManifest).map((f) => [f, fs.readFileSync(path.join(root, f), 'utf8')]));
     const { stats, work: done, ...facts } = await extractWithCache(root, files, oids, cache, salt, pool);
@@ -460,7 +514,7 @@ async function extract(repoDir, given) {
   }
   touch(cache);
   const eviction = evict(cache);
-  return { root, git, cache, graph, reused, factCache, work, eviction };
+  return { root, git, cache, graph, reused, factCache, work: { ...work, git: calls }, eviction };
 }
 
 async function cmdExtract(args) {
@@ -747,9 +801,10 @@ async function cmdCheck(args) {
   const result = explore(model, { maxStates: intArg(args['max-states'], 'max-states'), perRule: intArg(args['per-rule'], 'per-rule') });
   const shown = regionOf(model, args.region);
   const chart = chartOf(shown, result);
-  const { root, git } = repoRootOf(args.repo ?? process.cwd());
+  const repo = await openRepo(args.repo ?? process.cwd());
+  const { root } = repo;
   // a model is read from its file, not from the graph, so no graph time goes in the line
-  const provenance = provenanceOf(args, treeStamp(root, git), null);
+  const provenance = provenanceOf(args, await treeStamp(repo), null);
   const { text } = emit({ mermaid: renderStates(chart) }, { provenance });
   const sequences = [...result.broken].map(([rule, id]) => [rule, sequenceOf(model, pathTo(result, id))]).filter(([, seq]) => seq?.rows.length);
   const expected = args.expect === undefined ? null : readExpect(args.expect);
@@ -820,12 +875,13 @@ function readTrace(file) {
   return trace;
 }
 
-function replayCheck(args, abs, model) {
+async function replayCheck(args, abs, model) {
   const trace = readTrace(args.replay);
   const result = replay(model, trace);
   const summary = replayReport(model, result, trace.length);
-  const { root, git } = repoRootOf(args.repo ?? process.cwd());
-  const provenance = provenanceOf(args, treeStamp(root, git), null);
+  const repo = await openRepo(args.repo ?? process.cwd());
+  const { root } = repo;
+  const provenance = provenanceOf(args, await treeStamp(repo), null);
   const name = args.name ?? path.basename(abs).replace(/\.model\.mjs$|\.mjs$/, '');
   const cache = openRepoCache(root);
   const outDir = typeof args.out === 'string' ? path.resolve(args.out) : path.join(cache.dir, 'states', name);

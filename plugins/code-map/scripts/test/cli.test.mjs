@@ -116,19 +116,46 @@ test('extract does only the work a change calls for: none at an unchanged commit
   const { repo } = committedRepo(tmp, { 'src/a.ts': "import { b } from './b';\n", 'src/b.ts': 'export const b = 1;\n' });
   const cache = path.join(tmp, 'cache');
   const first = extractIn(repo, cache);
-  assert.deepEqual(first.out.work, { read: 2, parsed: 2, parser: true, workers: 0 });
+  // git: root and HEAD in one process, status, and the file list only when the graph is rebuilt
+  assert.deepEqual(first.out.work, { read: 2, parsed: 2, parser: true, workers: 0, git: 3 });
 
   const again = extractIn(repo, cache);
   assert.equal(again.out.reused, true);
-  assert.deepEqual(again.out.work, { read: 0, parsed: 0, parser: false, workers: 0 });
+  assert.deepEqual(again.out.work, { read: 0, parsed: 0, parser: false, workers: 0, git: 2 });
 
   fs.rmSync(path.join(first.out.cache.dir, 'graph.json'));
   const rebuilt = extractIn(repo, cache);
   assert.equal(rebuilt.out.reused, false);
-  assert.deepEqual(rebuilt.out.work, { read: 0, parsed: 0, parser: false, workers: 0 });
+  assert.deepEqual(rebuilt.out.work, { read: 0, parsed: 0, parser: false, workers: 0, git: 3 });
 
   fs.writeFileSync(path.join(repo, 'src/a.ts'), '');
-  assert.deepEqual(extractIn(repo, cache).out.work, { read: 1, parsed: 1, parser: true, workers: 0 });
+  assert.deepEqual(extractIn(repo, cache).out.work, { read: 1, parsed: 1, parser: true, workers: 0, git: 3 });
+});
+
+test('extract given a folder inside the repo reads the whole repo and reuses that graph next time', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const { repo } = committedRepo(tmp, { 'src/a.ts': "import { b } from '../lib/b';\n", 'lib/b.ts': 'export const b = 1;\n' });
+  writeTree(repo, { 'lib/new.ts': '' });
+  const cache = path.join(tmp, 'cache');
+  const inner = extractIn(path.join(repo, 'src'), cache);
+  assert.deepEqual([...inner.graph.files].sort(), ['lib/b.ts', 'lib/new.ts', 'src/a.ts']);
+  assert.deepEqual(inner.graph.edges.map((e) => `${e.from} -> ${e.to}`), ['src/a.ts -> lib/b.ts']);
+
+  fs.rmSync(path.join(repo, 'lib/new.ts'));
+  assert.equal(extractIn(path.join(repo, 'src'), cache).out.reused, false);
+  assert.equal(extractIn(path.join(repo, 'src'), cache).out.reused, true);
+});
+
+test('extract in a repo with no commit yet stamps the graph with no HEAD', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const repo = path.join(tmp, 'repo');
+  writeTree(repo, { 'a.ts': "import './b';\n", 'b.ts': '' });
+  git(repo, 'init', '-q');
+  const { graph } = extractIn(repo, path.join(tmp, 'cache'));
+  assert.deepEqual(graph.stamp, { head: 'no-head', dirty: true });
+  assert.deepEqual(graph.edges.map((e) => `${e.from} -> ${e.to}`), ['a.ts -> b.ts']);
 });
 
 test('a dirty tree lists edited, renamed and untracked files, drops deleted ones, and reuses only what is untouched', (t) => {
@@ -766,5 +793,6 @@ test('outside git, an unchanged file is recognised by its content', (t) => {
   extractIn(repo, cache);
   const { out } = extractIn(repo, cache);
   assert.deepEqual(out.factCache, { parsed: 0, reused: 2 });
-  assert.deepEqual(out.work, { read: 2, parsed: 0, parser: false, workers: 0 });
+  // the two git questions asked at once both fail outside a repo, and no file list is asked for
+  assert.deepEqual(out.work, { read: 2, parsed: 0, parser: false, workers: 0, git: 2 });
 });
