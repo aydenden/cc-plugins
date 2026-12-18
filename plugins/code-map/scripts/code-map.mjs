@@ -397,7 +397,8 @@ async function extractWith(root, files, known, cache, salt, pool) {
   // a file read already for its blob id goes as text; the rest are read, and the oversized ones
   // skipped, by the thread that parses them
   const sources = toParse.map((f) => (bytes.has(f) ? { path: f, text: read(f).toString('utf8') } : { path: f, file: path.join(root, f) }));
-  const opts = { maxBytes: MAX_FILE_BYTES };
+  // the cached facts feed only the graph, so they leave out what it never reads
+  const opts = { maxBytes: MAX_FILE_BYTES, forGraph: true };
   const done = pool && sources.length ? await pool.extract(sources, opts) : await extractInParallel(sources, opts);
   const { facts: parsed, parser, workers } = done;
   const merged = mergeFacts(keyed, reused, parsed, salt);

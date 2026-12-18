@@ -541,6 +541,18 @@ export function resolve(lang, from, spec, ctx) {
   return rule ? resolveByRule(rule, from, spec, ctx) : null;
 }
 
+// refs exist only where a grammar read the file; without them a namespace keeps all its files
+const narrowsByType = (lang, extractor) => packOf(lang)?.resolve?.narrow === 'types' && extractor === 'tree-sitter';
+
+/**
+ * Whether the graph reads a fact's `refs`: only to narrow a namespace import to the types the
+ * file names, and to join the parts of a partial type. Elsewhere they can be left out of a fact.
+ * @param {{lang: string, extractor: string, defs?: Array<{partial?: true}>}} fact
+ */
+export function readsRefs({ lang, extractor, defs = [] }) {
+  return narrowsByType(lang, extractor) || defs.some((d) => d.partial);
+}
+
 /** Declared module name → files, per language, from the facts' `modules`. */
 function moduleIndex(facts) {
   const byLang = new Map();
@@ -742,8 +754,7 @@ export function buildGraph({ facts, extractors }, ctx, { env = {} } = {}) {
     const { path: from, lang, imports } = fact;
     langs[lang] = (langs[lang] ?? 0) + 1;
     const langCtx = langCtxOf(lang);
-    // refs exist only where a grammar read the file; without them a namespace keeps all its files
-    const narrow = packOf(lang)?.resolve?.narrow === 'types' && fact.extractor === 'tree-sitter';
+    const narrow = narrowsByType(lang, fact.extractor);
     const sep = narrow ? packOf(lang).resolve.sep : null;
     const around = narrow ? enclosing(fact.modules, sep) : [];
     const specs = narrow ? [...imports, ...around] : imports;

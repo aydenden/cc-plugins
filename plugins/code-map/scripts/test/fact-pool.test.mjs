@@ -30,6 +30,27 @@ test('facts read across worker threads equal those read in one thread, in the sa
   assert.equal(workers, 3);
 });
 
+test('facts read for the graph drop the names it never reads, except where C# narrows imports by type', needsInstall, async () => {
+  const full = await extractFacts(sources, { grammars: await openGrammars(installed) });
+  const slim = await extractFacts(sources, { grammars: await openGrammars(installed), forGraph: true });
+  const byPath = (facts) => Object.fromEntries(facts.map((f) => [f.path, f]));
+  const [a, b] = [byPath(full.facts), byPath(slim.facts)];
+  assert.deepEqual(a['web/src/App.tsx'].refs.includes('Button'), true);
+  for (const p of ['web/src/App.tsx', 'web/src/Card.vue', 'svc/main.go', 'svc/app.py', 'lib/util.ts']) {
+    assert.equal('refs' in b[p], false, p);
+    const { refs, ...rest } = a[p];
+    assert.deepEqual(b[p], rest, p);
+  }
+  assert.deepEqual(b['api/Ctl.cs'], a['api/Ctl.cs']);
+  assert.ok(b['api/Ctl.cs'].refs.length > 0 && b['api/Ctl.cs'].typeRefs);
+});
+
+test('facts read for the graph across worker threads equal those read in one thread', needsInstall, async () => {
+  const expected = await extractFacts(sources, { grammars: await openGrammars(installed), forGraph: true });
+  const { facts, extractors } = await extractInParallel(sources, { threads: 3, batch: 1, forGraph: true });
+  assert.deepEqual({ facts, extractors }, expected);
+});
+
 test('with nothing to parse no parser runtime is started', async () => {
   assert.deepEqual(await extractInParallel([], { nodeModules: 'nowhere' }), { facts: [], extractors: {}, parser: false, workers: 0, read: 0 });
 });

@@ -6,7 +6,7 @@
  * to trust it. Grammars are injected, so this module touches no disk.
  */
 
-import { specsOf as regexSpecs } from './graph.mjs';
+import { readsRefs, specsOf as regexSpecs } from './graph.mjs';
 import { fileTagOf, grammarOf, langOf, packOf } from './packs.mjs';
 import { pointsOf, pointTypes } from './points.mjs';
 import { idleInjectionPatterns, injectedCode, patternRoot, readSyntax, walkTree } from './syntax.mjs';
@@ -59,7 +59,8 @@ function injectionMatches(query, root) {
  * @property {Array<{name: string, kind: string, partial?: true, arity?: number, members?: string[]}>} defs names
  *   the file declares; kind is type, function or var. A C# partial type adds its type parameter
  *   count and the members this part declares
- * @property {string[]} refs names the file's code mentions outside strings and comments, unique
+ * @property {string[]} [refs] names the file's code mentions outside strings and comments, unique;
+ *   absent from facts read for the graph where it does not read them
  * @property {string[]} [typeRefs] of the refs, those where a type can stand, unique; only for a
  *   language whose namespace imports are narrowed to types (syntax.mjs SyntaxFacts)
  * @property {Record<string, string>} binds local name → the import specifier that brings it in
@@ -85,10 +86,12 @@ export function extractorsOf(facts) {
 /**
  * Extract facts from source files.
  * @param {Array<{path: string, text: string}>} sources files code-map does not read are skipped
- * @param {{grammars?: import('./grammars.mjs').Grammars|null}} [opts]
+ * @param {{grammars?: import('./grammars.mjs').Grammars|null, forGraph?: boolean}} [opts]
+ *   forGraph: leave out `refs` where the graph does not read them (graph.mjs readsRefs) — the
+ *   largest field of the cached facts
  * @returns {Promise<{facts: Fact[], extractors: Record<string, Extractor|'mixed'>}>}
  */
-export async function extractFacts(sources, { grammars = null } = {}) {
+export async function extractFacts(sources, { grammars = null, forGraph = false } = {}) {
   const facts = [];
   const readable = (grammar) => Boolean(grammars && grammar && grammars.has(grammar));
 
@@ -130,13 +133,14 @@ export async function extractFacts(sources, { grammars = null } = {}) {
     const extractor = viaTree ? 'tree-sitter' : 'regex';
     const unique = (xs) => [...new Set(xs.filter(Boolean))];
     const fileTag = fileTagOf(path);
+    const defs = [...new Map(read.defs.map((d) => [`${d.kind}:${d.name}`, d])).values()];
     facts.push({
       path, lang, extractor,
       // a URL names no file of the repo: `@import url(https://…)`, `//cdn/…`
       imports: unique(read.imports).filter((s) => !/^(path:)?([a-z][\w+.-]*:)?\/\//i.test(s)), modules: unique(read.modules), uses: unique(read.uses),
       tags: unique(fileTag ? [fileTag, ...read.tags] : read.tags),
-      defs: [...new Map(read.defs.map((d) => [`${d.kind}:${d.name}`, d])).values()],
-      refs: unique(read.refs),
+      defs,
+      ...((!forGraph || readsRefs({ lang, extractor, defs })) && { refs: unique(read.refs) }),
       ...(read.typeRefs && { typeRefs: unique(read.typeRefs) }),
       binds: Object.fromEntries(read.binds),
       exports: read.exports,
