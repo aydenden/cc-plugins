@@ -8,8 +8,8 @@
 
 import { specsOf as regexSpecs } from './graph.mjs';
 import { fileTagOf, grammarOf, langOf, packOf } from './packs.mjs';
-import { pointsOf } from './points.mjs';
-import { idleInjectionPatterns, injectedCode, patternRoot, readSyntax } from './syntax.mjs';
+import { pointsOf, pointTypes } from './points.mjs';
+import { idleInjectionPatterns, injectedCode, patternRoot, readSyntax, walkTree } from './syntax.mjs';
 
 // a template inside a script inside a component is as deep as real files go
 const MAX_EMBED_DEPTH = 3;
@@ -95,8 +95,10 @@ export async function extractFacts(sources, { grammars = null } = {}) {
   // embedded code is read with the host file's pack, since the host's resolver follows its imports
   async function readTree(grammar, text, pack, depth, path) {
     const tree = await grammars.parse(grammar, text);
-    const read = readSyntax(tree.rootNode, pack);
-    read.points = pointsOf(tree.rootNode, grammar, path);
+    // both readers from one walk of the tree
+    const walk = walkTree(tree.rootNode, pack, pointTypes(grammar));
+    const read = readSyntax(tree.rootNode, pack, walk);
+    read.points = pointsOf(tree.rootNode, grammar, path, walk);
     let embeds = [];
     if (depth < MAX_EMBED_DEPTH) {
       const injections = await grammars.injections?.(grammar);

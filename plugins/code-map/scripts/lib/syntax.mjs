@@ -307,9 +307,11 @@ function defName(n) {
  * Read one syntax tree.
  * @param {import('web-tree-sitter').Node} root
  * @param {{sep?: string, keepQuotes?: boolean, resolve?: object}} [pack] the language pack of the file
+ * @param {{nodes: object[], types: string[]}} [walk] from walkTree() with the same pack, when another
+ *   reader shares it; walked here when not given
  * @returns {SyntaxFacts}
  */
-export function readSyntax(root, pack = {}) {
+export function readSyntax(root, pack = {}, walk = walkTree(root, pack)) {
   const out = { imports: [], modules: [], uses: [], tags: [], defs: [], refs: [], binds: [], embeds: [], exports: [] };
   // The C side finds the nodes of the types any rule reads, in document order (parents before
   // their children); visiting only those, rather than every node from JS, is most of the speed.
@@ -317,7 +319,7 @@ export function readSyntax(root, pack = {}) {
   // node is top-level when it starts outside the last top-level body.
   const narrow = pack.resolve?.narrow === 'types';
   const { wanted, twins } = typesOf(root.tree.language, narrow);
-  const found = root.descendantsOfType(wanted);
+  const { nodes: found, types } = walk;
   const raw = Boolean(pack.keepQuotes);
   // where a type name can stand: every name but the spans `notHead` collects, swept at the end
   const heads = narrow ? { names: [], spans: [] } : null;
@@ -329,10 +331,12 @@ export function readSyntax(root, pack = {}) {
   let skipEnd = -1;
   let bodyEnd = -1;
   for (let i = -1; i < found.length; i++) {
+    const t = i < 0 ? root.type : types[i];
+    // a shared walk also brings the nodes another reader wants
+    if (i >= 0 && !wanted.includes(t)) continue;
     const n = i < 0 ? root : found[i];
     if (i >= 0 && n.id === root.id) continue;
     if (n.startIndex < skipEnd) continue;
-    const t = n.type;
     // a keyword token can share its name with a node type: `import` the word, `import` the statement
     if (twins.has(t) && !n.isNamed) continue;
     const k = kindOf(t);
@@ -444,9 +448,27 @@ function typesOf(language, narrow) {
       if (name) (language.nodeTypeIsNamed(id) ? named : anonymous).add(name);
     }
     const wanted = [...named].filter((t) => kindOf(t) & READ || ROLE_TYPES.has(t) || (narrow && NOT_HEAD.has(t)));
-    tables.set(language, { wanted: TypeList.of(wanted), twins: new Set(wanted.filter((t) => anonymous.has(t))) });
+    // per array of extra types walkTree() is asked for, the type list it walks
+    const unions = new Map();
+    tables.set(language, { wanted: TypeList.of(wanted), twins: new Set(wanted.filter((t) => anonymous.has(t))), unions });
   }
   return tables.get(language);
+}
+
+/**
+ * One walk of a tree for readSyntax() and another reader: the nodes of the types either reads, in
+ * document order (parents before their children), each node's type read once — asking a node for
+ * it crosses into the parser every time.
+ * @param {import('web-tree-sitter').Node} root
+ * @param {{resolve?: object}} [pack] the language pack of the file, as readSyntax() is given it
+ * @param {string[]} [extra] node types the other reader wants; the same array for every call of one reader
+ * @returns {{nodes: import('web-tree-sitter').Node[], types: string[]}}
+ */
+export function walkTree(root, pack = {}, extra = []) {
+  const { wanted, unions } = typesOf(root.tree.language, pack.resolve?.narrow === 'types');
+  if (!unions.has(extra)) unions.set(extra, extra.length ? TypeList.of([...new Set([...wanted, ...extra])]) : wanted);
+  const nodes = root.descendantsOfType(unions.get(extra));
+  return { nodes, types: nodes.map((n) => n.type) };
 }
 
 /**
@@ -518,11 +540,12 @@ function visit(n, t, k, top, out, { pack, raw, sep, asPath, heads }) {
     const code = n.namedChildren.find((c) => c.type === 'raw_text');
     if (code) out.embeds.push({ grammar: own(SCRIPT_LANGS, scriptLang(n)) ?? 'javascript', text: code.text, at: code.startIndex });
   }
-  if (t === 'pair' && insideDecorator(n)) {
+  if (t === 'pair') {
+    // the key first: the decorator test walks up the tree, and few keys could be one of its props
     const key = n.childForFieldName('key')?.text;
     const role = key ? own(COMPONENT_PROPS, key) : null;
-    const value = n.childForFieldName('value');
-    if (role && value) {
+    const value = role && insideDecorator(n) ? n.childForFieldName('value') : null;
+    if (value) {
       const strings = stringsIn(value, false);
       if (role === 'import') out.imports.push(...strings);
       else if (role === 'tag') out.tags.push(...strings.flatMap((s) => s.split(',').map((x) => x.trim()).filter((x) => /^[a-zA-Z][\w-]*$/.test(x))));

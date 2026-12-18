@@ -250,16 +250,21 @@ function callSite(c, T, consts, gate, around) {
   if (T.wrapsCalls && c.namedChildren[0]?.type === 'call_expression') return null;
   const { who, list } = T.call(c, T);
   if (who) around.callees.add(callee(who));
-  if (c.parent?.type === 'decorator') return null; // read as the annotation it is
   const rows = who && candidates(gate, who);
   if (rows === false || !who) return null;
+  // after the gate: the parent is costly to reach, and most calls are turned away above
+  if (c.parent?.type === 'decorator') return null; // read as the annotation it is
+  let args;
   // a tagged template, gql`…`: the template is the one argument
-  const args = T.strings.includes(list?.type) ? { args: [argOfNode(list, T, consts)], named: {} } : argsOf(list, T, consts);
+  const read = () => (args ??= T.strings.includes(list?.type) ? { args: [argOfNode(list, T, consts)], named: {} } : argsOf(list, T, consts));
   let as;
   let cls;
-  // the binding and the class around walk up the tree; few rows read them
+  // the arguments, the binding and the class around are read only when a row asks: a row that
+  // takes any `a.b()` bound by another rule turns most calls away before their arguments
   return {
-    site: 'call', ...who, ...args, line: line(c), rows,
+    site: 'call', ...who, line: line(c), rows,
+    get args() { return read().args; },
+    get named() { return read().named; },
     get as() { return (as ??= [boundName(c)])[0]; },
     get cls() { return (cls ??= [enclosing(c, T)])[0]; },
     outer: (want) => outerCalls(c, T, consts, around, want),
@@ -298,6 +303,10 @@ function aroundOf(readsCalls) {
   const asked = new Map();
   return {
     calls: new Map(),
+    // a JS key's object and the pair key that object is the value of, filled in by the walk:
+    // asking a node for its parent costs far more than this
+    homes: new Map(),
+    holders: new Map(),
     callees,
     makes: (pattern) => {
       if (!readsCalls) return true;
@@ -499,14 +508,17 @@ function keySite(n, T, consts, gate, around) {
     const k = n.childForFieldName('key');
     name = T.strings.includes(k?.type) ? k.text.slice(1, -1) : k?.text;
     value = n.childForFieldName('value');
+    // the walk meets a pair before the object it holds, so the object's keys find their holder here
+    if (value?.type === 'object') around.holders.set(value.id, k?.text);
     if (!value) return null;
     if (T.calls.includes(value.type)) type = calleeOf(value.childForFieldName('function'), T)?.name ?? '';
     else if (value.type === 'identifier') type = 'name';
     else if (T.fns.includes(value.type)) type = 'fn';
     else type = value.type;
   }
-  if (!name || n.parent?.type !== 'object') return null;
-  const holder = n.parent.parent?.type === 'pair' ? n.parent.parent.childForFieldName('key')?.text : undefined;
+  const home = around.homes.get(n.id);
+  if (!name || home === undefined) return null;
+  const holder = around.holders.get(home);
   const rows = candidates(gate, { name, recv: '', type, cls: holder });
   if (rows === false) return null;
   const args = [type === 'name' && !value ? { parts: [{ ref: 'const', name }] } : value ? argOfNode(value, T, consts) : { fn: true }];
@@ -527,29 +539,62 @@ function varSite(n, T, consts, gate) {
 }
 
 /**
- * The sites of the kinds a file's rows read, in document order.
- * @param {Map<string, Function>} gates per site kind, the rows that could take a site (gatesOf); a
- *   site no row could take is dropped before its arguments are read
+ * What one family's files are read for, worked out once: its rows, the site kinds they read with a
+ * reader for each node type, and every node type the walk must bring.
  */
-function sitesOf(root, family, kinds, gates) {
-  const T = ADAPTERS[family];
-  const readers = [['call', T.calls, callSite], ['ann', T.anns, annSite], ['member', T.members, memberSite], ['var', T.vars, varSite], ['key', T.keys, keySite]]
-    .filter(([kind, types]) => kinds.has(kind) && types?.length);
-  const byType = new Map();
-  readers.forEach(([kind, types, fn], rank) => {
-    for (const t of types) (byType.get(t) ?? byType.set(t, []).get(t)).push({ rank, fn, gate: gates.get(kind) });
-  });
-  // one walk of the tree for every node type read, the declarators naming constants among them
-  const nodes = root.descendantsOfType([...new Set([...byType.keys(), 'variable_declarator'])]);
-  const consts = constsOf(nodes.filter((n) => n.type === 'variable_declarator'), T);
+const plans = new Map();
+function planOf(family) {
+  if (!plans.has(family)) {
+    const T = ADAPTERS[family];
+    const rows = ROWS.filter((r) => r.langs.includes(family));
+    const kinds = new Set(rows.map((r) => r.match.site));
+    const gates = gatesOf(family, rows);
+    const readers = [['call', T.calls, callSite], ['ann', T.anns, annSite], ['member', T.members, memberSite], ['var', T.vars, varSite], ['key', T.keys, keySite]]
+      .filter(([kind, types]) => kinds.has(kind) && types?.length);
+    const byType = new Map();
+    readers.forEach(([kind, types, fn], rank) => {
+      for (const t of types) (byType.get(t) ?? byType.set(t, []).get(t)).push({ rank, fn, gate: gates.get(kind) });
+    });
+    // the declarators naming constants, and the objects a key's home is read from
+    const keys = readers.some(([kind]) => kind === 'key');
+    const types = [...new Set([...byType.keys(), 'variable_declarator', ...(keys ? ['object'] : [])])];
+    plans.set(family, { T, rows, kinds, readers, byType, keys, types });
+  }
+  return plans.get(family);
+}
+
+/**
+ * The node types the point reader walks for a grammar's files, to share one walk with another reader.
+ * @param {string} grammar
+ * @returns {string[]} empty when the grammar holds no points
+ */
+export function pointTypes(grammar) {
+  const family = FAMILIES[grammar];
+  return family ? planOf(family).types : [];
+}
+
+/**
+ * The sites of the kinds a file's rows read, in document order.
+ * @param {{nodes: object[], types: string[]}} walk the tree's nodes in document order with their
+ *   types; it may hold types of no interest here
+ */
+function sitesOf(root, plan, { nodes, types }) {
+  const { T, kinds, readers, byType, keys } = plan;
+  const consts = constsOf(nodes.filter((_, i) => types[i] === 'variable_declarator'), T);
   const around = aroundOf(kinds.has('call'));
   const found = [];
-  nodes.forEach((n, at) => {
-    for (const { rank, fn, gate } of byType.get(n.type) ?? []) {
+  for (let at = 0; at < nodes.length; at++) {
+    const n = nodes[at];
+    const t = types[at];
+    // parents come before their children: an object's keys learn their home before they are read
+    if (keys && t === 'object') for (const c of n.namedChildren) around.homes.set(c.id, n.id);
+    const read = byType.get(t);
+    if (!read) continue;
+    for (const { rank, fn, gate } of read) {
       const s = fn(n, T, consts, gate, around);
       if (s) found.push({ s, rank, at });
     }
-  });
+  }
   const exports = kinds.has('export') && T.exports ? T.exports(root).map((s, at) => ({ s, rank: readers.length, at })) : [];
   // by line, then in the order the kinds were once read one after another
   return [...found, ...exports].sort((a, b) => a.s.line - b.s.line || a.rank - b.rank || a.at - b.at).map((x) => x.s);
@@ -851,13 +896,21 @@ function gatesOf(family, rows) {
  * @param {import('web-tree-sitter').Node} root
  * @param {string} grammar
  * @param {string} path the file's path in the repository, which a file route reads its URL from
+ * @param {{nodes: object[], types: string[]}} [walk] a walk of the tree shared with another reader,
+ *   holding at least the pointTypes() nodes; walked here when not given
  * @returns {Array<Omit<import('./link.mjs').Point, 'file'>>}
  */
-export function pointsOf(root, grammar, path) {
+export function pointsOf(root, grammar, path, walk) {
   const family = FAMILIES[grammar];
   if (!family) return [];
-  const rows = ROWS.filter((r) => r.langs.includes(family));
-  const sites = sitesOf(root, family, new Set(rows.map((r) => r.match.site)), gatesOf(family, rows));
+  const plan = planOf(family);
+  const { rows } = plan;
+  let shared = walk;
+  if (!shared) {
+    const nodes = root.descendantsOfType(plan.types);
+    shared = { nodes, types: nodes.map((n) => n.type) };
+  }
+  const sites = sitesOf(root, plan, shared);
   const first = (s, boundBy, usable) => {
     for (const row of s.rows ?? rows) {
       if (!usable(row) || !matches(row, s, boundBy, path)) continue;
