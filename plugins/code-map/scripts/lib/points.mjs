@@ -509,23 +509,27 @@ function keySite(n, T, consts, gate, around) {
   let name;
   let value = null;
   let type;
-  if (n.type === 'shorthand_property_identifier') {
+  // a node's type and text cross into the parser on every read, and most pairs are turned away
+  const nodeType = n.type;
+  if (nodeType === 'shorthand_property_identifier') {
     name = n.text;
     type = 'name';
-  } else if (n.type === 'method_definition') {
+  } else if (nodeType === 'method_definition') {
     name = n.childForFieldName('name')?.text;
     type = 'fn';
   } else {
     const k = n.childForFieldName('key');
-    name = T.strings.includes(k?.type) ? k.text.slice(1, -1) : k?.text;
+    const keyText = k?.text;
+    name = T.strings.includes(k?.type) ? keyText.slice(1, -1) : keyText;
     value = n.childForFieldName('value');
-    // the walk meets a pair before the object it holds, so the object's keys find their holder here
-    if (value?.type === 'object') around.holders.set(value.id, k?.text);
     if (!value) return null;
-    if (T.calls.includes(value.type)) type = calleeOf(value.childForFieldName('function'), T)?.name ?? '';
-    else if (value.type === 'identifier') type = 'name';
-    else if (T.fns.includes(value.type)) type = 'fn';
-    else type = value.type;
+    const valueType = value.type;
+    // the walk meets a pair before the object it holds, so the object's keys find their holder here
+    if (valueType === 'object') around.holders.set(value.id, keyText);
+    if (T.calls.includes(valueType)) type = calleeOf(value.childForFieldName('function'), T)?.name ?? '';
+    else if (valueType === 'identifier') type = 'name';
+    else if (T.fns.includes(valueType)) type = 'fn';
+    else type = valueType;
   }
   const home = around.homes.get(n.id);
   if (!name || home === undefined) return null;
