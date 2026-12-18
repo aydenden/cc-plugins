@@ -5,7 +5,9 @@ import { fileURLToPath } from 'node:url';
 
 import { extractFacts } from '../lib/facts.mjs';
 import { openGrammars } from '../lib/grammars.mjs';
-import { idleInjectionPatterns, patternRoot } from '../lib/syntax.mjs';
+import { packOf } from '../lib/packs.mjs';
+import { pointTypes } from '../lib/points.mjs';
+import { idleInjectionPatterns, patternRoot, walkTree } from '../lib/syntax.mjs';
 
 const installed = fileURLToPath(new URL('../../node_modules', import.meta.url));
 const needsInstall = fs.existsSync(`${installed}/web-tree-sitter`) ? {} : { skip: 'run `npm ci --ignore-scripts` in plugins/code-map first' };
@@ -43,6 +45,25 @@ test('a query pattern names its root node type unless the root is a wildcard, a 
   assert.equal(patternRoot('[(a) (b)] @injection.content'), null);
   assert.equal(patternRoot('"import" @injection.content'), null);
   assert.equal(patternRoot('(MISSING identifier) @x'), null);
+});
+
+test('a walk for the graph skips plain names unless the language narrows imports by them', needsInstall, async () => {
+  const grammars = await openGrammars(installed);
+  const typesIn = async (grammar, text, pack, opts) => {
+    const tree = await grammars.parse(grammar, text);
+    const { types } = walkTree(tree.rootNode, pack, pointTypes(grammar), opts);
+    tree.delete();
+    return new Set(types);
+  };
+  const ts = 'const a = b(c);\nconst d = { e };\n';
+  const forGraph = await typesIn('typescript', ts, packOf('js'), { forGraph: true });
+  assert.ok(!forGraph.has('identifier'));
+  // a name the point reader looks at stays in the walk
+  assert.ok(forGraph.has('shorthand_property_identifier'));
+  assert.ok(forGraph.has('call_expression'));
+  assert.ok((await typesIn('typescript', ts, packOf('js'))).has('identifier'));
+  const cs = 'class A { B b = new C(); }\n';
+  assert.ok((await typesIn('c_sharp', cs, packOf('cs'), { forGraph: true })).has('identifier'));
 });
 
 test('without grammars every language is read by regex', async () => {

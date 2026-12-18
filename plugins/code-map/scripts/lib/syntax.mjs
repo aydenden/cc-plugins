@@ -448,9 +448,8 @@ function typesOf(language, narrow) {
       if (name) (language.nodeTypeIsNamed(id) ? named : anonymous).add(name);
     }
     const wanted = [...named].filter((t) => kindOf(t) & READ || ROLE_TYPES.has(t) || (narrow && NOT_HEAD.has(t)));
-    // per array of extra types walkTree() is asked for, the type list it walks
-    const unions = new Map();
-    tables.set(language, { wanted: TypeList.of(wanted), twins: new Set(wanted.filter((t) => anonymous.has(t))), unions });
+    // per array of extra types walkTree() is asked for, the type list it walks, with and without plain names
+    tables.set(language, { wanted: TypeList.of(wanted), twins: new Set(wanted.filter((t) => anonymous.has(t))), unions: [new Map(), new Map()] });
   }
   return tables.get(language);
 }
@@ -462,12 +461,21 @@ function typesOf(language, narrow) {
  * @param {import('web-tree-sitter').Node} root
  * @param {{resolve?: object}} [pack] the language pack of the file, as readSyntax() is given it
  * @param {string[]} [extra] node types the other reader wants; the same array for every call of one reader
+ * @param {{forGraph?: boolean}} [opts] forGraph: the walk feeds facts without `refs` (graph.mjs
+ *   readsRefs), so plain names, the most common nodes, are not walked unless `extra` asks for them
  * @returns {{nodes: import('web-tree-sitter').Node[], types: string[]}}
  */
-export function walkTree(root, pack = {}, extra = []) {
-  const { wanted, unions } = typesOf(root.tree.language, pack.resolve?.narrow === 'types');
-  if (!unions.has(extra)) unions.set(extra, extra.length ? TypeList.of([...new Set([...wanted, ...extra])]) : wanted);
-  const nodes = root.descendantsOfType(unions.get(extra));
+export function walkTree(root, pack = {}, extra = [], { forGraph = false } = {}) {
+  const narrow = pack.resolve?.narrow === 'types';
+  const { wanted, unions } = typesOf(root.tree.language, narrow);
+  // a language that narrows imports by type names reads every name, for the graph too
+  const bare = forGraph && !narrow;
+  const lists = unions[bare ? 1 : 0];
+  if (!lists.has(extra)) {
+    const base = bare ? wanted.filter((t) => kindOf(t) !== K.REF) : wanted;
+    lists.set(extra, extra.length || bare ? TypeList.of([...new Set([...base, ...extra])]) : wanted);
+  }
+  const nodes = root.descendantsOfType(lists.get(extra));
   return { nodes, types: nodes.map((n) => n.type) };
 }
 
