@@ -318,13 +318,26 @@ function workspaceFile(ctx, pkg, sub) {
   return null;
 }
 
+// the scope of every folder asked about, per scope list: a monorepo has many, and every bare
+// specifier of every file asks
+const scopesByDir = new WeakMap();
+
+/** The nearest config scope above a file, worked out once per folder. */
+function aliasScopeOf(ctx, from) {
+  const scopes = ctx.aliases ?? [];
+  if (!scopesByDir.has(scopes)) scopesByDir.set(scopes, new Map());
+  const memo = scopesByDir.get(scopes);
+  const dir = `${path.posix.dirname(from)}/`;
+  if (!memo.has(dir)) memo.set(dir, scopes.find((s) => s.dir === '' || dir.startsWith(`${s.dir}/`)));
+  return memo.get(dir);
+}
+
 /**
  * The repo file a path alias names, under the nearest config scope above the file. An alias that
  * finds no file falls through, as TypeScript falls back to node_modules.
  */
 function aliasFile(ctx, from, spec) {
-  const scope = (ctx.aliases ?? []).find((s) => s.dir === '' || from.startsWith(`${s.dir}/`));
-  for (const r of scope?.rules ?? []) {
+  for (const r of aliasScopeOf(ctx, from)?.rules ?? []) {
     const fits = r.star
       ? spec.startsWith(r.pre) && spec.endsWith(r.post) && spec.length >= r.pre.length + r.post.length
       : spec === r.pre;
@@ -886,6 +899,14 @@ function barrelsOf(facts, filesOf) {
     }
     return [...out];
   });
+  // a barrel's exports by name and the files its `export *` lines reach, read once per barrel:
+  // every name asked of it would otherwise scan all its exports again
+  const shapeOf = memo((file) => {
+    const f = byPath.get(file);
+    const byName = Map.groupBy(f.exports, (e) => e.name);
+    const stars = (byName.get('*') ?? []).filter((e) => e.from).flatMap((e) => resolved(file, e.from));
+    return { byName, stars };
+  });
   // the files defining `name` as `file` exports it; [] when the facts cannot tell
   const origin = memo((file, name) => originFrom(file, name, new Set()));
   const originFrom = (file, name, seen) => {
@@ -893,15 +914,23 @@ function barrelsOf(facts, filesOf) {
     if (seen.has(key)) return [];
     seen.add(key);
     if (!files.has(file)) return [file];
-    const f = byPath.get(file);
-    const named = f.exports.filter((e) => e.name === name);
+    const { byName, stars } = shapeOf(file);
+    const named = byName.get(name) ?? [];
     if (named.some((e) => !e.from)) return [file];
     if (named.length) {
       return named.flatMap((e) => resolved(file, e.from).flatMap((t) => (e.orig === '*' ? [t] : originFrom(t, e.orig ?? name, seen))));
     }
-    const stars = f.exports.filter((e) => e.name === '*' && e.from).flatMap((e) => resolved(file, e.from));
     return stars.filter((t) => byPath.has(t) && (files.has(t) || namesOf(t).has(name))).flatMap((t) => originFrom(t, name, seen));
   };
+
+  // per importing file, the names it binds by each file their specifier reaches: asked once per edge
+  const boundTo = memo((from) => {
+    const out = new Map();
+    for (const [name, spec] of Object.entries(byPath.get(from)?.binds ?? {})) {
+      for (const t of new Set(resolved(from, spec))) (out.get(t) ?? out.set(t, []).get(t)).push(name);
+    }
+    return out;
+  });
 
   return {
     files,
@@ -909,8 +938,7 @@ function barrelsOf(facts, filesOf) {
     /** The files the names `from` imports through `barrel` come from; null when that is all of them. */
     via(from, barrel) {
       if (!files.has(barrel)) return null;
-      const u = byPath.get(from);
-      const names = Object.entries(u?.binds ?? {}).filter(([, spec]) => resolved(from, spec).includes(barrel)).map(([n]) => n);
+      const names = boundTo(from).get(barrel) ?? [];
       // an import that binds no name — a side effect, or a name the facts cannot follow — may use anything
       const found = names.map((n) => origin(barrel, n));
       if (!names.length || found.some((r) => !r.length)) return null;
