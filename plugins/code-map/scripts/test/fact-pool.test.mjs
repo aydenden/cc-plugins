@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { extractInParallel } from '../lib/fact-pool.mjs';
+import { extractInParallel, openPool } from '../lib/fact-pool.mjs';
 import { extractFacts } from '../lib/facts.mjs';
 import { openGrammars } from '../lib/grammars.mjs';
 
@@ -29,5 +31,40 @@ test('facts read across worker threads equal those read in one thread, in the sa
 });
 
 test('with nothing to parse no parser runtime is started', async () => {
-  assert.deepEqual(await extractInParallel([], { nodeModules: 'nowhere' }), { facts: [], extractors: {}, parser: false, workers: 0 });
+  assert.deepEqual(await extractInParallel([], { nodeModules: 'nowhere' }), { facts: [], extractors: {}, parser: false, workers: 0, read: 0 });
+});
+
+/** The sources written to a folder, each given by its file instead of its text. */
+function onDisk(t, list) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-pool-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return list.map((s, i) => {
+    const file = path.join(dir, `${i}.src`);
+    fs.writeFileSync(file, s.text);
+    return { path: s.path, file };
+  });
+}
+
+for (const threads of [1, 3]) {
+  test(`sources given by file are read by the thread that extracts them (${threads} thread(s))`, needsInstall, async (t) => {
+    const expected = await extractFacts(sources, { grammars: await openGrammars(installed) });
+    const got = await extractInParallel(onDisk(t, sources), { threads, batch: 1 });
+    assert.deepEqual({ facts: got.facts, extractors: got.extractors }, expected);
+    assert.equal(got.read, sources.length);
+  });
+}
+
+test('a file over the size limit is neither read nor extracted', needsInstall, async (t) => {
+  const big = { path: 'src/big.ts', text: `export const x = '${'x'.repeat(200)}';\n` };
+  const given = onDisk(t, [sources[1], big]);
+  const { facts, read } = await extractInParallel(given, { threads: 1, maxBytes: sources[1].text.length });
+  assert.deepEqual(facts.map((f) => f.path), ['web/src/Button.tsx']);
+  assert.equal(read, 1);
+});
+
+test('a pool opened ahead extracts as a one-off run does, and closes unused', needsInstall, async () => {
+  const expected = await extractInParallel(sources, { threads: 3, batch: 1 });
+  const pool = openPool(3);
+  assert.deepEqual(await pool.extract(sources, { batch: 1 }), expected);
+  await openPool(2).close();
 });

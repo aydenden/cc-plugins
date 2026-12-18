@@ -21,7 +21,7 @@ import { fromChannels } from './lib/channels.mjs';
 import { ghChanges, gitChanges, summarize, worktreeFiles } from './lib/changes.mjs';
 import { emit, provenanceLine } from './lib/emit.mjs';
 import { blobOid, mergeFacts, planFacts } from './lib/fact-cache.mjs';
-import { extractInParallel } from './lib/fact-pool.mjs';
+import { extractInParallel, openPool, threadsFor } from './lib/fact-pool.mjs';
 import { extractFacts } from './lib/facts.mjs';
 import { fileFocus, hubs, pathBetween, symbolFocus, textSymbolFocus } from './lib/focus.mjs';
 import { buildGraph, isManifest, langOf, makeContext } from './lib/graph.mjs';
@@ -301,7 +301,27 @@ function extractorSalt() {
  * @param {string} salt names the extractor build, from extractorSalt()
  * @returns {Promise<{facts: object[], extractors: Record<string, string>, stats: {parsed: number, reused: number}, work: Work}>}
  */
-async function extractWithCache(root, files, known, cache, salt) {
+async function extractWithCache(root, files, known, cache, salt, pool = null) {
+  try {
+    return await extractWith(root, files, known, cache, salt, pool);
+  } finally {
+    // a pool opened ahead and left unused, or a run that failed: its workers would keep the process alive
+    await pool?.close();
+  }
+}
+
+/**
+ * Workers started while the files are listed and hashed, when every file is sure to be parsed —
+ * no facts are cached — and there are enough of them to share.
+ * @returns {ReturnType<typeof openPool>|null}
+ */
+function earlyPool(files, cache) {
+  if (fs.existsSync(path.join(cache.dir, 'facts.json'))) return null;
+  const threads = threadsFor(files.filter((f) => langOf(f)).length);
+  return threads > 1 ? openPool(threads) : null;
+}
+
+async function extractWith(root, files, known, cache, salt, pool) {
   const small = (f) => fs.statSync(path.join(root, f)).size <= MAX_FILE_BYTES;
   const bytes = new Map();
   const read = (f) => {
@@ -322,10 +342,12 @@ async function extractWithCache(root, files, known, cache, salt) {
   const prev = readJson(factsFile);
   // a reused file had the same blob when it was parsed, so its size was checked then
   const { reused, toParse } = planFacts(keyed, prev, salt);
-  const sources = toParse
-    .filter((f) => bytes.has(f) || small(f))
-    .map((f) => ({ path: f, text: read(f).toString('utf8') }));
-  const { facts: parsed, parser, workers } = await extractInParallel(sources);
+  // a file read already for its blob id goes as text; the rest are read, and the oversized ones
+  // skipped, by the thread that parses them
+  const sources = toParse.map((f) => (bytes.has(f) ? { path: f, text: read(f).toString('utf8') } : { path: f, file: path.join(root, f) }));
+  const opts = { maxBytes: MAX_FILE_BYTES };
+  const done = pool && sources.length ? await pool.extract(sources, opts) : await extractInParallel(sources, opts);
+  const { facts: parsed, parser, workers } = done;
   const merged = mergeFacts(keyed, reused, parsed, salt);
   const unchanged = !parsed.length && prev?.salt === salt && Object.keys(prev.entries).length === merged.facts.length;
   // written before the graph is built, so nothing the graph adds to a fact is cached with it
@@ -333,8 +355,8 @@ async function extractWithCache(root, files, known, cache, salt) {
   return {
     facts: merged.facts,
     extractors: merged.extractors,
-    stats: { parsed: sources.length, reused: reused.size },
-    work: { read: bytes.size, parsed: sources.length, parser, workers },
+    stats: { parsed: parsed.length, reused: reused.size },
+    work: { read: bytes.size + done.read, parsed: parsed.length, parser, workers },
   };
 }
 
@@ -427,8 +449,9 @@ async function extract(repoDir, given) {
   if (prev && stamp && !stamp.dirty && prev.stamp?.head === stamp.head && !prev.stamp?.dirty && prev.salt === salt && sameEnv(prev.env, env)) reused = true;
   else {
     const { files, oids } = listFiles(root, stamp);
+    const pool = earlyPool(files, cache);
     const manifests = Object.fromEntries(files.filter(isManifest).map((f) => [f, fs.readFileSync(path.join(root, f), 'utf8')]));
-    const { stats, work: done, ...facts } = await extractWithCache(root, files, oids, cache, salt);
+    const { stats, work: done, ...facts } = await extractWithCache(root, files, oids, cache, salt, pool);
     factCache = stats;
     work = done;
     const g = buildGraph(facts, makeContext(files, manifests), { env });

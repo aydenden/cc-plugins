@@ -4,9 +4,11 @@
  * Parsing is CPU-bound wasm, so a thread per core shortens it, but each worker pays its own start
  * and grammar loading; small inputs therefore stay on the calling thread. Sources go out in
  * batches to whichever worker is idle and come back in input order, so the result equals one
- * extractFacts() call over the same list.
+ * extractFacts() call over the same list. A source may be given by its file: the thread that
+ * extracts it reads it, so reading is spread over the workers and overlaps parsing.
  */
 
+import fs from 'node:fs';
 import os from 'node:os';
 import { Worker } from 'node:worker_threads';
 import { fileURLToPath } from 'node:url';
@@ -21,51 +23,129 @@ const FILES_PER_WORKER = 100;
 const PLUGIN_NODE_MODULES = fileURLToPath(new URL('../../node_modules', import.meta.url));
 
 /**
- * Extract facts, in parallel when the input is large enough to repay starting workers.
- * @param {Array<{path: string, text: string}>} sources
- * @param {{threads?: number, batch?: number, nodeModules?: string}} [opts]
- *   threads: workers at most (1 keeps everything on this thread); batch: sources per message
- * @returns {Promise<{facts: import('./facts.mjs').Fact[], extractors: Record<string, string>, parser: boolean, workers: number}>}
- *   parser: whether a parser runtime was started, here or in a worker; workers: how many were started
+ * @typedef {{path: string, text: string}|{path: string, file: string}} Source a file's text, or the
+ *   absolute file to read it from
  */
-export async function extractInParallel(sources, {
-  threads = Math.min(os.availableParallelism() - 1, Math.ceil(sources.length / FILES_PER_WORKER)),
-  batch = 32,
-  nodeModules = PLUGIN_NODE_MODULES,
-} = {}) {
-  // starting the parser runtime costs more than an extract that reuses every fact
-  if (!sources.length) return { facts: [], extractors: {}, parser: false, workers: 0 };
-  const batches = [];
-  for (let i = 0; i < sources.length; i += batch) batches.push(sources.slice(i, i + batch));
-  const count = Math.min(threads, batches.length);
-  if (count <= 1) return { ...await extractFacts(sources, { grammars: await openGrammars(nodeModules) }), parser: true, workers: 0 };
 
-  const results = new Array(batches.length);
-  let next = 0;
+/**
+ * How many workers a run over this many sources repays.
+ * @param {number} count
+ * @returns {number} 1 or less keeps the run on the calling thread
+ */
+export function threadsFor(count) {
+  return Math.min(os.availableParallelism() - 1, Math.ceil(count / FILES_PER_WORKER));
+}
+
+/**
+ * The sources with their text: one given by file is read here, unless it is over `maxBytes`, in
+ * which case it is dropped unread.
+ * @param {Source[]} list
+ * @param {number} [maxBytes]
+ * @returns {{sources: Array<{path: string, text: string}>, read: number}} read: files read from disk
+ */
+export function loadSources(list, maxBytes = Infinity) {
+  const sources = [];
+  let read = 0;
+  for (const s of list) {
+    if (!('file' in s)) {
+      sources.push(s);
+      continue;
+    }
+    if (fs.statSync(s.file).size > maxBytes) continue;
+    sources.push({ path: s.path, text: fs.readFileSync(s.file, 'utf8') });
+    read++;
+  }
+  return { sources, read };
+}
+
+/**
+ * Workers started ahead of the run that uses them, so their start and grammar loading overlap the
+ * work that decides what to parse. `extract` may be called once; it closes the pool when done.
+ * @param {number} threads
+ * @param {{nodeModules?: string}} [opts]
+ * @returns {{extract: (sources: Source[], opts?: {batch?: number, maxBytes?: number}) => Promise<PoolResult>, close: () => Promise<void>}}
+ *
+ * @typedef {{facts: import('./facts.mjs').Fact[], extractors: Record<string, string>, parser: boolean, workers: number, read: number}} PoolResult
+ *   parser: whether a parser runtime was started, here or in a worker; workers: how many were
+ *   started; read: source files read from disk
+ */
+export function openPool(threads, { nodeModules = PLUGIN_NODE_MODULES } = {}) {
   let failed = null;
-  const runWorker = () => new Promise((resolve) => {
-    const w = new Worker(WORKER, { workerData: { nodeModules } });
-    const send = () => {
-      if (failed || next >= batches.length) return w.postMessage(null);
-      const id = next++;
-      w.postMessage({ id, sources: batches[id] });
-    };
-    w.on('message', ({ id, facts, error }) => {
-      if (error) failed ??= new Error(`fact worker failed: ${error}`);
-      else results[id] = facts;
-      send();
-    });
+  const workers = Array.from({ length: threads }, () => new Worker(WORKER, { workerData: { nodeModules } }));
+  const exited = workers.map((w) => new Promise((resolve) => {
     w.on('error', (err) => { failed ??= err; });
     w.on('exit', (code) => {
       if (code !== 0) failed ??= new Error(`fact worker exited (${code})`);
       resolve();
     });
-    send();
-  });
-  await Promise.all(Array.from({ length: count }, runWorker));
-  if (failed) throw failed;
-  const lost = results.findIndex((r) => r === undefined);
-  if (lost >= 0) throw new Error(`fact workers left batch ${lost} unread`);
-  const facts = results.flat();
-  return { facts, extractors: extractorsOf(facts), parser: true, workers: count };
+  }));
+  // closing the port ends a worker by itself; terminate() from outside can abort Node on Windows
+  const close = async () => {
+    for (const w of workers) w.postMessage(null);
+    await Promise.all(exited);
+  };
+
+  async function extract(sources, { batch = 32, maxBytes = Infinity } = {}) {
+    const batches = [];
+    for (let i = 0; i < sources.length; i += batch) batches.push(sources.slice(i, i + batch));
+    const results = new Array(batches.length);
+    let read = 0;
+    let next = 0;
+    const drain = (w, i) => new Promise((resolve) => {
+      const send = () => {
+        if (failed || next >= batches.length) {
+          w.off('message', onMessage);
+          return resolve();
+        }
+        const id = next++;
+        w.postMessage({ id, sources: batches[id], maxBytes });
+      };
+      const onMessage = ({ id, facts, read: n, error }) => {
+        if (error) failed ??= new Error(`fact worker failed: ${error}`);
+        else {
+          results[id] = facts;
+          read += n;
+        }
+        send();
+      };
+      w.on('message', onMessage);
+      // a worker that dies mid-batch answers no more
+      exited[i].then(resolve);
+      send();
+    });
+    await Promise.all(workers.map(drain));
+    await close();
+    if (failed) throw failed;
+    const lost = results.findIndex((r) => r === undefined);
+    if (lost >= 0) throw new Error(`fact workers left batch ${lost} unread`);
+    const facts = results.flat();
+    return { facts, extractors: extractorsOf(facts), parser: true, workers: threads, read };
+  }
+
+  return { extract, close };
+}
+
+/**
+ * Extract facts, in parallel when the input is large enough to repay starting workers.
+ * @param {Source[]} sources
+ * @param {{threads?: number, batch?: number, nodeModules?: string, maxBytes?: number}} [opts]
+ *   threads: workers at most (1 keeps everything on this thread); batch: sources per message;
+ *   maxBytes: a source given by file and larger than this is skipped
+ * @returns {Promise<PoolResult>}
+ */
+export async function extractInParallel(sources, {
+  threads = threadsFor(sources.length),
+  batch = 32,
+  nodeModules = PLUGIN_NODE_MODULES,
+  maxBytes = Infinity,
+} = {}) {
+  // starting the parser runtime costs more than an extract that reuses every fact
+  if (!sources.length) return { facts: [], extractors: {}, parser: false, workers: 0, read: 0 };
+  const count = Math.min(threads, Math.ceil(sources.length / batch));
+  if (count <= 1) {
+    const { sources: loaded, read } = loadSources(sources, maxBytes);
+    if (!loaded.length) return { facts: [], extractors: {}, parser: false, workers: 0, read };
+    return { ...await extractFacts(loaded, { grammars: await openGrammars(nodeModules) }), parser: true, workers: 0, read };
+  }
+  return openPool(count, { nodeModules }).extract(sources, { batch, maxBytes });
 }
