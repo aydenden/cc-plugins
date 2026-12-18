@@ -94,9 +94,11 @@ const stripComments = (text) => text.split(/\r?\n/).filter((l) => !l.startsWith(
 
 // --- git 훅 모드 ---
 
-function gitHook(findings, ctx, title) {
+function gitHook(findings, ctx, what) {
+  const blocked = findings.some((f) => f.severity === 'block');
+  const title = blocked ? `${what} 를 막았다` : `${what} 경고 — 막지는 않았다`;
   if (findings.length) process.stderr.write(`${report(ctx, findings, title)}\n`);
-  return findings.some((f) => f.severity === 'block') ? 1 : 0;
+  return blocked ? 1 : 0;
 }
 
 function prePush(root, remote, stdin) {
@@ -107,7 +109,7 @@ function prePush(root, remote, stdin) {
     const range = remoteSha && !ZERO.test(remoteSha) ? [`${remoteSha}..${localSha}`] : [localSha, '--not', `--remotes=${remote}`];
     return rangeFindings(ctx, root, range);
   });
-  return gitHook(findings, ctx, 'push 를 막았다');
+  return gitHook(findings, ctx, 'push');
 }
 
 // --- Claude Code 훅 모드 ---
@@ -183,12 +185,12 @@ function main([mode, arg]) {
   }
   if (mode === 'pre-commit') {
     const ctx = context(root);
-    return gitHook(pendingCommitFindings(ctx, root), ctx, '커밋을 막았다');
+    return gitHook(pendingCommitFindings(ctx, root), ctx, '커밋');
   }
   if (mode === 'commit-msg') {
     const ctx = context(root);
     const text = stripComments(fs.readFileSync(path.resolve(arg), 'utf8'));
-    return gitHook(inspect(ctx, '커밋 메시지', text), ctx, '커밋 메시지를 막았다');
+    return gitHook(inspect(ctx, '커밋 메시지', text), ctx, '커밋 메시지');
   }
   if (mode === 'pre-push') return prePush(root, arg || 'origin', readStdin());
 

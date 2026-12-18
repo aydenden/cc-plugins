@@ -65,6 +65,16 @@ test('pre-commit 은 깨끗한 변경을 통과시킨다', () => {
   assert.equal(r.status, 0, r.stderr);
 });
 
+test('경고만 있으면 커밋을 통과시키고 막았다고 말하지 않는다', () => {
+  const s = sandbox();
+  fs.writeFileSync(path.join(s.repo, 'b.txt'), 'see PROJ-1234\n');
+  s.git(s.repo, 'add', 'b.txt');
+  const r = s.run(['pre-commit']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /PROJ-1234/);
+  assert.doesNotMatch(r.stderr, /막았다/);
+});
+
 test('🚨 pre-commit 은 회사 신원으로 하는 커밋을 막는다', () => {
   const s = sandbox();
   s.git(s.repo, 'config', 'user.email', WORK);
