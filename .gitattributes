@@ -1,0 +1,2 @@
+# sh 훅은 CRLF 로 체크아웃되면 셔뱅·명령 끝의 \r 때문에 실행되지 않는다
+.githooks/* text eol=lf

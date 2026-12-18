@@ -1,0 +1,11 @@
+{
+  "allowedIdentities": ["lucky72nyh@gmail.com", "lucky7_nyh@naver.com"],
+  "allowedCommitters": ["noreply@github.com"],
+  "genericSegments": [
+    "app", "api", "backup", "beads", "claude", "com", "common", "core", "dev", "docs", "editor",
+    "evidence", "example", "lib", "local", "main", "net", "new", "old", "org", "plugin", "plugins",
+    "repo", "runtime", "scratch", "script", "scripts", "src", "stage", "temp", "test", "tests", "tmp",
+    "tool", "tools", "web", "work", "worktree", "worktrees"
+  ],
+  "ignoredTicketPrefixes": ["CVE", "ECMA", "ES", "HTTP", "ISO", "PEP", "RFC", "SHA", "TLS", "UTF"]
+}

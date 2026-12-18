@@ -63,6 +63,24 @@ plugin listed in its `MANIFEST`, and a test fails when a copy differs. Edit the 
 run the sync, commit both. Symlinks are the documented alternative and are not used:
 git on Windows may check one out as a text file.
 
+`shared/leak-guard/` is repo tooling, not plugin code; it is in no `MANIFEST`.
+
+## Nothing from the day job
+
+This repository is public and personal. Work-side identifiers — employer and product
+names, work repo or folder names, ticket IDs, internal hosts, the work email — stay out
+of code, fixtures, and commit messages. A value captured from a real run goes in under a
+plainly made-up name (`wumpus`, `glorp`) — not a short or real-sounding word, which may
+collide with a term from those projects.
+
+`shared/leak-guard/` enforces this at commit and push: the Claude Code hook in
+`.claude/settings.json` applies on its own; git hooks need `git config core.hooksPath
+.githooks` once per clone. It holds no word list. The names are derived at run time
+from this machine (sibling folders that commit under a non-personal identity, the
+global git email, `.git/info/leak-words`), so never write the real names into this
+repo, its tests, or this file. `node shared/leak-guard/leak-guard.mjs explain` shows
+what it derived; personal identities live in `shared/leak-guard/policy.json`.
+
 ## Adding a plugin
 
 `/plugin-dev:create-plugin` scaffolds and validates; `skill-creator` writes skills.

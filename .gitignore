@@ -1,6 +1,6 @@
-# Claude Code
-.claude/
-**/.claude/
+# Claude Code — 저장소가 공유하는 것은 프로젝트 훅 설정(leak-guard) 하나뿐이다
+**/.claude/*
+!/.claude/settings.json
 
 # OS
 .DS_Store

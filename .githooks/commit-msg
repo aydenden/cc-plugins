@@ -1,0 +1,3 @@
+#!/bin/sh
+# 공개 저장소에 직장 쪽 식별자가 들어가는지 본다. 켜기: git config core.hooksPath .githooks
+exec node "$(git rev-parse --show-toplevel)/shared/leak-guard/leak-guard.mjs" commit-msg "$1"
