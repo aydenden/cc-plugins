@@ -245,18 +245,27 @@ const candidates = (gate, who) => {
   return rows.length ? rows : false;
 };
 
-function callSite(c, T, consts, gate, around) {
-  // a wrapper around a call: that call is read where it is written
+/** What a call calls and its argument list; null for a wrapper around a call, read where that call is written. */
+function callOf(c, T) {
   if (T.wrapsCalls && c.namedChildren[0]?.type === 'call_expression') return null;
-  const { who, list } = T.call(c, T);
-  if (who) around.callees.add(callee(who));
+  return T.call(c, T);
+}
+
+function callSite(c, T, consts, gate, around) {
+  const got = around.called.get(c.id);
+  const who = got?.who;
   const rows = who && candidates(gate, who);
   if (rows === false || !who) return null;
   // after the gate: the parent is costly to reach, and most calls are turned away above
   if (c.parent?.type === 'decorator') return null; // read as the annotation it is
   let args;
-  // a tagged template, gql`…`: the template is the one argument
-  const read = () => (args ??= T.strings.includes(list?.type) ? { args: [argOfNode(list, T, consts)], named: {} } : argsOf(list, T, consts));
+  const read = () => {
+    if (args) return args;
+    const { list } = got;
+    // a tagged template, gql`…`: the template is the one argument
+    args = T.strings.includes(list?.type) ? { args: [argOfNode(list, T, consts)], named: {} } : argsOf(list, T, consts);
+    return args;
+  };
   let as;
   let cls;
   // the arguments, the binding and the class around are read only when a row asks: a row that
@@ -303,6 +312,8 @@ function aroundOf(readsCalls) {
   const asked = new Map();
   return {
     calls: new Map(),
+    // per call node id, what it calls (callOf), read for every call before any site
+    called: new Map(),
     // a JS key's object and the pair key that object is the value of, filled in by the walk:
     // asking a node for its parent costs far more than this
     homes: new Map(),
@@ -358,9 +369,9 @@ function memberSite(m, T, consts) {
 
 // --- Family hooks ---
 
-/** A call naming its callee in a `function` field and its arguments in `arguments`. */
+/** A call naming its callee in a `function` field and its arguments in `arguments`, looked up when read. */
 function fieldCall(c, T) {
-  return { who: calleeOf(c.childForFieldName('function'), T), list: c.childForFieldName('arguments') };
+  return { who: calleeOf(c.childForFieldName('function'), T), get list() { return c.childForFieldName('arguments'); } };
 }
 
 function javaCall(c) {
@@ -548,17 +559,27 @@ function planOf(family) {
     const T = ADAPTERS[family];
     const rows = ROWS.filter((r) => r.langs.includes(family));
     const kinds = new Set(rows.map((r) => r.match.site));
-    const gates = gatesOf(family, rows);
     const readers = [['call', T.calls, callSite], ['ann', T.anns, annSite], ['member', T.members, memberSite], ['var', T.vars, varSite], ['key', T.keys, keySite]]
       .filter(([kind, types]) => kinds.has(kind) && types?.length);
     const byType = new Map();
     readers.forEach(([kind, types, fn], rank) => {
-      for (const t of types) (byType.get(t) ?? byType.set(t, []).get(t)).push({ rank, fn, gate: gates.get(kind) });
+      for (const t of types) (byType.get(t) ?? byType.set(t, []).get(t)).push({ rank, fn, kind });
     });
     // the declarators naming constants, and the objects a key's home is read from
     const keys = readers.some(([kind]) => kind === 'key');
     const types = [...new Set([...byType.keys(), 'variable_declarator', ...(keys ? ['object'] : [])])];
-    plans.set(family, { T, rows, kinds, readers, byType, keys, types });
+    // rows taking a receiver another rule bound; such a rule made only of call rows binds nothing in
+    // a file none of whose calls its callees name
+    const fromRows = rows.filter((r) => r.match.from);
+    const binders = new Map([...new Set(fromRows.flatMap((r) => r.match.from))].map((rule) => {
+      const rs = rows.filter((r) => r.rule === rule);
+      const limited = rs.length && rs.every((r) => r.match.site === 'call' && r.match.callee);
+      return [rule, limited ? new RegExp(rs.map((r) => `(?:${r.match.callee})`).join('|')) : null];
+    }));
+    plans.set(family, {
+      family, T, rows, kinds, readers, byType, keys, types, fromRows, binders,
+      gates: gatesOf(family, rows), callTypes: new Set(kinds.has('call') ? T.calls : []),
+    });
   }
   return plans.get(family);
 }
@@ -579,9 +600,18 @@ export function pointTypes(grammar) {
  *   types; it may hold types of no interest here
  */
 function sitesOf(root, plan, { nodes, types }) {
-  const { T, kinds, readers, byType, keys } = plan;
+  const { T, kinds, readers, byType, keys, callTypes } = plan;
   const consts = constsOf(nodes.filter((_, i) => types[i] === 'variable_declarator'), T);
   const around = aroundOf(kinds.has('call'));
+  // every call first: which callees the file names decides which rows can take any site
+  for (let at = 0; at < nodes.length; at++) {
+    if (!callTypes.has(types[at])) continue;
+    const got = callOf(nodes[at], T);
+    if (!got) continue;
+    around.called.set(nodes[at].id, got);
+    if (got.who) around.callees.add(callee(got.who));
+  }
+  const gates = gatesFor(plan, around.callees);
   const found = [];
   for (let at = 0; at < nodes.length; at++) {
     const n = nodes[at];
@@ -590,8 +620,8 @@ function sitesOf(root, plan, { nodes, types }) {
     if (keys && t === 'object') for (const c of n.namedChildren) around.homes.set(c.id, n.id);
     const read = byType.get(t);
     if (!read) continue;
-    for (const { rank, fn, gate } of read) {
-      const s = fn(n, T, consts, gate, around);
+    for (const { rank, fn, kind } of read) {
+      const s = fn(n, T, consts, gates.get(kind), around);
       if (s) found.push({ s, rank, at });
     }
   }
@@ -859,16 +889,34 @@ export function pointKinds(grammar) {
   return family ? [...new Set(ROWS.filter((r) => r.langs.includes(family)).map((r) => r.kind))] : [];
 }
 
+/**
+ * A file's gates: the family's, less the rows taking a receiver that no rule could have bound in
+ * a file naming these callees — they would never match, and one of them may let every call through.
+ * @param {Set<string>} callees every callee the file's calls name
+ */
+function gatesFor(plan, callees) {
+  const unbound = (rule) => {
+    const binder = plan.binders.get(rule);
+    if (!binder) return false;
+    for (const c of callees) if (binder.test(c)) return false;
+    return true;
+  };
+  const dead = plan.fromRows.filter((r) => r.match.from.every(unbound));
+  if (!dead.length) return plan.gates;
+  return gatesOf(`${plan.family}\0${dead.map((r) => r.rule).join('\0')}`, plan.rows.filter((r) => !dead.includes(r)));
+}
+
 const gates = new Map();
 
 /**
  * Per site kind, a test of the fields a site has before its arguments are read — callee, and for
  * a key its value's type and the object it sits in: the rows of the kind that could take it, in
  * row order. A kind with a row that tests nothing of these has no gate.
+ * @param {string} key names the rows, which are kept for it
  * @returns {Map<string, (s: {name: string, recv: string, type?: string, cls?: string}) => object[]>}
  */
-function gatesOf(family, rows) {
-  if (!gates.has(family)) {
+function gatesOf(key, rows) {
+  if (!gates.has(key)) {
     const tests = new Map();
     for (const [site, rs] of Map.groupBy(rows, (r) => r.match.site)) {
       if (rs.some((r) => !r.match.callee && !r.match.type && !r.match.within)) continue;
@@ -886,9 +934,9 @@ function gatesOf(family, rows) {
           && (!c.type || !('type' in s) || c.type.test(s.type ?? '')) && (!c.within || !('cls' in s) || c.within.test(s.cls ?? ''))).map((c) => c.row);
       });
     }
-    gates.set(family, tests);
+    gates.set(key, tests);
   }
-  return gates.get(family);
+  return gates.get(key);
 }
 
 /**

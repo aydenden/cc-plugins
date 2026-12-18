@@ -353,6 +353,14 @@ test('Connect: a client made for a service is a prefix named by the service, eac
   ]);
 });
 
+test('Connect: a method called above the line that makes its client is still a call under it; with no client made, none is', needsInstall, async () => {
+  assert.deepEqual(brief(await pointsOf('web/eliza.ts', [
+    'export const say = () => client.say({ sentence: "hi" });',
+    'const client = createClient(ElizaService, transport);',
+  ])), ['rpc call say base=client @1', 'rpc prefix ElizaService id=client @2']);
+  assert.deepEqual(await pointsOf('web/plain.ts', ['client.say({ sentence: "hi" });']), undefined);
+});
+
 test('GraphQL: an operation is keyed by its type and first root field; a resolver map or a resolver decorator serves that key', needsInstall, async () => {
   assert.deepEqual(brief(await pointsOf('web/q.ts', [
     'const GET_USER = gql`',
