@@ -6,9 +6,17 @@
  * so each rule's path is a shortest counterexample — the same guarantee TLC and FizzBee's BFS give.
  * The search goes past a broken state, so one run reports every rule.
  *
- * Model shape — machine.mjs builds it from a statechart (references/states-model.md):
- *   { init: State|State[], actions: {name: (s) => State|State[]|null}, invariants?: {name: (s) => boolean},
- *     terminal?: (s) => boolean, view?: {title?, state?(s), step?(action, from, to)}, maxStates?, checkDeadlock? }
+ * Model shape — machine.mjs builds it from one statechart, channels.mjs from several that message
+ * each other (references/states-model.md):
+ *   { init: State|State[],
+ *     actions: {name: (s) => State|State[]|null}   steps whose names are known up front,
+ *     steps?: (s) => Array<{action, state}>          steps named from the state (a message in flight),
+ *     invariants?: {name: (s) => boolean}, premises?: {rule: (s) => boolean},
+ *     moves?: (s) => Array<{action, enabled, waits?}>  every way out the state defines, to tell why it is stuck,
+ *     send?: (s, event) => State|null                  a recorded event with its own payload, for replay,
+ *     timer?: (action) => string|null                  the wait a step stands for, when it is a timer firing,
+ *     terminal?: (s) => boolean, view?: {title?, state?(s), step?(action, from, to), reads?(rule, s)},
+ *     maxStates?, checkDeadlock? }
  */
 
 export const DEFAULT_MAX_STATES = 50_000;
@@ -105,6 +113,11 @@ export function explore(model, { maxStates = model.maxStates ?? DEFAULT_MAX_STAT
         if (to != null) edges.push({ from, to, action });
       }
     }
+    for (const { action, state: next } of model.steps?.(s) ?? []) {
+      moved = true;
+      const to = visit(next, from, action);
+      if (to != null) edges.push({ from, to, action });
+    }
     if (!moved && !model.terminal?.(s)) deadlocks.push(from);
   }
   // BFS takes states in depth order, so deadlocks are already shallowest first
@@ -116,20 +129,25 @@ export function explore(model, { maxStates = model.maxStates ?? DEFAULT_MAX_STAT
 
 /**
  * Why a state has no step out. `moves(s)` lists the transitions the state defines, guard or not:
- * none is a transition the model never wrote, all disabled is guards that block every way out.
+ * none is a transition the model never wrote, all disabled is guards that block every way out, and a
+ * move marked `waits` needs a message only another part of the model can send.
  * Anything else — no `moves`, or an enabled move that led nowhere — is not guessed at.
- * @returns {'undefined'|'guarded'|'unclassified'}
+ * @returns {'undefined'|'guarded'|'waiting'|'waitingOrGuarded'|'unclassified'}
  */
 function deadlockKind(model, s) {
   if (typeof model.moves !== 'function') return 'unclassified';
   const moves = model.moves(s) ?? [];
   if (!moves.length) return 'undefined';
-  return moves.every((m) => !m.enabled) ? 'guarded' : 'unclassified';
+  if (moves.some((m) => m.enabled)) return 'unclassified';
+  const waiting = moves.filter((m) => m.waits).length;
+  return waiting === 0 ? 'guarded' : waiting === moves.length ? 'waiting' : 'waitingOrGuarded';
 }
 
 const STUCK = {
   undefined: 'no transition is defined out of this state',
   guarded: 'every transition out of it is blocked by a guard',
+  waiting: 'every way out waits for a message, and none is in flight',
+  waitingOrGuarded: 'every way out waits for a message none in flight will bring, or is blocked by a guard',
   unclassified: 'the model gives no moves(), so a missing transition cannot be told from a blocked guard',
 };
 
@@ -175,8 +193,9 @@ export function replay(model, trace) {
     let nexts;
     try {
       if (step.action === undefined && typeof model.send === 'function') nexts = asList(model.send(s, step));
-      else if (typeof model.actions[name] !== 'function') return { steps, broken, diverged: { at: i, reason: `no action "${name}" in the model` } };
-      else nexts = asList(model.actions[name](s));
+      else if (typeof model.actions[name] === 'function') nexts = asList(model.actions[name](s));
+      else if (typeof model.steps === 'function') nexts = model.steps(s).filter((x) => x.action === name).map((x) => x.state);
+      else return { steps, broken, diverged: { at: i, reason: `no action "${name}" in the model` } };
     } catch (err) {
       return { steps, broken, diverged: { at: i, reason: `${name} threw: ${err.message}` } };
     }
@@ -272,6 +291,9 @@ export function report(model, result) {
     steps.forEach((st, i) => {
       lines.push(`  ${i}. ${stepText(model, st.action, steps[i - 1]?.state, st.state)} → ${stateLabel(model, st.state)}${shownReads(model, [rule], st.state)}`);
     });
+    // a timer may fire at any point of the search; the system's real timing may never allow that order
+    const timers = [...new Set(steps.map((st) => (st.action == null ? null : model.timer?.(st.action))).filter(Boolean))];
+    if (timers.length) lines.push(`  timer: this path needs ${timers.join(', ')} to fire — if real timing rules that order out, write the timing as a guard`);
     const stuck = (sid) => (rule === 'NoDeadlock' && result.deadlockKinds?.has(sid) ? stuckText(model, result.deadlockKinds.get(sid)) : null);
     if (stuck(id)) lines.push(`  stuck: ${stuck(id)}`);
     for (const e of ce?.examples ?? []) {
