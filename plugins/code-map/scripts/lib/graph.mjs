@@ -748,7 +748,8 @@ export function buildGraph({ facts, extractors }, ctx, { env = {} } = {}) {
     const theirs = own && ctx.projects.projectOf(to);
     return !theirs || ctx.projects.sees(own).has(theirs);
   };
-  // the barrel pass asks again about specifiers this loop resolves; resolving costs most of the build
+  // the barrel pass asks again about specifiers this loop resolves; resolving costs most of the build.
+  // Keyed file → spec → files: a joined string key would be built and hashed anew on every ask
   const resolvedSpecs = new Map();
   for (const fact of facts) {
     const { path: from, lang, imports } = fact;
@@ -759,9 +760,11 @@ export function buildGraph({ facts, extractors }, ctx, { env = {} } = {}) {
     const around = narrow ? enclosing(fact.modules, sep) : [];
     const specs = narrow ? [...imports, ...around] : imports;
     const reached = [];
+    const answers = new Map();
+    resolvedSpecs.set(from, answers);
     for (const spec of specs) {
       const r = resolve(lang, from, spec, langCtx);
-      resolvedSpecs.set(`${from}\0${spec}`, r?.files ?? []);
+      answers.set(spec, r?.files ?? []);
       if (!r) continue;
       if (r.external) {
         // an enclosing namespace was not written by the file, so it names no package the file uses
@@ -800,7 +803,7 @@ export function buildGraph({ facts, extractors }, ctx, { env = {} } = {}) {
     }
   }
   for (const [name, set] of users) externals[name] = [...set];
-  const filesOf = (fact, spec) => resolvedSpecs.get(`${fact.path}\0${spec}`)
+  const filesOf = (fact, spec) => resolvedSpecs.get(fact.path)?.get(spec)
     ?? resolve(fact.lang, fact.path, spec, langCtxOf(fact.lang))?.files ?? [];
   const barrels = barrelsOf(facts, filesOf);
   for (const e of edges.values()) {
@@ -894,12 +897,14 @@ function barrelsOf(facts, filesOf) {
     .map((f) => f.path));
   // a large monorepo imports the same barrels from thousands of files, through `export *` chains
   // many levels deep: every answer below is asked again and again, so each is kept
+  // keyed a → b → answer, so no joined key is built and hashed on every ask
   const memo = (fn) => {
     const seen = new Map();
     return (a, b = '') => {
-      const k = `${a}\0${b}`;
-      if (!seen.has(k)) seen.set(k, fn(a, b));
-      return seen.get(k);
+      let byB = seen.get(a);
+      if (!byB) seen.set(a, (byB = new Map()));
+      if (!byB.has(b)) byB.set(b, fn(a, b));
+      return byB.get(b);
     };
   };
   const resolved = (path, spec) => filesOf(byPath.get(path), spec);
