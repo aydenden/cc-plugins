@@ -7,7 +7,7 @@
     {
       "name": "llm-wiki",
       "source": "./plugins/llm-wiki",
-      "description": "Obsidian 볼트 기반 LLM Wiki — 볼트 SCHEMA.md(SSoT)를 따르는 ingest/query/lint 연산으로 지식을 복리 축적한다. 런타임 의존성 0, 검색은 CC 내장 Grep 전수검색(index.md 미등록 페이지까지 대상).",
+      "description": "조사한 내용을 Obsidian 볼트에 쌓아 두고 다음 작업에서 다시 찾습니다. 볼트 규칙은 볼트 루트의 SCHEMA.md가 정하고, 설치할 패키지가 없습니다.",
       "version": "0.35.0"
     },
     {

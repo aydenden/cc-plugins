@@ -1,8 +1,8 @@
 # llm-wiki
 
-조사한 내용을 Obsidian 볼트에 쌓아 두고, 다음 작업에서 다시 찾고, 쌓인 것끼리 잇는다.
-볼트는 [Karpathy LLM Wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f) 패턴으로 운영하고, **런타임 의존성이 없다.**
-스키마 규칙은 플러그인이 아니라 **볼트 루트의 `SCHEMA.md`(정본)**가 정의하며, 플러그인은 그 규칙을 읽고 따르도록 강제한다.
+**조사한 내용을 Obsidian 볼트에 쌓아 두고 다음 작업에서 다시 찾습니다.**
+
+볼트에 페이지를 어떤 형식으로 쓸지는 플러그인이 아니라 볼트 루트의 `SCHEMA.md`가 정합니다. 페이지를 쓰고 나면 목차 재생성과 점검을 훅이 알아서 합니다. 볼트가 git 저장소면 커밋까지 합니다. 기본 기능에는 설치할 패키지가 없고 `node`만 있으면 됩니다. 도서 변환과 일부 research 채널만 따로 설치할 것이 있습니다. 볼트를 운영하는 방식은 [Karpathy의 LLM Wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f)를 따릅니다.
 
 ## 설치
 
@@ -11,28 +11,33 @@
 /plugin install llm-wiki@aydenden-plugins
 ```
 
-또는 로컬 테스트:
+설치한 뒤 `/reload-plugins`를 실행하면 훅까지 적용됩니다.
 
-```bash
-claude --plugin-dir ./plugins/llm-wiki
-```
+## 처음 해 볼 것
 
-전제 조건은 둘뿐이다. **볼트 경로 환경변수**(`WIKI_PATH` 또는 `OBSIDIAN_VAULT_PATH`)와
-**그 볼트 루트의 `SCHEMA.md`**. 설치할 패키지는 없다. 둘 중 하나라도 없으면 SessionStart
-훅이 stderr에 한 줄 알리고 지나간다. 세션을 막지는 않지만 capture·recall·lint가 실패한다.
+1. 볼트로 쓸 폴더를 정하고 셸 설정 파일에 그 경로를 넣습니다. 빈 폴더여도 되고 git 저장소가 아니어도 됩니다. `OBSIDIAN_VAULT_PATH`도 읽지만 `WIKI_PATH`가 있으면 그쪽이 먼저입니다.
 
-```bash
-WIKI="${WIKI_PATH:-$OBSIDIAN_VAULT_PATH}"
-```
+   ```bash
+   export WIKI_PATH="$HOME/my-vault"
+   ```
 
-`WIKI_PATH` 우선, 없으면 `OBSIDIAN_VAULT_PATH` 폴백. SessionStart 훅이 경로와 `SCHEMA.md` 존재를 검증한다.
+2. 볼트 루트에 `SCHEMA.md`를 둡니다. 처음이라면 아래 예시를 고쳐서 쓰면 됩니다.
+3. 볼트 루트에 `log.md`와 `index.md`를 만듭니다. `log.md`는 `# Log` 한 줄이면 됩니다. `index.md`에는 아래 표시 두 줄이 있어야 합니다. 그 사이를 플러그인이 목차로 채웁니다. 표시가 없으면 목차를 갱신하지 않습니다. 표시 밖에 적은 내용은 그대로 둡니다.
 
-### SCHEMA.md 최소 예시
+   ```markdown
+   # Index
 
-lint는 `## Frontmatter`의 yaml 블록(`# required` 표시가 필수 필드), `## Page Types & Directories`의 표,
-`## Tag Taxonomy`의 `` - `태그` `` 목록을 읽는다. 셋 중 하나라도 없으면 lint가 멈춘다. 나머지 절은 적재 절차가 읽는 규칙이다.
+   <!-- llm-wiki:auto:start -->
+   <!-- llm-wiki:auto:end -->
+   ```
 
-<details><summary>볼트 루트에 둘 <code>SCHEMA.md</code></summary>
+4. 환경변수가 보이도록 새 셸에서 Claude Code를 열고 `/llm-wiki:capture <URL>`로 페이지 하나를 넣어 봅니다.
+
+볼트 경로나 `SCHEMA.md`가 없으면 세션이 시작할 때 `[llm-wiki]`로 시작하는 한 줄 알림이 뜹니다. 세션은 그대로 열리지만 capture와 recall은 실패합니다.
+
+<details><summary>예시 <code>SCHEMA.md</code></summary>
+
+점검 스크립트는 이 중 세 절을 읽습니다. `## Frontmatter`의 yaml 블록(`# required`가 붙은 줄이 필수 필드), `## Page Types & Directories`의 표, `## Tag Taxonomy`의 목록입니다. 셋 중 하나라도 없으면 점검이 멈춥니다. 나머지 절은 Claude가 페이지를 쓸 때 따르는 규칙입니다.
 
 ````markdown
 # Wiki Schema
@@ -89,144 +94,107 @@ contradictions: [page-slug]
 새 정보가 기존 내용과 충돌하면 양쪽을 날짜·출처와 함께 적고 `contradictions:`에 표시한다.
 ````
 
+이 예시를 쓰면 볼트는 이렇게 생깁니다. 폴더 이름은 `SCHEMA.md`의 표를 바꾸면 따라 바뀝니다.
+
+```
+$WIKI_PATH/
+├── SCHEMA.md      # 볼트 규칙
+├── index.md       # 목차 (표시 사이는 플러그인이 다시 씁니다)
+├── log.md         # 작업 기록, 끝에만 덧붙입니다
+├── raw/           # 가져온 원문, 고치지 않습니다
+├── entities/
+├── concepts/
+├── comparisons/
+├── queries/
+└── summaries/
+```
+
 </details>
 
-`log.md`는 빈 파일(`# Log` 한 줄)로 시작해도 된다.
+## 이런 때 씁니다
 
-## 커맨드 (llm-wiki Core Operations 대응)
+| 명령 | 언제 |
+|---|---|
+| `/llm-wiki:capture <URL 또는 제목>` | 읽은 페이지나 대화에서 나온 지식을 볼트에 넣을 때. 원문을 `raw/`에 받아 두고 같은 원문을 두 번 넣지 않도록 해시로 거릅니다 |
+| `/llm-wiki:recall <키워드>` | 볼트에 쌓인 것을 지금 작업에 불러올 때. 다시 쓸 만한 답이면 `queries/`에 페이지로 남깁니다 |
+| `/llm-wiki:research <주제>` | 한 주제를 깊게 파야 할 때. 하위 질문으로 나눠 라운드마다 조사하고 얕은 곳이 남지 않을 때까지 반복한 뒤 볼트에 넣습니다 |
+| `/llm-wiki:setup-channels` | research가 쓸 선택 채널(GitHub·Reddit·X·YouTube)을 점검하고 설치할 때. 한 번도 돌리지 않아도 research는 됩니다 |
 
-| 커맨드 | llm-wiki 연산 | 설명 |
-|--------|--------------|------|
-| `/llm-wiki:capture <URL 또는 제목>` | Ingest | raw/ 캡처(sha256 dedup)까지 담당하고, 적재는 wiki-schema 스킬 절차에 위임 |
-| `/llm-wiki:recall <키워드>` | Query | Grep 전수검색 → 후보 합성 → 가치 있으면 queries/에 파일링 |
-| `/llm-wiki:research <주제>` | Ingest(research) | 메인이 하위 질문을 세우고, 서브에이전트가 라운드마다 하나씩 열린 질문을 조사·`raw/` 원문 확보 → 메인이 얕은 지점을 판정해 없어질 때까지 반복 → wiki-schema 절차로 적재 |
-| `/llm-wiki:setup-channels` | — | 선택 계층 채널(gh·Reddit·X·YouTube) 진단·설치. **옵트인**이라 한 번도 안 돌려도 리서치는 필수 계층으로 완주한다 |
+책을 볼트에 넣는 `ingest-book` 스킬도 있습니다. PDF 도서를 장별 마크다운으로 바꿔 `raw/books/`에 둡니다. macOS에서 `marker_single`이 설치되어 있을 때만 동작합니다. 아니면 변환을 시작하지 않고 거절합니다.
 
-Lint 커맨드는 없다. 정비도 커밋도 아래 훅이 log 기록 직후 자동으로 돌린다.
+## 언제 무엇을 하나요
 
-## 훅
-
-| 훅 | 설명 |
-|----|------|
-| SessionStart | 볼트 도달·초기화 검증(경로, `SCHEMA.md`) 후 원격과 동기화한다. fetch하고 워킹트리가 깨끗하면 fast-forward, 더럽거나 갈라졌으면 경고만 한다. 세션을 막지 않는다 |
-| PreToolUse (`Read`) | 볼트 루트의 `log.md`·`log-YYYY*.md`를 `offset`도 `limit`도 없이 Read하면 거부하고, 헤더 grep·꼬리 Read 대안을 사유로 돌려준다. log는 계속 커지므로 통째로 읽으면 상한 아래에선 전량이 컨텍스트에 들어오고 상한 위에선 에러만 온다. 범위를 지정한 Read와 다른 파일은 통과한다 |
-| PostToolUse (`Write\|Edit`) | 대상이 볼트 `log.md`일 때만 동작한다. `--write-index`로 index 재생성 → 점검 → 커밋·푸시. 커밋 메시지는 log.md 마지막 엔트리 헤더에서 뽑는다(`{action}(vault): {제목}`). lint error가 있으면 **커밋을 보류**하고 exit 2로 즉시 조치를 강제한다. review 그룹(`contested`·`confidence: low`)은 커밋을 막지 않고 건수와 드릴다운 명령만 알린다. 그 외 파일 쓰기에서는 아무것도 하지 않고 즉시 종료한다 |
-
-## 검색: Claude Code 내장 Grep 전수검색
-
-볼트 마크다운 총량이 8.5MB라 `rg` 전수검색이 0.02초에 끝난다. 인덱스를 두는 순간 3플랫폼
-무설치 원칙이 깨지므로 검색 인덱스는 두지 않는다.
-
-- **검색** = Claude Code 내장 Grep. `index.md` 등재 여부와 무관하게 파일시스템 전체가 대상이다.
-- 한국어 볼트는 형태소 분석기가 없으므로 **쿼리 확장이 필수**다. 규칙은
-  `skills/wiki-schema/references/search-expansion.md`.
-- **잃은 것**: 시맨틱 유사도·rerank. 무설치로는 불가하므로 수용한다.
-- 118문항 사후 평가에서 MRR 0.955로, 버린 하이브리드 검색보다 낮지 않았다. → [평가 기록](../../docs/research/2026-08-17-recall-grep-eval.md)
-
-## 스킬
-
-| 스킬 | 설명 |
-|------|------|
-| wiki-schema | **볼트 적재 절차의 소유자.** 볼트 쓰기 시 자동 적용된다. SCHEMA.md 오리엔테이션, 레이어 구분(raw 불변), Grep 전수검색+쿼리 확장, frontmatter·태그, 교차참조(최소 2 outbound + 역링크 5), log 기록, lint 실행, Update Policy(모순 병기). `index.md`는 손대지 않는다(lint가 재생성) |
-| ingest-book | **도서 → `raw/books/<책>/` 번들.** 환경 가드(darwin + `marker_single`)를 먼저 확인하고 통과할 때만 변환한다. 주력 기기 전용이며, 없으면 명시적으로 거부한다. 페이지 마커 기반 챕터 분할·이미지 동반 복사·본문 점검까지 `scripts/ingest-book.mjs`가 담당 |
-
-## 리서치 채널
-
-채널 레지스트리는 [`docs/research-channels.md`](docs/research-channels.md)가 정본이다. **필수 계층**(WebSearch/WebFetch, 논문 5종 무키 REST, 트윗 단건, Reddit 아카이브 검색·스레드)은 전 기기에서 설치 없이 돌고, **선택 계층**(gh·rdt-cli·twitter-cli·yt-dlp)은 그 질의에 필요할 때만 1회 탐지한다. 채널이 없거나 상류에 오류가 나도 실패로 치지 않고 그 채널을 빼고 진행하며, 빠진 채널은 산출물에 명시한다.
-
-무키 REST 채널은 의존성 0 스크립트가 감싼다:
-
-```bash
-node scripts/research-channels.mjs papers "<질의>" [--source id,...] [--limit N] [--json]
-node scripts/research-channels.mjs tweet <id 또는 URL>
-node scripts/research-channels.mjs reddit search "<질의>" --sub <서브레딧> [--after YYYY-MM-DD]
-node scripts/research-channels.mjs reddit thread <글 id 또는 URL>
+```mermaid
+flowchart LR
+  A["capture · research"] --> B["raw/ 원문"]
+  B --> C["위키 페이지"]
+  C --> D["log.md에 한 줄 기록"]
+  D --> E["훅: 목차 재생성 → 점검 → git 커밋·푸시"]
 ```
 
-Reddit은 본사 경로가 막혀(검색 403·RSS 종료·공개 API 2027-03 종료 예고) Arctic Shift 아카이브를 쓴다. 서브레딧 안에서만 검색되고 점수가 늦게 반영된다.
+| 시점 | 하는 일 | 막나요? |
+|---|---|---|
+| 세션 시작 | 볼트 경로와 `SCHEMA.md`를 확인합니다. 볼트가 git 저장소이고 원격이 있으면 원격 변경을 받아옵니다. 여러 기기에서 쓰면 늘 부딪히는 `log.md`·`index.md`는 스스로 합칩니다. 커밋하지 않은 변경이 있거나 다른 파일이 충돌하면 알리기만 합니다. Claude는 이 알림을 보면 볼트에 쓰기 전에 그것부터 해결합니다 | 막지 않습니다 |
+| 볼트의 `log.md`를 범위 없이 Read할 때 | 거절하고 최근 기록만 보는 방법을 대신 알려 줍니다. `log.md`는 계속 커지는 파일이라 통째로 읽으면 컨텍스트를 채웁니다 | 막습니다 |
+| 볼트의 `log.md`에 쓴 직후 | 목차를 다시 만들고 볼트를 점검한 뒤 커밋하고 푸시합니다. 다른 파일에 쓸 때는 아무것도 하지 않습니다 | 점검에서 오류가 나오면 커밋을 미루고 Claude에게 고치게 합니다 |
 
-선택 계층은 `command -v`가 아니라 **실호출로 판정**한다(`ok | auth | missing | broken`). 설치됐지만 미인증인 것과 상류가 깨진 것은 사용자가 할 일이 다르기 때문이다:
-
-```bash
-node scripts/setup-channels.mjs check [--channel id,...] [--json]
-node scripts/setup-channels.mjs install --yes    # 계획을 먼저 출력, 인증은 사람 몫
-```
-
-**브라우저 우회**는 채널을 늘리는 것이 아니라 이미 고른 소스에 **도달하지 못했을 때** 올라가는
-3계단 사다리다: WebFetch → `agent-browser`(JS 렌더링·봇 필터·로그인 벽) → `scrapling`(프록시·
-헤더 제어). 한 번에 한 계단만 올라가고, 3계단은 2계단의 상위 집합이 아니라 순서대로 간다(실측).
-세 계단이 다 막히면 그 소스는 포기하고 산출물에 남긴다. 절차는
-[`docs/browser-fallback.md`](docs/browser-fallback.md)가 소유하며, 진단·설치는 선택 계층과 같이
-`/llm-wiki:setup-channels`가 맡는다.
-
-전용 에이전트 파일(`agents/`)은 두지 않는다. 조사 프롬프트는 `/llm-wiki:research` 커맨드가 들고 있고, 적재 절차는 `wiki-schema` 스킬 한 곳에만 있다.
-
-## 런타임 의존성
-
-**없다.** 읽기·검색·페이지 작성은 Claude Code 내장 도구만 쓰고, `scripts/`의 스크립트는 전부 **node:
-내장 모듈만 쓰는 의존성 0 Node `.mjs`**라 macOS·Linux·Windows 11에서 `node` 하나로 돈다.
-`scripts/surya-guard/sitecustomize.py`만 파이썬인데, 도서 변환 때 marker의 파이썬이 읽는 파일이고
-추가로 설치하는 것은 없다.
-
-설치가 필요한 것은 둘뿐이며 **둘 다 선택**이다. 도서 변환(`ingest-book`, 환경 가드가 막고
-주력 기기 전용)과 선택 계층 리서치 채널(`/llm-wiki:setup-channels`, 옵트인). 어느 쪽도 없이
-읽기·검색·작성·정비·필수 리서치가 전부 동작한다.
-
-## 스키마 (볼트 SCHEMA.md가 정의, 아래는 현재 값 요약)
-
-- **type**: `entity | concept | comparison | query | summary` → type별 디렉터리에 저장
-- **frontmatter**: 필수 `type / tags / summary / date / sources` + 선택 `confidence / contested / contradictions / subjects`. 이 키가 전부이며 다른 키는 drift로 lint가 잡는다. 표시 이름은 frontmatter가 아니라 H1이 갖는다
-- **태그**: SCHEMA.md 택소노미는 **통제 어휘**다. 해당 항목이 있으면 그 표기를 쓰고, 없으면 자유 키워드를 붙인다. lint가 잡는 건 표기 분열(대소문자·구분자)과 날짜 태그뿐이며, 자유 태그가 10페이지쯤 쌓이면 택소노미로 승격
-- **Page Thresholds**: 2+ 소스 등장 또는 단일 소스 중심 주제일 때만 신규 페이지, 200줄 초과 시 분리
-- **Update Policy**: 모순은 양쪽 병기 + `contested`/`contradictions` 표기, lint가 검토 목록으로 표면화
-- **raw/ frontmatter**: `source_url / ingested / sha256`. 재ingest 시 dedup·drift 감지
-
-이 값들이 바뀌면 SCHEMA.md가 우선이다. 플러그인 문서를 고칠 필요 없이 SCHEMA.md만 수정하면 된다.
-
-## 디렉터리 구조
-
-볼트 (3계층):
+예시 볼트에 없는 페이지 `[[react-lazy]]`로 링크를 걸고 `log.md`에 기록하자 훅이 Claude에게 돌려준 실제 출력입니다.
 
 ```
-$WIKI/
-├── SCHEMA.md      # Layer 3: 컨벤션·frontmatter·태그 택소노미·페이지 기준 (정본)
-├── index.md       # 주제군 지도 (lint가 재생성, 손으로 고치지 않는다)
-├── log.md         # 연산 이력 (append-only, 끝에 추가)
-├── raw/           # Layer 1: 불변 원본 (articles/papers/transcripts/feeds/books)
-├── entities/      # Layer 2: 엔티티 페이지 (도구, 조직, 인물)
-├── concepts/      # Layer 2: 개념/주제 페이지
-├── comparisons/   # Layer 2: A vs B 분석
-├── queries/       # Layer 2: 보존 가치 있는 질의 결과
-└── summaries/     # Layer 2: 단일 소스 요약
+[llm-wiki] log.md 기록 후 자동 정비 실행 (index 재생성 + 점검)
+LINT error=1 review=0 backlog=2
+broken-links 1
+[backlog] orphans 1, low-confidence-unmarked 1
+볼트 쓰기는 정상 완료됐다. error 그룹을 지금 조치한다 — 상세는 node "$CLAUDE_PLUGIN_ROOT/scripts/lint.mjs" --vault "$WIKI" --group <id> --json.
+커밋은 보류했다 — error를 고치고 log.md에 다시 기록하면 그때 함께 커밋된다.
 ```
 
-플러그인:
+`error`는 지금 고칠 것, `review`는 사람이 판단할 것(`contested`나 `confidence: low`가 붙은 페이지), `backlog`는 볼트에 쌓여 있는 정리 거리입니다. 커밋을 막는 것은 `error`뿐입니다. 출력의 `$WIKI`는 `WIKI_PATH`에 넣은 볼트 경로입니다.
+
+## 알아 둘 점
+
+- 볼트가 git 저장소면 `log.md`에 쓸 때마다 볼트 전체를 커밋하고 원격이 있으면 푸시까지 합니다. 사용자가 직접 고쳐 둔 변경도 함께 커밋됩니다. 커밋 메시지는 `log.md` 마지막 기록의 제목으로 만듭니다(`ingest(vault): React Suspense`). git 저장소가 아니면 커밋을 건너뛰고 목차와 점검만 합니다.
+- 검색은 Claude Code의 Grep으로 볼트 전체를 훑습니다. 한국어는 형태소 분석을 하지 않으므로 Claude가 검색어를 여러 형태로 넓혀서 찾습니다. 그 규칙은 [`search-expansion.md`](skills/wiki-schema/references/search-expansion.md)에 있습니다.
+- research는 채널이 없거나 막혀도 멈추지 않습니다. 그 채널을 빼고 끝까지 조사하고 빠진 채널을 결과에 적습니다. 채널 목록은 [`docs/research-channels.md`](docs/research-channels.md)에, 웹 페이지를 가져오지 못했을 때 브라우저 도구로 넘어가는 순서는 [`docs/browser-fallback.md`](docs/browser-fallback.md)에 있습니다.
+
+## 하지 않는 것
+
+- 검색 인덱스를 만들지 않습니다. 그래서 의미가 비슷한 글을 찾는 검색이나 결과 재정렬은 없습니다.
+- `index.md`의 표시 사이는 손으로 고쳐도 다음 기록 때 다시 써집니다.
+- 볼트 규칙을 플러그인이 정하지 않습니다. 페이지 종류, 필수 필드, 태그를 바꾸려면 `SCHEMA.md`를 고칩니다.
+- 유료 서비스를 쓰지 않습니다. research의 채널은 모두 무료입니다.
+
+## 왜 이렇게 만들었나요
+
+**검색 인덱스는 왜 없나요?**
+지은이의 볼트는 마크다운이 8.5MB인데 전체를 `rg`로 훑어도 0.02초면 끝납니다. 인덱스를 두려면 macOS·Linux·Windows마다 따로 설치할 것이 생깁니다. 118문항으로 다시 평가했을 때 Grep 검색의 MRR은 0.955로 먼저 써 보고 버린 하이브리드 검색보다 낮지 않았습니다. → [평가 기록](../../docs/research/2026-08-17-recall-grep-eval.md)
+
+**규칙을 왜 플러그인이 아니라 볼트에 두나요?**
+볼트마다 다루는 분야와 태그가 다릅니다. 규칙이 플러그인에 있으면 규칙을 바꿀 때마다 플러그인을 고쳐야 하고 규칙과 볼트가 서로 다른 곳에서 따로 바뀝니다. `SCHEMA.md` 한 곳을 고치면 Claude의 작성 절차와 점검 스크립트가 함께 따라갑니다.
+
+**커밋은 왜 `log.md`에 쓸 때 하나요?**
+Claude는 작업 하나를 마칠 때마다 `log.md` 끝에 한 줄을 남깁니다. 그 순간에 커밋하면 커밋 하나가 작업 하나와 맞아떨어집니다. 커밋을 Claude가 기억해서 하게 두었을 때는 자주 빠졌습니다.
+
+## 개발
+
+플러그인 구성:
 
 ```
 plugins/llm-wiki/
-├── .claude-plugin/plugin.json    # 플러그인 메타데이터
-├── commands/                     # capture · recall · research · setup-channels
-├── skills/                       # wiki-schema(적재 절차) · ingest-book(도서 변환)
-├── docs/
-│   ├── research-channels.md     #   채널 레지스트리 (정본)
-│   └── browser-fallback.md      #   WebFetch가 막혔을 때의 승급 사다리
-├── hooks/                        # SessionStart(볼트 검증·pull) + PreToolUse(log 전체 Read 거부) + PostToolUse(log.md → 정비·커밋)
-└── scripts/                      # 의존성 0 Node .mjs, 전부 `node` 하나로 돈다
-    ├── lint.mjs                  #   볼트 점검 + index 생성
-    ├── vault-git.mjs             #   볼트 원격 동기화 (sync/commit), 두 훅이 공유
-    ├── research-channels.mjs     #   무키 논문 5종 + X 단건
-    ├── setup-channels.mjs        #   선택 채널 진단·설치
-    ├── ingest-book.mjs           #   도서 변환 파이프라인 (설치형 도구 필요)
-    └── surya-guard/              #   변환 중 OCR 반복 루프 차단, marker의 파이썬이 읽는다
+├── commands/   # capture · recall · research · setup-channels
+├── skills/     # wiki-schema(볼트 쓰기 절차) · ingest-book(도서 변환)
+├── docs/       # research-channels.md · browser-fallback.md
+├── hooks/      # 세션 시작 동기화 · log.md 통째 읽기 거절 · log.md 기록 뒤 정비와 커밋
+└── scripts/    # lint · vault-git · research-channels · setup-channels · ingest-book · surya-guard
 ```
 
-## 테스트
+`scripts/`는 `node:` 내장 모듈만 쓰는 `.mjs`입니다. `scripts/surya-guard/sitecustomize.py`만 파이썬인데 도서 변환 때 marker의 파이썬이 읽어 들이는 파일이라 따로 설치할 것은 없습니다.
 
-의존성 0으로 같이 돈다:
+저장소 루트에서 테스트합니다.
 
 ```bash
-node --test scripts/lint.test.mjs scripts/ingest-book.test.mjs \
-  scripts/research-channels.test.mjs scripts/setup-channels.test.mjs \
-  scripts/vault-git.test.mjs hooks/post-log.test.mjs
-bash scripts/surya-guard/sitecustomize.test.sh    # python3 필요
+node --test "plugins/llm-wiki/**/*.test.mjs"
+bash plugins/llm-wiki/scripts/surya-guard/sitecustomize.test.sh    # python3 필요
 ```
+
+로컬 폴더를 바로 불러 보려면 `claude --plugin-dir ./plugins/llm-wiki`로 실행합니다.
