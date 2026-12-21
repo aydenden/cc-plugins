@@ -585,6 +585,19 @@ test('help lists every command; a command with --help lists its own options; no 
   assert.match(none.stderr, /^ {2}extract\b/m);
 });
 
+test('the commands the overview names for a shared option are the commands whose own help lists it', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const cache = path.join(tmp, 'cache');
+  const overview = cm(['--help'], cache).stdout;
+  const commands = [...overview.matchAll(/^ {2}([a-z]+) {2,}/gm)].map((m) => m[1]).filter((c) => !c.startsWith('-'));
+  const taking = (flag) => commands.filter((c) => new RegExp(`^ {2}${flag} `, 'm').test(cm([c, '--help'], cache).stdout));
+  const named = (section) => overview.match(new RegExp(`^${section} \\(([^)]*)\\):`, 'm'))?.[1];
+  assert.equal(named('output options'), taking('--format').join(', '));
+  assert.equal(named('graph filters'), taking('--prefix').join(', '));
+  assert.equal(named('--collapse'), taking('--collapse').join(', '));
+});
+
 test('an option the command does not list in its help is a usage error, not a silent no-op', (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));

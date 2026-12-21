@@ -60,7 +60,7 @@ const FILTER_OPTIONS = [
   ['--reaches RE', 'only files matching RE and everything that depends on them'],
   ['--fold-barrels', 'skip re-export-only files: an import of one goes to the files its names come from'],
 ];
-const COLLAPSE_OPTION = ['--collapse N|RE', 'fold files into their first N folders, or into what RE matches'];
+const COLLAPSE_OPTION = ['--collapse N|RE', 'fold files into their first N folders, or into what RE matches (focus: with --file only)'];
 const KINDS_OPTION = ['--kinds import,http,…', 'follow only these edges: import, or a link kind (http, rpc, event, table, state); all by default'];
 
 /** Each command: what it does, and its options in the order a reader needs them. */
@@ -140,17 +140,21 @@ function helpText(cmd) {
     return [`code-map ${cmd}${cmd === 'check' ? ' MODEL.mjs' : ''} — ${h.does}`, ...(h.options.length ? ['', 'options:', ...optionLines(h.options)] : [])].join('\n');
   }
   const width = Math.max(...Object.keys(HELP).map((c) => c.length)) + 2;
+  const taking = (option) => Object.keys(HELP).filter((c) => HELP[c].options.includes(option)).join(', ');
   return [
     'code-map <command> [options]   ·   code-map <command> --help for its options',
     '',
     'commands:',
     ...Object.entries(HELP).map(([c, h]) => `  ${c.padEnd(width)}${h.does}`),
     '',
-    'output options (map, focus, path, hubs):',
+    `output options (${taking(OUTPUT_OPTIONS[0])}):`,
     ...optionLines(OUTPUT_OPTIONS),
     '',
-    'graph filters (map, focus, path, hubs; --collapse in focus --file and hubs):',
-    ...optionLines([...FILTER_OPTIONS, COLLAPSE_OPTION]),
+    `graph filters (${taking(FILTER_OPTIONS[0])}):`,
+    ...optionLines(FILTER_OPTIONS),
+    '',
+    `--collapse (${taking(COLLAPSE_OPTION)}):`,
+    ...optionLines([COLLAPSE_OPTION]),
     '',
     'exit codes: 0 ok · 1 a check found a broken rule · 2 usage or input error · 3 a tool or file failed',
   ].join('\n');
