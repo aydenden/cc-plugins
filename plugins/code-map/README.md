@@ -1,6 +1,17 @@
 # code-map
 
-코드 분석 스킬 하나 — tree-sitter 로 결정적으로 뽑은 import·선언·참조 그래프 위에 Claude 가 의미 단위 그룹을 붙이고, 질문에 맞는 렌즈 하나(구조도·변경 겹쳐 보기·영향 범위·상태 흐름 검사)를 Mermaid 로 그린다. 모든 렌즈가 같은 그래프 필터(경로·언어·제외·초점·폴더 접기)를 거치고, 재수출 전용 barrel 파일은 정의 파일까지 건너뛸 수 있다. 파일 사이의 통합 지점(HTTP 호출↔라우트, RPC·이벤트, ORM 테이블, 프론트 상태 키)은 import 와 따로 링크로 잇고, path·focus 가 그 링크를 건너가며 확인된 것과 추정한 것을 선 모양으로 가른다(환경 변수로 만든 URL 은 --env 로 값을 준다). 한 파일에서 시작한 흐름의 통합 지점으로 상태 모델 뼈대(영역·이벤트, 규칙은 비움)를 만든다. 결과는 text·json 으로도 내고, 어느 명령·커밋·그래프에서 나왔는지 출처 머리줄을 단다. 상태 흐름은 XState v5 머신(sendTo 로 메시지를 주고받는 여러 머신도 — 배달·유실은 따로 일어나는 단계, 순서 보장·유실은 옵션)을 Java 없이 node BFS 로 끝까지 돌려 규칙별 최단 반례(상태 라벨마다 하나)를 statechart 와 머신·병렬 영역별 레인의 sequenceDiagram 으로 내고, 병렬 영역 하나만 투영해 그리며, 교착의 원인(전이 없음·가드가 막음·오지 않는 메시지를 기다림)과 공허한 통과를 가려 말하고, 기록한 이벤트 열을 재생하거나 기대 판정 파일과 비교해 모델을 회귀 테스트로 쓴다. C# 은 파일이 타입 자리에 쓴 이름과 .csproj 참조 범위로 using 을 좁히고, partial 부분은 멤버 참조로 잇는다. 내용이 그대로인 파일은 다시 파싱하지 않는다. PR 변경은 git 또는 gh(REST, 최대 3000파일)로 읽는다. 캐시는 `~/.claude/code-map/cache` 에 두고 기본 2G(`CODE_MAP_CACHE_MAX`)를 넘으면 오래 안 쓴 저장소부터 지운다. 의존 패키지 3개(web-tree-sitter·tree-sitter-wasm·xstate)는 플러그인 설치 때 자동으로 깔리고, 문법이 없으면 정규식 추출로 내려간다.
+**코드를 Mermaid 그림 한 장으로 보여 줍니다.** 저장소 구조, 변경 범위, 영향 범위, 상태 흐름 가운데 질문에 맞는 그림 하나를 그립니다.
+
+그림 속 연결선은 스크립트가 코드 파서 [tree-sitter](https://tree-sitter.github.io/)로 코드에서 직접 뽑고, Claude는 파일을 어떤 상자로 묶고 상자 이름을 무엇으로 할지만 정합니다. 화살표를 모델이 지어내는 일은 없습니다.
+
+상태 흐름은 [XState](https://stately.ai/docs/xstate) v5 상태 머신을 Java 없이 node로 끝까지 돌려, 규칙을 어기는 가장 짧은 경로를 찾습니다.
+
+```mermaid
+flowchart LR
+  repo["저장소"] -->|tree-sitter로 읽기| facts["파일 사이 연결<br/>(스크립트 · 매번 같은 결과)"]
+  facts --> groups["상자로 묶기<br/>(Claude · model.json)"]
+  groups --> map["질문에 맞는 그림 한 장"]
+```
 
 ## 설치
 
@@ -9,68 +20,114 @@
 /plugin install code-map@aydenden-plugins
 ```
 
-전제는 `node` 다. 의존 패키지는 Claude Code 가 설치·업데이트 때 `--ignore-scripts` 로 깐다. `git` 이 있으면 `.gitignore` 를 따르고 변경을 읽는다. 아래 도구는 있으면 쓰고, 없으면 기본 경로로 돈다.
+필요한 npm 패키지 3개(web-tree-sitter·tree-sitter-wasm·xstate)는 Claude Code가 설치할 때 자동으로 깝니다. tree-sitter 설치가 빠지면 정규식으로 대신 읽습니다. 멈추지는 않지만 정확도가 떨어집니다. 상태 흐름 검사는 xstate가 있어야 돌고, 없으면 플러그인을 다시 설치하라고 알립니다.
 
-| 도구 | 있을 때 |
+`git`이 있으면 `.gitignore`를 따르고 변경 파일을 읽습니다. 아래 도구는 있을 때만 씁니다.
+
+| 도구 | 있으면 |
 |---|---|
-| `gh` | `--pr N` 으로 PR 변경을 읽는다 |
-| `codegraph` | focus 렌즈에서 호출 수준 답(`callers`·`impact`)을 안내한다 |
-| `fizz` (FizzBee) | 상태가 상한을 넘으면 옮겨 가는 쪽으로 제안한다 |
+| `gh` | 로컬에 없는 PR을 번호로 읽습니다. 로컬 브랜치끼리 비교는 `git`만으로 됩니다 |
+| `codegraph` | 함수 호출 수준의 답(누가 이 함수를 부르나)을 거기서 받으라고 안내합니다 |
+| `fizz` (FizzBee) | 상태 검사가 너무 커지면 FizzBee로 옮기자고 제안합니다 |
 
-## 쓰기
+## 처음 해 볼 것
 
-`/code-map` 또는 "이 저장소 구조 보여줘", "이 PR 이 어디를 건드려?", "이 함수 누가 써?", "결제 흐름에 막다른 상태 있어?".
+분석할 저장소에서 Claude에게 이렇게 물어보세요.
 
-| 렌즈 | 하는 일 |
+> 이 저장소 구조 보여줘
+
+`/code-map`으로 불러도 됩니다. 첫 실행에서는 Claude가 저장소를 훑어보고 파일을 어떤 상자로 묶을지 먼저 정합니다. 이 묶음은 캐시 폴더의 `model.json`에 저장되어 다음 실행부터 다시 쓰이므로, 오래 걸리는 것은 첫 실행뿐입니다.
+
+아래는 [excalidraw](https://github.com/excalidraw/excalidraw) 저장소에 실제로 돌린 결과입니다. 상자 안 숫자는 파일 수입니다. 회색 상자(Common)는 모두가 가져다 쓰는 공용 코드라 화살표를 생략했습니다.
+
+```mermaid
+flowchart LR
+%% code-map@0.6.0 map | HEAD 9743fa5 | graph 2026-12-21T17:07:58.001Z | at 2026-12-21T17:08:21.124Z
+  subgraph sys_root["Excalidraw"]
+    g_app["Web app (48)"]
+    g_editor["Editor (415)"]
+    g_element["Elements (73)"]
+    g_draw["Drawing (28)"]
+    g_math["Geometry (20)"]
+    g_utils["Export utils (3)"]
+    g_common["Common (21)"]
+  end
+  x_user(["User"])
+  x_react{{"React"}}
+  g_app --> g_editor
+  g_app --> g_element
+  g_app --> g_math
+  g_element --> g_math
+  g_element --> g_draw
+  g_editor --> g_element
+  g_editor --> g_math
+  g_editor --> g_draw
+  g_draw --> g_math
+  g_utils --> g_editor
+  g_utils --> g_element
+  g_app --> x_react
+  g_editor --> x_react
+  x_user -->|browser| g_app
+  classDef changed fill:#fff3bf,stroke:#f08c00,stroke-width:2px
+  classDef added fill:#d3f9d8,stroke:#2f9e44,stroke-width:2px
+  classDef quiet fill:#f1f3f5,stroke:#adb5bd,color:#868e96
+  class g_common quiet
+```
+
+터미널은 Mermaid를 그림으로 그리지 못해서, Claude Code 세션 안에서는 같은 내용을 폴더별 글 목록으로 답합니다. 그림으로 보고 싶으면 아티팩트로 띄워 달라고 하거나, 출력을 PR 본문이나 GitHub 문서처럼 Mermaid가 그려지는 곳에 붙이세요.
+
+## 이런 질문에 씁니다
+
+| 이렇게 물으면 | 이런 그림이 나옵니다 |
 |---|---|
-| structure | 시스템 → 컨테이너 → 의미 그룹. 그룹 하나를 열어 그 안만 다시 그린다 |
-| change | `--range`·`--working`·`--pr` 의 변경 파일을 그룹 위에 +추가 −삭제로 겹친다 |
-| focus | 파일의 의존자(역 import·통합 링크), 심볼의 선언·사용처, 두 파일 사이 가장 짧은 사슬(통합 링크를 건너감), 허브 파일 |
-| states | XState v5 머신 설정으로 쓴 모델을 BFS 로 끝까지 돌려 규칙별 최단 반례와 stateDiagram 을 낸다. 머신 여러 개가 `sendTo` 로 주고받으면 `machines` 로 쓰고(배달·유실이 따로 일어나는 단계, `ordering`·`lossy`), 반례는 레인별 sequenceDiagram(`sequence-<규칙>.mmd`)으로도 나온다. `--region` 은 병렬 영역(또는 머신) 하나만 그린다. `skeleton --from` 으로 흐름의 통합 지점에서 뼈대를 만들고, `--replay` 로 이벤트 열을 재생하고 `--expect` 로 판정을 고정한다 |
+| "이 저장소 구조 보여줘" | 위와 같은 상자 그림. "Editor 안을 보여줘"처럼 상자 하나를 골라 그 안만 다시 그리게 할 수 있습니다 |
+| "이 PR이 어디를 건드려?" | 같은 상자 그림에서 바뀐 상자를 색칠하고 늘어난 줄·지운 줄 수를 적습니다. PR 번호, 커밋 범위, 아직 커밋하지 않은 변경 모두 됩니다 |
+| "이 파일 바꾸면 어디가 영향받아?", "이 함수 누가 써?" | 그 파일을 쓰는 파일들, 함수를 선언한 곳과 쓰는 곳, 두 파일을 잇는 가장 짧은 경로, 가장 많이 쓰이는 파일 |
+| "결제 흐름에 막다른 상태 있어?" | Claude가 코드를 읽어 흐름을 상태 머신으로 옮기고, 지켜야 할 규칙은 사용자에게 묻습니다. 끝까지 돌려 본 뒤 규칙을 어기는 가장 짧은 경로를 상태도로 보여 줍니다(머신이 여럿이면 주고받는 순서도도 함께) |
 
-### 통합 지점
+## 알아 둘 점
 
-import 가 잇지 않는 파일 사이의 연결 — 프론트 호출과 그 요청을 받는 서버 라우트, RPC·이벤트 발행과 구독, 같은 테이블을 쓰는 ORM 엔티티·쿼리, 같은 키를 쓰고 읽는 프론트 상태 — 를 `graph.json` 의 `links` 에 따로 둔다. 각 링크는 양 끝 파일·줄, 종류(`http`·`rpc`·`event`·`table`·`state`), 키, 신뢰도(`fact`: 키가 코드에 적혀 있음, `inferred`: 규약으로 채움)를 갖고, 받는 쪽이 둘 이상이면 `ambiguous` 다. 짝을 못 찾은 지점은 이유와 함께 `unresolved` 에, 문법이 못 읽어 지점을 놓쳤을 수 있는 파일은 종류별 `coverage` 의 gaps 에 남는다.
+- **상자 묶음은 Claude가 정합니다.** 화살표는 같은 코드라면 매번 같지만, 상자를 어떻게 나누고 무엇이라 부를지는 Claude의 판단입니다. 묶음이 마음에 들지 않으면 고쳐 달라고 하면 됩니다.
+- **화살표는 "가져다 쓴다"는 관계입니다.** 미들웨어 실행 순서나 의존성 주입으로 연결되는 구현 등은 그림에 드러나지 않아서, 그런 질문에는 코드를 직접 읽어 답합니다. 프런트 호출과 서버 라우트, 이벤트 발행과 구독처럼 import 없이 이어지는 연결은 스크립트가 따로 찾아 잇습니다. 영향 범위 그림에서 코드에 주소나 이벤트 이름이 그대로 적혀 있어 확인된 연결은 굵은 선, 프레임워크 규약으로 추정한 연결은 점선으로 구분합니다.
+- **상태 검사에서 통과는 증명이 아닙니다.** "이 모델과 이 조건에서는 규칙을 어기는 경로가 없었다"는 보고일 뿐입니다. 검사 범위의 상한에 닿아 끝까지 보지 못하면 결과에 그렇게 적습니다.
 
-- `extract --env VITE_API=/api,…` 는 URL·키를 만드는 환경 변수 값을 준다. `.env` 파일은 읽지 않는다. 준 값은 `graph.json` 에 남아 다음 실행이 그대로 쓰고, 값이 바뀌면 그래프를 다시 만든다.
-- path 와 focus --file 은 import 간선과 통합 링크를 함께 건너간다. Mermaid 에서 import 는 `-->`, 확인된 링크는 `==>`, 추정 링크는 `-.->` 이고 라벨은 `종류 키`(동점이면 끝에 `?`)다. 따라갈 종류는 `--kinds` 로 고른다. map·hubs 는 의존 간선만 본다.
-- `skeleton --from <파일> --out flow.model.mjs` 는 그 파일에서 `--depth` 홉 안에 건너는 링크마다 `SEND_…`·`RECEIVE_…` 이벤트를 model.json 그룹별 병렬 영역에 넣은 states 모델을 쓴다. 규칙은 비워 둔다 — 쓰는 법은 `skills/code-map/references/states-model.md` "통합 지점에서 시작하기".
+분석 결과는 `~/.claude/code-map/cache/`에 쌓이고, 분석하는 저장소에는 아무것도 쓰지 않습니다. 합계가 2GB(`CODE_MAP_CACHE_MAX`로 변경)를 넘으면 오래 쓰지 않은 저장소부터 지웁니다. 모든 결과의 첫 줄에는 어느 명령과 커밋에서 나온 결과인지 적힙니다. 위 그림 코드의 `%%` 줄인데, 그림으로 그리면 보이지 않습니다.
 
-무엇과도 맞아 버리는 것은 잇지 않는다: 경로가 매개변수뿐인 라우트(prefix 를 못 찾은 `/:id`, 루트 `/`)는 `no-literal` 로 unresolved 에 남고, 런타임이 모든 객체에 주는 이벤트(`close`·`error`·`data`·`exit` 등)는 이름이 같아도 잇지 않으며, 클라이언트를 모르는 `x.get('key')` 는 문자열에 `/` 가 있을 때만 HTTP 호출로 본다. EF 가 마이그레이션마다 쓰는 스냅샷 파일의 테이블 매핑은 읽지 않는다.
+## 옵션
 
-지원하는 라이브러리·프레임워크 목록과 행 형식은 `scripts/lib/point-packs.mjs` 머리 주석이 정한다.
-
-모든 결과에 출처 머리줄 `code-map@<판> <명령> <인자> | HEAD <커밋>(dirty) | graph <추출 시각> | at <실행 시각>` 이 붙는다 — Mermaid 는 선언 다음 줄 `%%` 주석, text·`report.txt` 는 첫 줄 `#`, json 은 `provenance`. 그림을 근거로 쓰는 후속 작업이 "지금 코드에서 실제로 돌린 결과인가"를 기계적으로 판정할 수 있게 한다.
-
-그래프를 읽는 명령은 같은 그래프 필터를 받고, 필터의 뜻은 `scripts/lib/query.mjs` 한 곳에서 정해지므로 명령마다 다르지 않다.
-
-옵션·기본값·어느 명령이 무엇을 받는지는 이 문서에 옮겨 적지 않는다. `node scripts/code-map.mjs --help`, 명령별로는 `node scripts/code-map.mjs <명령> --help` 가 코드의 `HELP` 표에서 나오고, 그 표에 없는 옵션은 CLI 가 거절한다.
-
-## 설계 판단
-
-- **사실은 스크립트, 의미는 모델.** import 엣지·선언·변경 파일·상태 공간은 매번 같은 답이 나와야 하므로 스크립트가 뽑는다. 무엇을 한 상자로 묶을지와 이름은 Claude 가 `model.json` 에 쓴다. [atlas](https://github.com/papapitufo/atlas) 와 같은 분리다.
-- **tree-sitter 하나, 언어별 쿼리 파일 없이.** 언어마다 `.scm` 쿼리를 관리하지 않는다. 노드 이름 관례(`import_statement`, `*_declaration` …)와 작은 예외 표로 읽고, 템플릿 속 스크립트는 문법에 동봉된 `injections.scm` 대로 다시 파싱한다. Angular·Vue·Svelte·Astro·Razor 도 공식 컴파일러가 아니라 같은 문법 패키지로 읽는다. 문법이 없으면 정규식으로 내려가고, 언어마다 어느 쪽이 읽었는지 `graph.json` 의 `extractors` 에 남긴다. 놓치는 것은 `references/model-schema.md` 의 표로 밝힌다.
-- **의존은 자동 설치로, 버전은 고정.** 번들을 커밋하지 않는다. `package.json` + lockfile v3 로 세 패키지를 정확한 버전에 묶고, 테스트가 그 규칙을 지킨다. tree-sitter-wasm 은 `index.js` 를 import 하지 않고 `.wasm`·`.scm` 만 경로로 읽는다. 판을 올릴 때는 `npm audit signatures` 와 `gh attestation verify` 를 돌린다.
-- **한 번에 렌즈 하나.** 코드 그래프를 에이전트에 줬을 때의 이득은 위치 찾기와 토큰 절감에 몰려 있고, 그래프를 통째로 붙이거나 그림만 주면 오히려 나빠졌다(RepoGraph 2-hop 평탄화, SeeRepo 이미지 단독). 그래서 그림을 작게(화살표 상한을 넘으면 경고) 질문 하나에 맞춘다. 넘치면 여러 장을 자동으로 그리지 않고, 가장 바쁜 상자마다 그 상자와 이웃만 그리는 다음 장 명령을 제안한다.
-- **필터는 dependency-cruiser 이름으로, barrel 은 이름 단위로.** `--focus`·`--reaches`·`--collapse` 는 dependency-cruiser CLI 의 뜻을 따른다(단 `--focus` 는 가장 바깥 고리끼리의 화살표를 뺀다 — 초점이 어떻게 이어지는지를 보이는 장이어야 화살표가 준다). barrel 은 eslint-plugin-barrel-files 규칙(export 수 > 선언 수 && > 3)으로 판정하고, 접을 때는 knip 처럼 들여온 이름마다 재수출 사슬을 정의 파일까지 따라간다. 파일 단위로만 접으면 barrel 이 내보내는 모든 파일로 화살표가 부풀기 때문이다. 이름을 따라가지 못하면 그때만 파일 전부로 본다.
-- **TLC 대신 node BFS, 의미론은 XState.** `/pstack:statechart` 는 TLA+ 를 TLC(Java)로 검사한다. 여기서는 이벤트 하나가 하는 일(중첩·병렬·`always`·`raise`·가드)을 XState v5 의 순수 전이 함수에 맡기고, 상태 `{value, context}` 를 canonical JSON 해시와 부모 맵으로 BFS 탐색해 같은 보장(규칙별 최단 반례)을 낸다. `xstate/graph` 는 불변식 검사가 없어 쓰지 않는다. 상태 수 상한에서 멈추고, 그보다 큰 모델은 FizzBee(Go, Java 불필요)로 옮긴다.
-- **보내기와 도착은 다른 단계.** 머신끼리의 `sendTo` 는 XState v5 의 순수 전이에서 action 으로만 나온다(대상 자식이 없으면 던지므로 상대 이름마다 자리표시 자식을 넣는다). 검사기가 그것을 꺼내 네트워크에 올리고, 배달·유실을 별도 단계로 탐색한다 — Stateright `Network` 의 방식이다. 그래서 요청과 응답 사이에 끼어드는 일을 모델 작성자가 손으로 쪼개지 않아도 된다. 시간은 세지 않는다: 타이머는 머신의 `after` 로, 유실은 `lossy` 로, 배달 기한은 가드로 쓴다(별도 timeout 옵션을 두지 않는 이유).
-- **다시 읽지 않는다.** 파일별 사실을 git blob id 로 캐시하고, 수정되지 않은 tracked 파일은 읽지도 않는다. 파싱은 파일 100개당 worker thread 하나로 나눈다. 측정한 10개 저장소에서 콜드 추출이 0.1.0 의 17~35%, 내용이 그대로일 때 3~16% 시간에 끝났다(작은 저장소 tauri 는 콜드 85%).
-- **`gh pr view --json files` 를 쓰지 않는다.** GraphQL `files(first: 100)` 고정이라 100개에서 잘린다. REST `pulls/N/files` 를 페이지로 받는다(최대 3000). 로컬 clone 이면 `git diff` 가 한도가 없어 먼저 쓴다.
-- **캐시는 대상 저장소 밖.** 저장소를 더럽히지 않도록 `~/.claude/code-map/cache/<repo-key>/` 에 둔다. `CLAUDE_PLUGIN_DATA` 는 스킬이 부르는 Bash 에도 주어진다는 보장이 없어서 쓰지 않는다. 상한(기본 2G)을 넘으면 LRU 로 저장소 폴더째 지우고, 지금 쓰는 저장소는 남긴다.
+옵션과 기본값은 이 문서에 옮겨 적지 않습니다. Claude에게 "code-map 옵션 보여줘"라고 하면 도움말을 꺼내 줍니다. 직접 보려면 플러그인 폴더에서 `node scripts/code-map.mjs --help`(명령 하나는 `<명령> --help`)를 실행합니다. 도움말에 없는 옵션은 오류로 멈춥니다.
 
 ## 하지 않는 것
 
-- 상자를 열고 닫는 대화형 뷰어. atlas 가 이미 한다.
-- 완전한 호출 그래프. 필요하면 codegraph 에 맡긴다.
-- FizzBee 출력(`error-graph.json`)을 Mermaid 로 바꾸는 변환. JSON 키 이름을 실측하지 못해 만들지 않았다.
-- XState 의 history 상태, invoke·spawn 한 자식 액터, `sendParent`. 머신끼리의 메시지는 `machines` 모델의 `sendTo` 로 쓴다.
+- 클릭으로 상자를 열고 닫는 대화형 뷰어는 만들지 않습니다. [atlas](https://github.com/papapitufo/atlas)가 이미 합니다.
+- 완전한 함수 호출 그래프는 그리지 않습니다. 필요하면 codegraph에 맡깁니다.
+- XState의 history 상태, invoke·spawn으로 띄운 자식 액터, `sendParent`는 다루지 않습니다. 머신끼리 주고받는 메시지는 `sendTo`로 씁니다.
+- FizzBee 출력을 Mermaid로 바꾸지 않습니다. 출력 JSON의 키 이름을 실제로 확인하지 못했습니다.
 
-## 테스트
+## 왜 이렇게 만들었나요
+
+**그림을 한 번에 한 장만 그리는 이유는 무엇인가요?**
+코드 그래프를 AI 에이전트에게 줬을 때 효과는 "어디를 봐야 하나"를 좁혀 주는 데서 나왔습니다. 그래프를 통째로 붙이거나 그림만 주면 오히려 결과가 나빠졌다는 연구가 있습니다(RepoGraph, SeeRepo). 질문 하나에 맞춘 작은 그림만 그리는 것은 이 때문입니다. 화살표가 너무 많으면 여러 장을 한꺼번에 그리지 않고, 가장 붐비는 상자부터 따로 그리는 명령을 제안합니다.
+
+**언어마다 파서를 따로 두지 않나요?**
+tree-sitter 문법 하나로 30여 개 언어를 읽습니다. 언어별 쿼리 파일을 관리하지 않고, 노드 이름 관례와 작은 예외 표로 import와 선언을 찾습니다. Angular·Vue·Svelte·Astro·Razor 템플릿도 같은 방식으로 읽습니다. 무엇을 놓치는지는 `skills/code-map/references/model-schema.md`의 표에 언어별로 적었습니다.
+
+**상태 검사는 왜 TLA+가 아니라 XState인가요?**
+TLA+ 검사기(TLC)를 쓰려면 Java가 필요합니다. 여기서는 이벤트 하나가 상태를 어떻게 바꾸는지를 XState v5에 맡기고, 가능한 상태를 node로 한 단계씩 넓혀 가며 전부 확인해, 규칙마다 가장 짧은 반례를 Java 없이 얻습니다. 상태가 상한을 넘을 만큼 큰 모델은 FizzBee로 옮기라고 안내합니다.
+
+**PR 파일 목록을 왜 `gh pr view`로 읽지 않나요?**
+`gh pr view --json files`는 100개에서 잘립니다. REST API를 페이지로 나눠 받아 3,000개까지 읽고, 로컬에 저장소가 있으면 한도가 없는 `git diff`를 먼저 씁니다.
+
+**두 번째 실행은 왜 빠른가요?**
+파일마다 뽑은 결과를 git의 파일 해시로 저장해 두고, 내용이 그대로인 파일은 다시 읽지 않습니다. 측정한 10개 저장소에서 처음 분석하는 시간은 0.1.0 버전의 17~35%, 내용이 그대로일 때는 3~16%였습니다.
+
+## 개발
+
+저장소 루트에서 실행합니다.
 
 ```bash
-cd plugins/code-map && npm ci --ignore-scripts   # 로컬에서는 자동 설치가 돌지 않는다
+(cd plugins/code-map && npm ci --ignore-scripts)   # 로컬에서는 자동 설치가 돌지 않습니다
 node --test "plugins/code-map/scripts/test/*.test.mjs"
 ```
 
-결정 로직(`scripts/lib/` 의 graph·syntax·facts·fact-cache·packs·resolve·points·point-packs·link·skeleton·model·render·emit·query·check·changes·focus·cache-policy)은 파일시스템을 만지지 않는다. I/O 는 `scripts/code-map.mjs` 와 어댑터(`cache.mjs`·`grammars.mjs`·`machine.mjs`·`channels.mjs`·`fact-pool.mjs`·`fact-worker.mjs`)가 맡는다. 라이브러리는 어댑터에서만 import 한다.
+판단하는 코드(`scripts/lib/`)는 파일시스템을 만지지 않습니다. 파일 읽기·쓰기는 `scripts/code-map.mjs`와 어댑터(`cache.mjs`·`grammars.mjs`·`machine.mjs`·`channels.mjs`·`fact-pool.mjs`·`fact-worker.mjs`)가 맡고, npm 패키지는 어댑터에서만 가져다 씁니다. 패키지 버전은 lockfile로 정확히 고정하고, 판을 올릴 때는 `npm audit signatures`와 `gh attestation verify`를 돌립니다. import 말고 다른 연결을 찾는 규칙은 `skills/code-map/references/integration-links.md`에 있습니다.
