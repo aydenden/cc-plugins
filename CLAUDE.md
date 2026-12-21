@@ -17,16 +17,16 @@ Scripts are `.mjs` or bash. One approved exception: `llm-wiki/scripts/surya-guar
 runs inside marker's own Python (the loop it stops can only be fixed where the request
 is built) and adds no package. It is not a precedent — ask before adding another.
 
-**2. A version lives in three places; bump all three.** `plugin.json`,
-`marketplace.json`, and the plugin's card heading in the root `README.md`. Update one
-and the rest drift silently — the README once sat at v0.6.0 against a v0.28.0 plugin.
+**2. A version lives in two places; bump both.** `plugin.json` and `marketplace.json`.
+No README carries one — not the root table, not the plugin's own title. Every extra copy
+drifted: the root README once sat at v0.6.0 against a v0.28.0 plugin.
 
 **3. No `agents/` directory.** Research prompts live in commands, procedures in
 skills. Ask before adding the first subagent.
 
 **4. A description is written in four places.** `plugin.json`, `marketplace.json`,
-the plugin's `README.md` carry the full description; the root `README.md` card and its
-table row carry a short summary of it. When a feature goes, check all four — discarded
+the plugin's `README.md` carry the full description; its row in the root `README.md`
+table carries a short summary of it. When a feature goes, check all four — discarded
 features have survived in descriptions more than once (Orama, hermes, OpenCode).
 
 ## Source of truth
@@ -88,14 +88,12 @@ What they don't know:
 
 1. Register in `marketplace.json` with `source: "./plugins/{name}"` — create-plugin
    assumes a standalone plugin.
-2. Add a card to the root `README.md`, written for someone who just installed it (in
-   `~합니다`): a bold one-line summary, what to do first after installing, and at most
-   three things worth knowing, each with its reason. A design judgment the reader would
-   not ask about goes under "왜 이렇게 만들었나요" as a question, not on the card.
-   Everything else — options, numbers, components, edge cases — goes in the plugin's own
-   `README.md`, so the root stays a map of the marketplace rather than a second copy of
-   each plugin's docs.
-3. Match the version in all three places.
+2. Add a row to the table in the root `README.md` (in `~합니다`): what it does, when to
+   use it, and what it needs beyond `node`. That row is all the root says about a plugin.
+   What to do first, options, design judgments ("왜 이렇게 만들었나요") and everything
+   else go in the plugin's own `README.md`, so the root stays a map of the marketplace
+   rather than a second copy of each plugin's docs.
+3. Match the version in `plugin.json` and `marketplace.json`.
 
 Use `commands/` only for direct human invocation with arguments
 (`/llm-wiki:capture <url>`); skills for everything else.
