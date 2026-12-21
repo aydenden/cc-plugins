@@ -177,9 +177,12 @@ export function viewWarnings(view, { maxEdges = DEFAULT_MAX_EDGES } = {}) {
   if (view.unplaced.length) w.push(`${view.unplaced.length} file(s) unplaced — add them to a group's paths or to exclude`);
   if (view.edges.length > maxEdges) w.push(`${view.edges.length} arrows (> ${maxEdges}) — open fewer groups, mark a hub quiet, or draw one box at a time`);
   const groupNodes = view.nodes.filter((n) => view.byId.has(n) && !view.byId.get(n).group.quiet);
+  const isGroupNode = new Set(groupNodes);
   for (const n of groupNodes) {
     const peers = new Set(view.edges.filter((e) => e.from === n || e.to === n).map((e) => (e.from === n ? e.to : e.from)));
-    if (groupNodes.length > 3 && peers.size >= groupNodes.length - 1) w.push(`"${n}" connects to every other box — split it or mark it quiet`);
+    // A hub is measured against the group boxes only; outside packages and actors would inflate it.
+    const groupPeers = [...peers].filter((p) => isGroupNode.has(p)).length;
+    if (groupNodes.length > 3 && groupPeers >= groupNodes.length - 1) w.push(`"${n}" connects to every other box — split it or mark it quiet`);
     if (!peers.size && (view.fileCount.get(n) ?? 0) > 0) w.push(`"${n}" connects to nothing — merge it or add a link`);
   }
   return w;

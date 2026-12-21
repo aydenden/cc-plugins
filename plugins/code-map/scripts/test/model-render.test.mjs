@@ -87,6 +87,18 @@ test('warnings: unplaced files and a box with no arrows', () => {
   assert.ok(viewWarnings(buildView(model, graph)).some((s) => s.includes('1 file(s) unplaced')));
 });
 
+test('warnings: a hub is a box tied to every other group box, not one with many outside packages', () => {
+  const groups = ['a', 'b', 'c', 'd'].map((id) => ({ id, name: id, paths: [`${id}/**`] }));
+  const files = ['a/1.ts', 'b/1.ts', 'c/1.ts', 'd/1.ts'];
+  const outside = ['x', 'y', 'z'].map((id) => ({ id, name: id, packages: [id] }));
+  const chain = { files, edges: [{ from: 'a/1.ts', to: 'b/1.ts' }, { from: 'b/1.ts', to: 'c/1.ts' }, { from: 'c/1.ts', to: 'd/1.ts' }], externals: { x: ['a/1.ts'], y: ['a/1.ts'], z: ['a/1.ts'] } };
+  const w = viewWarnings(buildView({ name: 'glorp', groups, outside }, chain));
+  assert.ok(!w.some((s) => s.includes('connects to every other box')), w.join('\n'));
+
+  const star = { files, edges: ['b', 'c', 'd'].map((id) => ({ from: 'a/1.ts', to: `${id}/1.ts` })), externals: {} };
+  assert.ok(viewWarnings(buildView({ name: 'glorp', groups }, star)).some((s) => s.includes('"a" connects to every other box')));
+});
+
 // --- changes ---
 
 test('changes fold onto visible boxes, deleted files included; unknown paths are listed apart', () => {
