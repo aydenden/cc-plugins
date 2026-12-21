@@ -88,10 +88,13 @@ What they don't know:
 
 1. Register in `marketplace.json` with `source: "./plugins/{name}"` — create-plugin
    assumes a standalone plugin.
-2. Add a card to the root `README.md`: a bold one-line summary, the motivation in a line
-   or two, and at most three design judgments. Everything else — options, numbers,
-   components, edge cases — goes in the plugin's own `README.md`, so the root stays a
-   map of the marketplace rather than a second copy of each plugin's docs.
+2. Add a card to the root `README.md`, written for someone who just installed it (in
+   `~합니다`): a bold one-line summary, what to do first after installing, and at most
+   three things worth knowing, each with its reason. A design judgment the reader would
+   not ask about goes under "왜 이렇게 만들었나요" as a question, not on the card.
+   Everything else — options, numbers, components, edge cases — goes in the plugin's own
+   `README.md`, so the root stays a map of the marketplace rather than a second copy of
+   each plugin's docs.
 3. Match the version in all three places.
 
 Use `commands/` only for direct human invocation with arguments
