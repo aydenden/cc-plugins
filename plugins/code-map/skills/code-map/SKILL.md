@@ -11,7 +11,7 @@ argument-hint: "[경로] [--pr N | --range A..B | --working | --focus 파일·�
 - **사실 층(스크립트):** import·템플릿 엣지, 선언·참조, 외부 패키지, 변경 파일, 상태 공간 탐색. 결정적이며, 매번 같은 답을 낸다. 추출은 tree-sitter 문법(언어 팩 33개, Angular·Vue·Svelte·Astro·Razor 템플릿 포함)이 하고, 문법이 설치돼 있지 않으면 정규식으로 내려간다. 언어마다 어느 쪽이 읽었는지 extract 출력의 `extractors` 에 나온다.
 - **의미 층(너):** 무엇을 한 상자로 묶을지, 상자 이름, 상태 이름, 화살표 문구.
 
-CLI 는 `${CLAUDE_PLUGIN_ROOT}/scripts/code-map.mjs` 하나다. 아래에서는 `CM` 이라 쓴다. Bash 에는 이 변수가 없으므로, 실행할 때 경로를 펼쳐 쓴다. 명령은 대상 저장소 안에서 돌린다(`--repo DIR` 로 바꿀 수 있다). 옵션은 `CM --help`, 명령 하나의 옵션은 `CM <명령> --help` 로 본다.
+CLI 는 `${CLAUDE_PLUGIN_ROOT}/scripts/code-map.mjs` 하나다. 아래에서는 `CM` 이라 쓴다. Bash 에는 이 변수가 없으므로, 실행할 때 경로를 펼쳐 쓴다. 명령은 대상 저장소 안 어느 폴더에서 돌려도(또는 `--repo DIR`) git 루트부터 저장소 전체를 읽는다. 범위는 `--prefix` 로 좁히고, 하위 폴더로 `cd` 하지 않는다. 옵션은 `CM --help`, 명령 하나의 옵션은 `CM <명령> --help` 로 본다.
 
 ## import 그래프가 보지 못하는 것
 
