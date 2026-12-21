@@ -30,6 +30,9 @@ import { langOf } from './packs.mjs';
 
 const DEPENDENCY_KINDS = new Set(['import', 'template', 'partial']);
 
+/** Rings of neighbours `focus` keeps when no depth is given. */
+export const DEFAULT_NEIGHBOUR_DEPTH = 1;
+
 /**
  * The part of a graph the options ask for: its files, and the edges between them. Files are cut
  * by prefix, language and exclude first; focus and reaches then walk what is left.
@@ -39,7 +42,7 @@ const DEPENDENCY_KINDS = new Set(['import', 'template', 'partial']);
  *   after --collapse, files are folders, an edge counts the file edges it stands for, and members
  *   lists the files folded into each
  */
-export function query(graph, { foldBarrels, prefix, lang, exclude, focus, depth = 1, reaches, collapse, unfolded = [], joinLinks, kinds } = {}) {
+export function query(graph, { foldBarrels, prefix, lang, exclude, focus, depth = DEFAULT_NEIGHBOUR_DEPTH, reaches, collapse, unfolded = [], joinLinks, kinds } = {}) {
   // folded before any filter, so a consumer keeps its edge to a definition whatever cuts the barrel
   const source = withKinds(foldBarrels && Object.keys(graph.barrels ?? {}).length ? folded(graph) : graph, joinLinks, kinds);
   const excluded = exclude ? new RegExp(exclude) : null;

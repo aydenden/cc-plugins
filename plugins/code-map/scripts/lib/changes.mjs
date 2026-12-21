@@ -101,6 +101,9 @@ export function worktreeFiles(stageZ, statusZ) {
   return { files: [...files, ...untracked], oids };
 }
 
+/** Changed files listed one by one before the rest are left to the counts. */
+export const CHANGES_LISTED = 50;
+
 /**
  * Counts that fit a screen however long the change list is: files and lines by status, overall and
  * per folder (the first two directories; files at the root go under '.').

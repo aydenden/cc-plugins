@@ -585,6 +585,30 @@ test('help lists every command; a command with --help lists its own options; no 
   assert.match(none.stderr, /^ {2}extract\b/m);
 });
 
+test('a default the help states is the value the code falls back to, read from where it is defined', async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const cache = path.join(tmp, 'cache');
+  const { DEFAULT_MAX_STATES, DEFAULT_PER_RULE } = await import('../lib/check.mjs');
+  const { DEFAULT_FOCUS_DEPTH, DEFAULT_TOP } = await import('../lib/focus.mjs');
+  const { DEFAULT_MAX_EDGES } = await import('../lib/model.mjs');
+  const { DEFAULT_NEIGHBOUR_DEPTH } = await import('../lib/query.mjs');
+  const { DEFAULT_SKELETON_DEPTH } = await import('../lib/skeleton.mjs');
+  const { CHANGES_LISTED } = await import('../lib/changes.mjs');
+  const option = (cmd, flag) => cm([cmd, '--help'], cache).stdout.split('\n').find((l) => l.trimStart().startsWith(`${flag} `)) ?? '';
+  const expected = [
+    ['map', '--max-edges', DEFAULT_MAX_EDGES],
+    ['map', '--focus-depth', DEFAULT_NEIGHBOUR_DEPTH],
+    ['changes', '--all', CHANGES_LISTED],
+    ['focus', '--depth', DEFAULT_FOCUS_DEPTH],
+    ['skeleton', '--depth', DEFAULT_SKELETON_DEPTH],
+    ['hubs', '--top', DEFAULT_TOP],
+    ['check', '--per-rule', DEFAULT_PER_RULE],
+    ['check', '--max-states', DEFAULT_MAX_STATES],
+  ];
+  for (const [cmd, flag, value] of expected) assert.match(option(cmd, flag), new RegExp(`\\b${value}\\b`), `${cmd} ${flag}`);
+});
+
 test('hubs, focus and path read the graph through the shared filters, and --collapse folds what they show', (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));

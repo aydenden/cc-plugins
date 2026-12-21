@@ -9,6 +9,11 @@
 
 import { langOf } from './graph.mjs';
 
+/** Hops of importers fileFocus follows when none is given. */
+export const DEFAULT_FOCUS_DEPTH = 2;
+/** Files of each kind hubs lists when no count is given. */
+export const DEFAULT_TOP = 10;
+
 /**
  * Files that import `file`, directly or through up to `depth` hops, and the files it imports.
  * @param {{edges: Array<{from: string, to: string}>}} graph
@@ -16,7 +21,7 @@ import { langOf } from './graph.mjs';
  * @param {number} [depth]
  * @returns {{nodes: Map<string, number>, edges: Array<{from: string, to: string}>}} node → hop (0 = the focus, -1 = imported by the focus)
  */
-export function fileFocus(graph, file, depth = 2) {
+export function fileFocus(graph, file, depth = DEFAULT_FOCUS_DEPTH) {
   const nodes = new Map([[file, 0]]);
   const edges = [];
   let frontier = [file];
@@ -79,7 +84,7 @@ export function pathBetween(graph, from, to) {
  * @param {number} [top]
  * @returns {{in: Array<{file: string, count: number}>, out: Array<{file: string, count: number}>}}
  */
-export function hubs(graph, top = 10) {
+export function hubs(graph, top = DEFAULT_TOP) {
   const count = (key) => {
     const n = new Map();
     for (const e of graph.edges) n.set(e[key], (n.get(e[key]) ?? 0) + (e.count ?? 1));

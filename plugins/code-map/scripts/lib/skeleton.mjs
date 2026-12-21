@@ -16,6 +16,9 @@
  * @property {string} conf
  */
 
+/** Hops of edges and links skeletonOf follows when none is given. */
+export const DEFAULT_SKELETON_DEPTH = 3;
+
 /**
  * The skeleton of the flow that starts at `from`.
  * @param {{edges: Array<{from: string, to: string, kind: string, key?: string, conf?: string, lines?: [number, number]}>}} view
@@ -29,7 +32,7 @@
  *   link joined; those in reached files are listed so the reader knows what the frame may miss
  * @returns {{regions: Array<{id: string, name: string, events: SkeletonEvent[]}>, text: string}}
  */
-export function skeletonOf(view, from, { groupOf, depth = 3, header, unresolved = [] }) {
+export function skeletonOf(view, from, { groupOf, depth = DEFAULT_SKELETON_DEPTH, header, unresolved = [] }) {
   const { reached, crossed } = walk(view.edges, from, depth);
   const regions = new Map();
   const taken = new Map();

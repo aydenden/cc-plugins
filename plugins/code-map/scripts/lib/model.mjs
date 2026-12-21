@@ -163,13 +163,16 @@ export function buildView(model, graph, { open = [] } = {}) {
   return { model, byId, opened, owner, nodes: [...nodes], edges: merged, unplaced, excluded, unmatchedExternals, fileCount, nodeOf };
 }
 
+/** Arrows above which a map is too busy to read and viewWarnings says so. */
+export const DEFAULT_MAX_EDGES = 25;
+
 /**
  * Warnings the reader should act on before trusting the map.
  * @param {ReturnType<typeof buildView>} view
  * @param {{maxEdges?: number}} [opts]
  * @returns {string[]}
  */
-export function viewWarnings(view, { maxEdges = 25 } = {}) {
+export function viewWarnings(view, { maxEdges = DEFAULT_MAX_EDGES } = {}) {
   const w = [];
   if (view.unplaced.length) w.push(`${view.unplaced.length} file(s) unplaced — add them to a group's paths or to exclude`);
   if (view.edges.length > maxEdges) w.push(`${view.edges.length} arrows (> ${maxEdges}) — open fewer groups, mark a hub quiet, or draw one box at a time`);

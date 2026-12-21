@@ -16,23 +16,23 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { evict, openRepoCache, readJson, touch, writeAtomic } from './lib/cache.mjs';
-import { chartOf, compareExpect, explore, pathTo, projectOnto, replay, replayReport, report, sequenceOf } from './lib/check.mjs';
+import { chartOf, compareExpect, DEFAULT_MAX_STATES, DEFAULT_PER_RULE, explore, pathTo, projectOnto, replay, replayReport, report, sequenceOf } from './lib/check.mjs';
 import { fromChannels } from './lib/channels.mjs';
-import { ghChanges, gitChanges, summarize, worktreeFiles } from './lib/changes.mjs';
+import { CHANGES_LISTED, ghChanges, gitChanges, summarize, worktreeFiles } from './lib/changes.mjs';
 import { emit, provenanceLine } from './lib/emit.mjs';
 import { blobOid, mergeFacts, planFacts } from './lib/fact-cache.mjs';
 import { extractInParallel, openPool, threadsFor } from './lib/fact-pool.mjs';
 import { extractFacts } from './lib/facts.mjs';
-import { fileFocus, hubs, pathBetween, symbolFocus, textSymbolFocus } from './lib/focus.mjs';
+import { DEFAULT_FOCUS_DEPTH, DEFAULT_TOP, fileFocus, hubs, pathBetween, symbolFocus, textSymbolFocus } from './lib/focus.mjs';
 import { buildGraph, isManifest, langOf, makeContext } from './lib/graph.mjs';
 import { LINK_KINDS } from './lib/link.mjs';
 import { fromMachine, loadXstate } from './lib/machine.mjs';
 import { openGrammars } from './lib/grammars.mjs';
-import { assignFiles, buildView, busiestBoxes, foldChanges, groupsWithChanges, validateModel, viewWarnings } from './lib/model.mjs';
-import { query } from './lib/query.mjs';
+import { assignFiles, buildView, busiestBoxes, DEFAULT_MAX_EDGES, foldChanges, groupsWithChanges, validateModel, viewWarnings } from './lib/model.mjs';
+import { DEFAULT_NEIGHBOUR_DEPTH, query } from './lib/query.mjs';
 import { renderSequence, renderStates, renderStructure } from './lib/render.mjs';
 import { subfolderOf } from './lib/repo.mjs';
-import { skeletonOf } from './lib/skeleton.mjs';
+import { DEFAULT_SKELETON_DEPTH, skeletonOf } from './lib/skeleton.mjs';
 
 const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', 'build', 'target', 'vendor', '.venv', 'venv', '__pycache__', '.next', 'out', 'coverage']);
 const MAX_FILE_BYTES = 1024 * 1024;
@@ -53,7 +53,7 @@ const FILTER_OPTIONS = [
   ['--lang js,py', 'only files of these languages (as extract lists them)'],
   ['--exclude RE', 'drop files matching RE'],
   ['--focus RE', 'only files matching RE and their neighbours'],
-  ['--focus-depth N', 'hops of neighbours --focus keeps (default 1)'],
+  ['--focus-depth N', `hops of neighbours --focus keeps (default ${DEFAULT_NEIGHBOUR_DEPTH})`],
   ['--reaches RE', 'only files matching RE and everything that depends on them'],
   ['--fold-barrels', 'skip re-export-only files: an import of one goes to the files its names come from'],
 ];
@@ -74,7 +74,7 @@ const HELP = {
       ['--changes', 'overlay the last `changes` result'],
       ['--open-changes', 'overlay it and open every group it touches'],
       ['--summaries', 'add each group summary to its box'],
-      ['--max-edges N', 'warn above N arrows (default 25)'],
+      ['--max-edges N', `warn above N arrows (default ${DEFAULT_MAX_EDGES})`],
       ['--model FILE', 'a model.json other than the cached one'],
       ...FILTER_OPTIONS, ...OUTPUT_OPTIONS, REPO_OPTION,
     ],
@@ -85,7 +85,7 @@ const HELP = {
       ['--pr N', 'a GitHub pull request (needs gh)'],
       ['--range A..B', 'a git range on a local clone'],
       ['--working', 'the working tree against HEAD'],
-      ['--all', 'list every file, not the first 50'],
+      ['--all', `list every file, not the first ${CHANGES_LISTED}`],
       REPO_OPTION,
     ],
   },
@@ -94,7 +94,7 @@ const HELP = {
     options: [
       ['--file PATH', 'a repo-relative file'],
       ['--symbol NAME', 'a name declared somewhere in the repo'],
-      ['--depth N', 'hops of importers to follow (default 2)'],
+      ['--depth N', `hops of importers to follow (default ${DEFAULT_FOCUS_DEPTH})`],
       ['--model FILE', 'a model.json other than the cached one, for group names'],
       KINDS_OPTION, ...FILTER_OPTIONS, COLLAPSE_OPTION, ...OUTPUT_OPTIONS, REPO_OPTION,
     ],
@@ -104,21 +104,21 @@ const HELP = {
     does: 'a state model to start from: a region per group and the events of the integration links a flow from a file crosses; no rules',
     options: [
       ['--from PATH', 'the file the flow starts in'],
-      ['--depth N', 'hops of edges and links to follow (default 3)'],
+      ['--depth N', `hops of edges and links to follow (default ${DEFAULT_SKELETON_DEPTH})`],
       ['--out FILE', 'also write the model to FILE'],
       ['--model FILE', 'a model.json other than the cached one; its groups are the regions (top folders without one)'],
       KINDS_OPTION, ...FILTER_OPTIONS, REPO_OPTION,
     ],
   },
-  hubs: { does: 'files with the most incoming and outgoing edges', options: [['--top N', 'how many of each (default 10)'], ...FILTER_OPTIONS, COLLAPSE_OPTION, ...OUTPUT_OPTIONS, REPO_OPTION] },
+  hubs: { does: 'files with the most incoming and outgoing edges', options: [['--top N', `how many of each (default ${DEFAULT_TOP})`], ...FILTER_OPTIONS, COLLAPSE_OPTION, ...OUTPUT_OPTIONS, REPO_OPTION] },
   check: {
     does: 'explore a state model (MODEL.mjs: one machine, or machines that message each other) for broken rules; exits 1 when one breaks',
     options: [
       ['--name NAME', 'name of the result folder (default: the model file name)'],
       ['--out DIR', 'write chart.mmd, report.txt and sequence-<rule>.mmd here (default: <cache>/states/<name>/)'],
       ['--region NAME', 'chart one parallel region, or one machine of a model of machines'],
-      ['--max-states N', 'stop exploring after N states'],
-      ['--per-rule N', 'counterexamples kept per broken rule, one per state label (default 3)'],
+      ['--max-states N', `stop exploring after N states (default: the model's maxStates, else ${DEFAULT_MAX_STATES})`],
+      ['--per-rule N', `counterexamples kept per broken rule, one per state label (default ${DEFAULT_PER_RULE})`],
       ['--expect FILE', 'JSON of {"Rule": "holds"|"breaks"}; exit 1 only when a verdict differs from it'],
       ['--replay FILE', 'walk a JSON trace of events instead of exploring; writes replay.txt and sequence.mmd, exits 1 if it breaks a rule or leaves the model'],
       REPO_OPTION,
@@ -592,7 +592,7 @@ async function cmdMap(args) {
   };
   const { text } = output(result, args, provenanceOf(args, graph.stamp, graph.builtAt));
   if (typeof args.format !== 'string' || args.format === 'mermaid') writeAtomic(path.join(cache.dir, 'map.mmd'), text);
-  const maxEdges = intArg(args['max-edges'], 'max-edges') ?? 25;
+  const maxEdges = intArg(args['max-edges'], 'max-edges') ?? DEFAULT_MAX_EDGES;
   const notes = viewWarnings(view, { maxEdges });
   if (view.edges.length > maxEdges) {
     // proposed, not drawn: one chart per answer keeps each one readable
@@ -651,8 +651,6 @@ async function cmdChanges(args) {
   };
 }
 
-const CHANGES_LISTED = 50;
-
 /** Lines as git counts them: a final newline ends the last line rather than starting another. */
 const lineCount = (text) => (text === '' ? 0 : text.split('\n').length - (text.endsWith('\n') ? 1 : 0));
 
@@ -691,7 +689,7 @@ async function cmdFocus(args) {
     // the focus file must stay a node of its own, so folding comes after the lens
     const view = filtered(graph, { ...args, collapse: undefined }, { joinLinks: true });
     requireFile(view, args.file);
-    const { nodes, edges: reached } = fileFocus(view, args.file, intArg(args.depth, 'depth') ?? 2);
+    const { nodes, edges: reached } = fileFocus(view, args.file, intArg(args.depth, 'depth'));
     const edges = reached.map((e) => (e.conf ? shownLink(e) : e));
     const roleOf = (hop) => (hop === 0 ? 'focus' : hop < 0 ? 'dependency' : 'user');
     let list = [...nodes].sort((a, b) => a[1] - b[1]).map(([file, hop]) => ({ id: file, role: roleOf(hop), group: groupName(file) }));
@@ -780,20 +778,21 @@ async function cmdSkeleton(args) {
   const { groupOf } = modelGroups(cache, args, graph.files);
   // without a model, a file's top folder is its region
   const regionOf = (f) => groupOf(f) ?? (f.includes('/') ? { id: f.split('/')[0], name: `${f.split('/')[0]}/` } : { id: 'root', name: '.' });
+  const depth = intArg(args.depth, 'depth') ?? DEFAULT_SKELETON_DEPTH;
   const { regions, text } = skeletonOf(view, args.from, {
     groupOf: regionOf,
-    depth: intArg(args.depth, 'depth') ?? 3,
+    depth,
     header: provenanceLine(provenanceOf(args, graph.stamp, graph.builtAt)),
     unresolved: graph.unresolved ?? [],
   });
   if (typeof args.out === 'string') writeAtomic(path.resolve(args.out), `${text}\n`);
   const events = regions.reduce((n, r) => n + r.events.length, 0);
-  return { text, notes: [events ? `${regions.length} region(s), ${events} event(s)` : `no integration link within ${intArg(args.depth, 'depth') ?? 3} hop(s) of ${args.from} — try a larger --depth`] };
+  return { text, notes: [events ? `${regions.length} region(s), ${events} event(s)` : `no integration link within ${depth} hop(s) of ${args.from} — try a larger --depth`] };
 }
 
 async function cmdHubs(args) {
   const { graph } = await extract(args.repo ?? process.cwd(), envArg(args));
-  const top = hubs(filtered(graph, args, { withCollapse: true }), intArg(args.top, 'top') ?? 10);
+  const top = hubs(filtered(graph, args, { withCollapse: true }), intArg(args.top, 'top'));
   const nodes = [...top.in.map((h) => ({ id: h.file, role: 'in', count: h.count })), ...top.out.map((h) => ({ id: h.file, role: 'out', count: h.count }))];
   const barrels = new Set(Object.keys(graph.barrels ?? {}));
   const shown = [...new Set(nodes.map((n) => n.id).filter((f) => barrels.has(f)))];
