@@ -31,6 +31,7 @@ import { openGrammars } from './lib/grammars.mjs';
 import { assignFiles, buildView, busiestBoxes, foldChanges, groupsWithChanges, validateModel, viewWarnings } from './lib/model.mjs';
 import { query } from './lib/query.mjs';
 import { renderSequence, renderStates, renderStructure } from './lib/render.mjs';
+import { subfolderOf } from './lib/repo.mjs';
 import { skeletonOf } from './lib/skeleton.mjs';
 
 const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', 'build', 'target', 'vendor', '.venv', 'venv', '__pycache__', '.next', 'out', 'coverage']);
@@ -45,7 +46,7 @@ const OUTPUT_OPTIONS = [
   ['--format mermaid|text|json', 'mermaid draws a chart; text lists paths under their shared folder; json keeps whole paths'],
   ['--out FILE', 'also write the output to FILE'],
 ];
-const REPO_OPTION = ['--repo DIR', 'the repository to read (default: the current directory)'];
+const REPO_OPTION = ['--repo DIR', 'any folder inside the repository to read (default: the current directory); the whole repo is read from its git root — narrow with --prefix'];
 // one set of graph filters for every lens; lib/query.mjs gives them their meaning
 const FILTER_OPTIONS = [
   ['--prefix a/,b/', 'only files under these folders'],
@@ -294,13 +295,27 @@ async function openRepo(dir) {
   const top = await runAsync('git', ['rev-parse', '--show-toplevel', 'HEAD'], dir);
   if (top.status === 0) {
     const [root, head] = top.stdout.trim().split('\n');
+    noteSubfolder(dir, root);
     return { root, git: true, head, status: status.then(succeeded('git', STATUS)), calls: 2 };
   }
   // HEAD names no commit yet, or the folder is in no repo — then status fails too
   const s = await status;
   if (s.status !== 0) return { root: path.resolve(dir), git: false, head: null, status: null, calls: 2 };
   const root = run('git', ['rev-parse', '--show-toplevel'], dir).trim();
+  noteSubfolder(dir, root);
   return { root, git: true, head: 'no-head', status: Promise.resolve(s.stdout), calls: 3 };
+}
+
+/**
+ * Warn when the folder is below the repo root: the whole repo is read anyway, so a subfolder
+ * narrows nothing. Written straight to stderr because a JSON result drops its notes.
+ */
+function noteSubfolder(dir, root) {
+  // git reports the root with links resolved, so the folder is resolved the same way
+  let real;
+  try { real = fs.realpathSync.native(path.resolve(dir)); } catch { return; }
+  const sub = subfolderOf(real, root, { caseless: process.platform === 'win32' || process.platform === 'darwin' });
+  if (sub) process.stderr.write(`note: code-map reads the whole repo ${root}, not ${sub} — narrow with --prefix ${sub}\n`);
 }
 
 /**

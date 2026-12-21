@@ -474,6 +474,29 @@ test('every chart names the command, commit, graph time and run time right under
   assert.match(lineAfterDiagram(check.stdout), withMarker('%%', header('check .+', head, true, false)));
 });
 
+test('a subfolder as --repo or as the working folder reads the whole repo and says to narrow with --prefix', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const { repo } = committedRepo(tmp, { 'wumpus/web/a.ts': "import '../../glorp/b';\n", 'glorp/b.ts': '' });
+  const cache = path.join(tmp, 'cache');
+  const note = /reads the whole repo .+ — narrow with --prefix wumpus\/web\//;
+
+  const given = cm(['extract', '--repo', path.join(repo, 'wumpus', 'web')], cache);
+  assert.equal(given.status, 0, given.stderr);
+  assert.match(given.stderr, note);
+  assert.equal(JSON.parse(given.stdout).sourceFiles, 2);
+
+  const inside = spawnSync(process.execPath, [CLI, 'hubs', '--format', 'text'], {
+    cwd: path.join(repo, 'wumpus', 'web'), encoding: 'utf8', env: { ...process.env, CODE_MAP_CACHE_DIR: cache },
+  });
+  assert.equal(inside.status, 0, inside.stderr);
+  assert.match(inside.stderr, note);
+
+  const atRoot = cm(['extract', '--repo', repo], cache);
+  assert.equal(atRoot.status, 0, atRoot.stderr);
+  assert.doesNotMatch(atRoot.stderr, /--prefix/);
+});
+
 function withMarker(marker, re) {
   return new RegExp(`^${marker} ${re.source.slice(1)}`);
 }
