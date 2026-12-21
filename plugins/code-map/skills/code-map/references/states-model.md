@@ -211,13 +211,13 @@ sequenceDiagram
   - 모델에서 나갈 길이 있는 상자는 화살표가 하나 이상 남아 있어야 한다.
   - 한 화살표의 단계를 일부만 숨기지 않는다.
   - 무엇을 숨겼는지 답에 적는다.
-- 모델 상태가 500개를 넘으면 그림에는 깨진 규칙까지의 경로만 그린다(`bugPath` 파랑 테두리).
-- 병렬 영역이 여럿이면 영역 조합마다 상자가 생겨 그림이 커진다. `--region <영역 이름>`(`machines` 모델이면 머신 이름)은 탐색은 그대로 두고 **그 영역의 상태만** 상자로, 그 영역을 움직이는 단계만 화살표로 그린다. 화살표가 20개를 넘으면 보고 끝에 영역마다 `--region` 명령을 제안한다 — 그림은 한 번에 한 장이다.
+- 모델 상태가 너무 많으면 그림에는 깨진 규칙까지의 경로만 그린다(`bugPath` 파랑 테두리). 그렇게 했으면 보고가 알린다.
+- 병렬 영역이 여럿이면 영역 조합마다 상자가 생겨 그림이 커진다. `--region` 은 탐색은 그대로 두고 **그 영역의 상태만** 상자로, 그 영역을 움직이는 단계만 화살표로 그린다. 화살표가 많으면 보고 끝에 영역마다 `--region` 명령을 제안한다 — 그림은 한 번에 한 장이다.
 - 깨진 규칙의 경로는 영역(또는 머신)별 레인의 `sequenceDiagram` 으로도 나온다(`sequence-<규칙>.mmd`). `skeleton` 뼈대처럼 `SEND_<키>`·`RECEIVE_<키>` 이벤트를 쓰면 `RECEIVE_` 가 그 앞의 같은 키 `SEND_` 영역에서 오는 화살표로 그려진다. 앞에 짝이 없으면 `(no send on this path)` 메모다.
 
 ## 출력
 
-stdout 은 `stateDiagram-v2` Mermaid 이고, stderr 는 보고다. 보고는 규칙마다 판정 한 줄로 시작한다. 깨진 규칙에는 가장 짧은 반례의 번호 붙은 경로가 붙고, 각 줄은 `2. the request retries → Paying {charges: 2}` 처럼 상태 라벨(`view.state`, 없으면 말단 상태)과 **그 규칙이 읽은 context 키의 값만** 보인다. 같은 규칙을 다른 라벨의 상태에서도 깨면 라벨마다 가장 짧은 것을 `also: <라벨> in N step(s)` 한 줄로 더하고, 위반 상태가 여럿이면 총수(`N breaking state(s) in all`)를 적는다. 규칙당 반례 수는 `--per-rule N`(기본 3)이다.
+stdout 은 `stateDiagram-v2` Mermaid 이고, stderr 는 보고다. 보고는 규칙마다 판정 한 줄로 시작한다. 깨진 규칙에는 가장 짧은 반례의 번호 붙은 경로가 붙고, 각 줄은 `2. the request retries → Paying {charges: 2}` 처럼 상태 라벨(`view.state`, 없으면 말단 상태)과 **그 규칙이 읽은 context 키의 값만** 보인다. 같은 규칙을 다른 라벨의 상태에서도 깨면 라벨마다 가장 짧은 것을 `also: <라벨> in N step(s)` 한 줄로 더하고, 위반 상태가 여럿이면 총수(`N breaking state(s) in all`)를 적는다. 규칙당 반례 수는 `--per-rule` 로 정한다.
 
 맨 위 checkout 모델의 보고:
 
@@ -232,7 +232,7 @@ Explored 7 state(s).
   3 breaking state(s) in all
 ```
 
-결과는 `<cache>/<repo-key>/states/<이름>/chart.mmd`·`report.txt`(깨진 규칙이 있으면 `sequence-<규칙>.mmd` 도)에 남는다. `--out DIR` 을 주면 그 폴더에 쓴다 — 다음 작업이 다시 돌려 볼 근거로 남길 때 쓴다. `report.txt` 첫 줄과 그림의 선언 다음 줄에는 출처 머리줄(`code-map@<판> check <인자> | HEAD <커밋>(dirty) | graph none | at <시각>`)이 붙는다. 종료코드는 깨진 규칙이 있으면 1, 없으면 0 이다. `machine`(또는 `machines`)이 없는 모델, 모델에 없는 `--region` 이름, 형식이 틀린 `--expect`·`--replay` 파일은 종료코드 2, 플러그인 설치에 xstate 가 없으면 종료코드 3 으로 멈춘다(플러그인을 다시 설치하거나 업데이트한다).
+결과 파일이 어디에 무엇으로 남는지와 종료코드는 `check --help` 가 정한다. 다음 작업이 다시 돌려 볼 근거로 남길 때는 `--out DIR` 로 폴더를 정한다. `report.txt` 첫 줄과 그림의 선언 다음 줄에는 출처 머리줄(`code-map@<판> check <인자> | HEAD <커밋>(dirty) | graph none | at <시각>`)이 붙는다. xstate 가 없다며 멈추면 플러그인을 다시 설치하거나 업데이트한다.
 
 ## 모델을 회귀 테스트로 (`--expect`)
 
@@ -242,17 +242,17 @@ Explored 7 state(s).
 { "ChargedOnce": "breaks", "NoDeadlock": "holds" }
 ```
 
-`check flow.model.mjs --expect flow.expect.json` 은 판정이 하나라도 다르면 `expect: ChargedOnce should hold but breaks` 처럼 적고 종료코드 1, 모두 같으면 깨진 규칙이 있어도 0 이다. 모델에 없는 규칙 이름은 어긋남이다. 상한에서 멈춰 판정하지 못한 규칙은 `holds` 와도 `breaks` 와도 맞지 않는다. 버그를 고친 뒤에는 파일의 `breaks` 를 `holds` 로 바꾼다.
+`check flow.model.mjs --expect flow.expect.json` 은 판정이 다른 규칙을 `expect: ChargedOnce should hold but breaks` 처럼 적는다. 적어 둔 대로 깨지는 규칙은 실패가 아니다. 모델에 없는 규칙 이름은 어긋남이다. 상한에서 멈춰 판정하지 못한 규칙은 `holds` 와도 `breaks` 와도 맞지 않는다. 버그를 고친 뒤에는 파일의 `breaks` 를 `holds` 로 바꾼다.
 
 ## 버그 경로 확인 (`--replay`)
 
 모델이 코드를 설명한다면, 보고의 경로를 실제 코드에서 한 이벤트에 한 단계씩 재생한다(테스트나 재현). 재현되지 않으면 코드가 아니라 모델을 의심한다. 반대로 증명할 수 있을 때까지 그렇게 본다. 코드가 이미 XState 머신이면 그 설정을 그대로 `machine` 에 옮긴다.
 
-반대 방향도 있다. 실제 시스템에서 본 이벤트 순서(로그·재현 기록)를 JSON 배열로 적어 `check flow.model.mjs --replay trace.json` 으로 모델에 재생한다. 이벤트는 `{ "type": "PAY", "amount": 4 }` 처럼 페이로드를 그대로 싣는다 — `events` 에 적은 후보 값과 상관없다. 탐색 대신 그 순서만 밟고, 단계마다 상태 라벨과 규칙이 읽은 값, 규칙별 `BREAKS at step N` 또는 `holds along the trace` 를 `replay.txt` 에, 밟은 순서를 `sequence.mmd` 에 쓴다. 모델이 밟을 수 없는 단계에서는 `step N left the model: …` 로 멈춘다 — 실제로 일어난 순서를 모델이 허락하지 않는다는 뜻이므로 모델을 고칠 근거다. 규칙이 깨지거나 모델을 벗어나면 종료코드 1 이다.
+반대 방향도 있다. 실제 시스템에서 본 이벤트 순서(로그·재현 기록)를 JSON 배열로 적어 `check flow.model.mjs --replay trace.json` 으로 모델에 재생한다. 이벤트는 `{ "type": "PAY", "amount": 4 }` 처럼 페이로드를 그대로 싣는다 — `events` 에 적은 후보 값과 상관없다. 탐색 대신 그 순서만 밟고, 단계마다 상태 라벨과 규칙이 읽은 값, 규칙별 `BREAKS at step N` 또는 `holds along the trace` 를 적는다. 모델이 밟을 수 없는 단계에서는 `step N left the model: …` 로 멈춘다 — 실제로 일어난 순서를 모델이 허락하지 않는다는 뜻이므로 모델을 고칠 근거다.
 
 ## 통합 지점에서 시작하기 (`skeleton`)
 
-여러 모듈을 건너는 흐름(화면의 호출 → 서버 라우트 → 테이블, 응답 → 화면 상태)은 `skeleton --from <파일> --out flow.model.mjs` 로 뼈대부터 만든다. 그 파일에서 import 와 통합 링크를 따라 `--depth`(기본 3) 홉 앞으로 걸으며 건넌 링크마다 보내는 쪽 `SEND_<종류>_<키>`, 받는 쪽 `RECEIVE_<종류>_<키>` 이벤트를 만들고, model.json 그룹(없으면 맨 위 폴더)마다 병렬 영역 하나에 넣는다. 발사와 도착이 처음부터 다른 이벤트라 위 요청·응답 템플릿의 원칙을 그대로 따른다.
+여러 모듈을 건너는 흐름(화면의 호출 → 서버 라우트 → 테이블, 응답 → 화면 상태)은 `skeleton --from <파일> --out flow.model.mjs` 로 뼈대부터 만든다. 그 파일에서 import 와 통합 링크를 따라 `--depth` 홉 앞으로 걸으며 건넌 링크마다 보내는 쪽 `SEND_<종류>_<키>`, 받는 쪽 `RECEIVE_<종류>_<키>` 이벤트를 만들고, model.json 그룹(없으면 맨 위 폴더)마다 병렬 영역 하나에 넣는다. 발사와 도착이 처음부터 다른 이벤트라 위 요청·응답 템플릿의 원칙을 그대로 따른다.
 
 - 뼈대에는 영역마다 `idle` 상태 하나와 이벤트만 있다. 규칙은 비어 있다 — **코드가 아닌 출처에서 받아 채운다**("모델이 증거가 되려면"). 상태·가드·context 는 그 규칙에 필요한 것만 더한다. 쓰지 않는 이벤트는 지운다.
 - 상태를 채우면 뼈대의 `checkDeadlock: false` 를 지운다.

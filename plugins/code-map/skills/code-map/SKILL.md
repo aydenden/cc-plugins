@@ -61,7 +61,7 @@ extract 가 알려 준 경로에 `model.json` 이 없으면 쓴다. 스키마와
 - `unplaced` 가 0 이다.
 - 화살표가 의도한 이야기(web → server → db)를 말한다.
 - 모든 상자와 연결된 상자는 쪼개거나 quiet 로 둔다. 아무것과도 연결되지 않은 상자는 합치거나 link 를 단다.
-- 화살표가 25개를 넘으면(경고가 뜬다) 접는다. 접어도 많으면 stderr 에 화살표가 가장 많은 상자마다 그 상자와 이웃만 그리는 `map --focus '…'` 명령이 나온다 — 한 번에 그림 한 장 원칙대로, 필요한 장만 골라 돌린다.
+- 화살표 수 경고가 뜨면 접는다. 접어도 많으면 stderr 에 화살표가 가장 많은 상자마다 그 상자와 이웃만 그리는 `map --focus '…'` 명령이 나온다 — 한 번에 그림 한 장 원칙대로, 필요한 장만 골라 돌린다.
 
 ## 3. 렌즈 실행
 
@@ -75,7 +75,7 @@ node "$CM" changes --pr 123                # gh: REST pulls/N/files, 최대 3000
 node "$CM" changes --working               # 커밋 전 작업 트리
 node "$CM" map --changes --open-changes    # 바뀐 그룹만 열고 +추가 −삭제 표시
 ```
-`gh pr view --json files` 는 쓰지 않는다. GraphQL 이 100개에서 잘라 버리기 때문이다(`references/change-sources.md`). `changes` 출력은 상태별(A·M·D·R)·폴더별(앞 두 단계) 수와 줄 수(`total`·`folders`)에 파일 목록 50개다. 50개를 넘으면 `more` 가 나오고, 전부 보려면 `--all` 을 준다. 맵 밖(exclude·unplaced)에 떨어진 변경 파일은 stderr 에 따로 나오니, 빠뜨리지 말고 답에 적는다.
+`gh pr view --json files` 는 쓰지 않는다. GraphQL 이 100개에서 잘라 버리기 때문이다(`references/change-sources.md`). 변경이 많으면 출력의 `total`·`folders` 수로 먼저 답하고, 목록이 잘렸다는 `more` 가 보이면 필요할 때만 `--all` 을 준다. 맵 밖(exclude·unplaced)에 떨어진 변경 파일은 stderr 에 따로 나오니, 빠뜨리지 말고 답에 적는다.
 
 **focus**
 ```bash
@@ -84,17 +84,14 @@ node "$CM" focus --symbol chargeCard                        # 선언 파일 + �
 node "$CM" path --from src/web/app.ts --to src/db/pool.ts   # 엣지 방향을 따라 가장 짧은 사슬(없으면 반대 방향)
 node "$CM" hubs --top 10                                    # 가장 많이 의존받는(in)·의존하는(out) 파일, 기본 JSON
 ```
-path 와 focus --file 은 import 간선과 함께 **통합 링크**(호출 ↔ 라우트, RPC·이벤트, 같은 테이블, 프론트 상태 키)를 건너간다. 그림에서 확인된 링크는 굵은 선(`==>`), 규약으로 추정한 링크는 점선(`-.->`)이고 라벨은 `종류 키`다. 라벨 끝 `?` 는 받는 쪽 후보가 둘 이상이라는 뜻이니 답에 그렇게 적는다. `--kinds http,state` 로 종류를 좁히고 `--kinds import` 로 링크를 뺀다. URL 이 환경 변수로 만들어져 링크가 비면 `extract --env NAME=value` 로 값을 준다. `graph.json` 의 `unresolved` 는 짝을 못 찾은 지점, `coverage` 의 gaps 는 문법이 못 읽어 지점을 놓쳤을 수 있는 파일이다 — "링크 없음"을 "연결 없음"으로 답하기 전에 둘을 본다.
-**그래프 필터** — map·focus·path·hubs 가 같은 필터를 거친 그래프를 읽는다(dependency-cruiser 옵션 이름).
+path 와 focus --file 은 import 간선과 함께 **통합 링크**(호출 ↔ 라우트, RPC·이벤트, 같은 테이블, 프론트 상태 키)를 건너간다. 그림에서 확인된 링크는 굵은 선(`==>`), 규약으로 추정한 링크는 점선(`-.->`)이고 라벨은 `종류 키`다. 라벨 끝 `?` 는 받는 쪽 후보가 둘 이상이라는 뜻이니 답에 그렇게 적는다. 질문이 한 종류의 연결에 있으면 `--kinds` 로 좁힌다. URL 이 환경 변수로 만들어져 링크가 비면 `extract --env NAME=value` 로 값을 준다. `graph.json` 의 `unresolved` 는 짝을 못 찾은 지점, `coverage` 의 gaps 는 문법이 못 읽어 지점을 놓쳤을 수 있는 파일이다 — "링크 없음"을 "연결 없음"으로 답하기 전에 둘을 본다.
+**그래프 필터** — 그래프를 읽는 명령은 같은 필터(dependency-cruiser 옵션 이름)를 받는다. 무엇이 있고 어느 명령이 받는지는 `CM --help` 가 정한다. 큰 저장소는 그리기 전에 필터로 좁힌다.
 ```bash
 node "$CM" hubs --prefix src/ --exclude '\.(spec|test)\.'    # 테스트를 빼고 src/ 안에서만 센다
-node "$CM" hubs --collapse 2                                  # 앞 두 단계 폴더로 접어 센다(정규식도 받음)
-node "$CM" focus --file src/a.ts --lang js --collapse 1      # 결과를 폴더로 접되 초점 파일은 그대로
-node "$CM" path --from A --to B --fold-barrels                # index.ts 같은 재수출 전용 파일을 건너뛴다
 ```
-`--focus RE [--focus-depth N]` 은 일치 파일과 N 겹 이웃(가장 바깥 고리끼리의 화살표는 뺀다), `--reaches RE` 는 일치 파일과 그것에 의존하는 모든 파일만 남긴다. `--collapse` 는 focus --file 과 hubs 에서만 받는다. hubs 상위에 barrel(export 가 선언보다 많고 3개를 넘는 재수출 파일)이 있으면 stderr 가 알려 준다 — barrel 은 모두가 거쳐 가서 허브로 뜰 뿐이니 `--fold-barrels` 로 다시 센다. 재수출 사실은 JS·TS 계열의 `export … from` 과 Rust `pub use` 에서만 읽는다.
+hubs 상위에 barrel 이 있으면 stderr 가 알려 준다 — barrel 은 모두가 거쳐 가서 허브로 뜰 뿐이니 `--fold-barrels` 로 다시 센다. 재수출 사실은 JS·TS 계열의 `export … from` 과 Rust `pub use` 에서만 읽는다.
 
-그림 대신 목록이 필요하면 `--format text`(공통 폴더를 뗀 경로, 그룹, 화살표 목록) 또는 `--format json`(전체 경로)을 준다. map·focus·path·hubs 가 같은 형식을 받고, `--out FILE` 로 같은 내용을 파일에도 쓴다. 큰 저장소에서 결과를 다른 스크립트로 거르려면 보조 스크립트를 짜기 전에 `--format json` 부터 쓴다.
+큰 저장소에서 결과를 다른 스크립트로 거르려면 보조 스크립트를 짜기 전에 `--format json` 부터 쓴다.
 `--symbol` 은 선언과 참조(문자열·주석 밖)를 이름으로 맞춘다. 그래서 이름이 같은 다른 심볼도 잡히고 별칭을 통한 호출은 놓친다. 선언 파일에 엣지로 닿지 않는 사용처는 그림의 화살표에 "no import — same name?" 이 붙는다. 문법이 없어 정규식으로 읽은 파일은 단어 일치라 제목에 "(some files by text match)" 가 붙는다. 그런 결과는 답에 "근사"라고 적는다. `detect` 에서 codegraph 가 보이면 호출 수준 답은 `codegraph callers|impact <심볼> --json` 으로 받는다. 첫 사용이면 `codegraph init` 이 필요하다.
 
 **states**: `references/states-model.md` 를 읽고 모델을 XState v5 머신 설정으로 쓴다.
@@ -107,7 +104,7 @@ node "$CM" path --from A --to B --fold-barrels                # index.ts 같은 
 6. **버그 경로는 실제 코드에 재생한다.** 테스트나 재현으로, 이벤트 하나에 한 단계씩 따라간다(통합 지점 재생 순서는 `references/states-model.md` "반례를 코드에서 재생하기"). 재현되지 않으면 모델이 틀렸다고 보고 고친다. 실제로 관찰한 이벤트 순서가 있으면 `--replay trace.json` 으로 모델에 재생해 모델이 그 순서를 허락하는지부터 본다.
 7. 판정을 확인했으면 `<이름>.expect.json` 에 적어 두고 다음부터 `--expect` 로 돌린다. 모델이 회귀 테스트가 된다.
 
-상태가 상한(기본 50,000)에 닿으면 상수를 줄이거나 `maxStates` 를 올린다. `detect` 에 `fizz` 가 있으면 FizzBee 스펙으로 옮기는 것을 제안한다. FizzBee 는 자체 스킬을 `fizz install-skills` 로 설치한다. Java 를 써도 되고 정식 TLA+ 가 필요하면 사용자에게 `/pstack:statechart` 를 안내한다. 그 스킬은 위임 호출이 막혀 있어서 대신 부를 수 없다.
+상태가 상한(`check --help`)에 닿으면 상수를 줄이거나 `maxStates` 를 올린다. `detect` 에 `fizz` 가 있으면 FizzBee 스펙으로 옮기는 것을 제안한다. FizzBee 는 자체 스킬을 `fizz install-skills` 로 설치한다. Java 를 써도 되고 정식 TLA+ 가 필요하면 사용자에게 `/pstack:statechart` 를 안내한다. 그 스킬은 위임 호출이 막혀 있어서 대신 부를 수 없다.
 
 ## 4. 답하기
 

@@ -130,6 +130,8 @@ const HELP = {
   cache: { does: 'where the cache is, how big, and evict now', options: [] },
 };
 
+const EXIT_CODES = 'exit codes: 0 ok · 1 a check found a broken rule · 2 usage or input error · 3 a tool or file failed';
+
 function helpText(cmd) {
   const optionLines = (options) => {
     const width = Math.max(0, ...options.map(([flag]) => flag.length)) + 2;
@@ -137,7 +139,7 @@ function helpText(cmd) {
   };
   if (cmd) {
     const h = HELP[cmd];
-    return [`code-map ${cmd}${cmd === 'check' ? ' MODEL.mjs' : ''} — ${h.does}`, ...(h.options.length ? ['', 'options:', ...optionLines(h.options)] : [])].join('\n');
+    return [`code-map ${cmd}${cmd === 'check' ? ' MODEL.mjs' : ''} — ${h.does}`, ...(h.options.length ? ['', 'options:', ...optionLines(h.options)] : []), '', EXIT_CODES].join('\n');
   }
   const width = Math.max(...Object.keys(HELP).map((c) => c.length)) + 2;
   const taking = (option) => Object.keys(HELP).filter((c) => HELP[c].options.includes(option)).join(', ');
@@ -156,7 +158,7 @@ function helpText(cmd) {
     `--collapse (${taking(COLLAPSE_OPTION)}):`,
     ...optionLines([COLLAPSE_OPTION]),
     '',
-    'exit codes: 0 ok · 1 a check found a broken rule · 2 usage or input error · 3 a tool or file failed',
+    EXIT_CODES,
   ].join('\n');
 }
 

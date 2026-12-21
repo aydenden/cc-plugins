@@ -33,27 +33,27 @@
 import 가 잇지 않는 파일 사이의 연결 — 프론트 호출과 그 요청을 받는 서버 라우트, RPC·이벤트 발행과 구독, 같은 테이블을 쓰는 ORM 엔티티·쿼리, 같은 키를 쓰고 읽는 프론트 상태 — 를 `graph.json` 의 `links` 에 따로 둔다. 각 링크는 양 끝 파일·줄, 종류(`http`·`rpc`·`event`·`table`·`state`), 키, 신뢰도(`fact`: 키가 코드에 적혀 있음, `inferred`: 규약으로 채움)를 갖고, 받는 쪽이 둘 이상이면 `ambiguous` 다. 짝을 못 찾은 지점은 이유와 함께 `unresolved` 에, 문법이 못 읽어 지점을 놓쳤을 수 있는 파일은 종류별 `coverage` 의 gaps 에 남는다.
 
 - `extract --env VITE_API=/api,…` 는 URL·키를 만드는 환경 변수 값을 준다. `.env` 파일은 읽지 않는다. 준 값은 `graph.json` 에 남아 다음 실행이 그대로 쓰고, 값이 바뀌면 그래프를 다시 만든다.
-- path 와 focus --file 은 import 간선과 통합 링크를 함께 건너간다. Mermaid 에서 import 는 `-->`, 확인된 링크는 `==>`, 추정 링크는 `-.->` 이고 라벨은 `종류 키`(동점이면 끝에 `?`)다. `--kinds http,state` 는 그 종류만, `--kinds import` 는 import 간선만 따라간다. map·hubs 는 의존 간선만 본다.
-- `skeleton --from <파일> --out flow.model.mjs` 는 그 파일에서 `--depth`(기본 3) 홉 안에 건너는 링크마다 `SEND_…`·`RECEIVE_…` 이벤트를 model.json 그룹별 병렬 영역에 넣은 states 모델을 쓴다. 규칙은 비워 둔다 — 쓰는 법은 `skills/code-map/references/states-model.md` "통합 지점에서 시작하기".
+- path 와 focus --file 은 import 간선과 통합 링크를 함께 건너간다. Mermaid 에서 import 는 `-->`, 확인된 링크는 `==>`, 추정 링크는 `-.->` 이고 라벨은 `종류 키`(동점이면 끝에 `?`)다. 따라갈 종류는 `--kinds` 로 고른다. map·hubs 는 의존 간선만 본다.
+- `skeleton --from <파일> --out flow.model.mjs` 는 그 파일에서 `--depth` 홉 안에 건너는 링크마다 `SEND_…`·`RECEIVE_…` 이벤트를 model.json 그룹별 병렬 영역에 넣은 states 모델을 쓴다. 규칙은 비워 둔다 — 쓰는 법은 `skills/code-map/references/states-model.md` "통합 지점에서 시작하기".
 
 무엇과도 맞아 버리는 것은 잇지 않는다: 경로가 매개변수뿐인 라우트(prefix 를 못 찾은 `/:id`, 루트 `/`)는 `no-literal` 로 unresolved 에 남고, 런타임이 모든 객체에 주는 이벤트(`close`·`error`·`data`·`exit` 등)는 이름이 같아도 잇지 않으며, 클라이언트를 모르는 `x.get('key')` 는 문자열에 `/` 가 있을 때만 HTTP 호출로 본다. EF 가 마이그레이션마다 쓰는 스냅샷 파일의 테이블 매핑은 읽지 않는다.
 
 지원하는 라이브러리·프레임워크 목록과 행 형식은 `scripts/lib/point-packs.mjs` 머리 주석이 정한다.
 
-map·focus·path·hubs 는 `--format mermaid|text|json` 과 `--out FILE` 을 받는다. text 는 공통 폴더를 뗀 경로 목록, json 은 전체 경로다. 모든 결과에 출처 머리줄 `code-map@<판> <명령> <인자> | HEAD <커밋>(dirty) | graph <추출 시각> | at <실행 시각>` 이 붙는다 — Mermaid 는 선언 다음 줄 `%%` 주석, text·`report.txt` 는 첫 줄 `#`, json 은 `provenance`. 그림을 근거로 쓰는 후속 작업이 "지금 코드에서 실제로 돌린 결과인가"를 기계적으로 판정할 수 있게 한다.
+모든 결과에 출처 머리줄 `code-map@<판> <명령> <인자> | HEAD <커밋>(dirty) | graph <추출 시각> | at <실행 시각>` 이 붙는다 — Mermaid 는 선언 다음 줄 `%%` 주석, text·`report.txt` 는 첫 줄 `#`, json 은 `provenance`. 그림을 근거로 쓰는 후속 작업이 "지금 코드에서 실제로 돌린 결과인가"를 기계적으로 판정할 수 있게 한다.
 
-map·focus·path·hubs·skeleton 은 같은 그래프 필터를 받는다: `--prefix`·`--lang`·`--exclude`·`--focus`(+`--focus-depth`)·`--reaches`·`--fold-barrels`, focus --file 과 hubs 는 `--collapse N|RE` 도. 뜻은 `scripts/lib/query.mjs` 한 곳에서 정해지므로 명령마다 다르지 않다.
+그래프를 읽는 명령은 같은 그래프 필터를 받고, 필터의 뜻은 `scripts/lib/query.mjs` 한 곳에서 정해지므로 명령마다 다르지 않다.
 
-CLI 는 직접 돌릴 수도 있다: `node scripts/code-map.mjs --help`, 명령별 옵션은 `node scripts/code-map.mjs <명령> --help`.
+옵션·기본값·어느 명령이 무엇을 받는지는 이 문서에 옮겨 적지 않는다. `node scripts/code-map.mjs --help`, 명령별로는 `node scripts/code-map.mjs <명령> --help` 가 코드의 `HELP` 표에서 나오고, 그 표에 없는 옵션은 CLI 가 거절한다.
 
 ## 설계 판단
 
 - **사실은 스크립트, 의미는 모델.** import 엣지·선언·변경 파일·상태 공간은 매번 같은 답이 나와야 하므로 스크립트가 뽑는다. 무엇을 한 상자로 묶을지와 이름은 Claude 가 `model.json` 에 쓴다. [atlas](https://github.com/papapitufo/atlas) 와 같은 분리다.
 - **tree-sitter 하나, 언어별 쿼리 파일 없이.** 언어마다 `.scm` 쿼리를 관리하지 않는다. 노드 이름 관례(`import_statement`, `*_declaration` …)와 작은 예외 표로 읽고, 템플릿 속 스크립트는 문법에 동봉된 `injections.scm` 대로 다시 파싱한다. Angular·Vue·Svelte·Astro·Razor 도 공식 컴파일러가 아니라 같은 문법 패키지로 읽는다. 문법이 없으면 정규식으로 내려가고, 언어마다 어느 쪽이 읽었는지 `graph.json` 의 `extractors` 에 남긴다. 놓치는 것은 `references/model-schema.md` 의 표로 밝힌다.
 - **의존은 자동 설치로, 버전은 고정.** 번들을 커밋하지 않는다. `package.json` + lockfile v3 로 세 패키지를 정확한 버전에 묶고, 테스트가 그 규칙을 지킨다. tree-sitter-wasm 은 `index.js` 를 import 하지 않고 `.wasm`·`.scm` 만 경로로 읽는다. 판을 올릴 때는 `npm audit signatures` 와 `gh attestation verify` 를 돌린다.
-- **한 번에 렌즈 하나.** 코드 그래프를 에이전트에 줬을 때의 이득은 위치 찾기와 토큰 절감에 몰려 있고, 그래프를 통째로 붙이거나 그림만 주면 오히려 나빠졌다(RepoGraph 2-hop 평탄화, SeeRepo 이미지 단독). 그래서 그림을 작게(화살표 25개 이하 경고) 질문 하나에 맞춘다. 넘치면 여러 장을 자동으로 그리지 않고, 가장 바쁜 상자마다 그 상자와 이웃만 그리는 다음 장 명령을 제안한다.
+- **한 번에 렌즈 하나.** 코드 그래프를 에이전트에 줬을 때의 이득은 위치 찾기와 토큰 절감에 몰려 있고, 그래프를 통째로 붙이거나 그림만 주면 오히려 나빠졌다(RepoGraph 2-hop 평탄화, SeeRepo 이미지 단독). 그래서 그림을 작게(화살표 상한을 넘으면 경고) 질문 하나에 맞춘다. 넘치면 여러 장을 자동으로 그리지 않고, 가장 바쁜 상자마다 그 상자와 이웃만 그리는 다음 장 명령을 제안한다.
 - **필터는 dependency-cruiser 이름으로, barrel 은 이름 단위로.** `--focus`·`--reaches`·`--collapse` 는 dependency-cruiser CLI 의 뜻을 따른다(단 `--focus` 는 가장 바깥 고리끼리의 화살표를 뺀다 — 초점이 어떻게 이어지는지를 보이는 장이어야 화살표가 준다). barrel 은 eslint-plugin-barrel-files 규칙(export 수 > 선언 수 && > 3)으로 판정하고, 접을 때는 knip 처럼 들여온 이름마다 재수출 사슬을 정의 파일까지 따라간다. 파일 단위로만 접으면 barrel 이 내보내는 모든 파일로 화살표가 부풀기 때문이다. 이름을 따라가지 못하면 그때만 파일 전부로 본다.
-- **TLC 대신 node BFS, 의미론은 XState.** `/pstack:statechart` 는 TLA+ 를 TLC(Java)로 검사한다. 여기서는 이벤트 하나가 하는 일(중첩·병렬·`always`·`raise`·가드)을 XState v5 의 순수 전이 함수에 맡기고, 상태 `{value, context}` 를 canonical JSON 해시와 부모 맵으로 BFS 탐색해 같은 보장(규칙별 최단 반례)을 낸다. `xstate/graph` 는 불변식 검사가 없어 쓰지 않는다. 기본 50,000 상태에서 멈추고, 그보다 큰 모델은 FizzBee(Go, Java 불필요)로 옮긴다.
+- **TLC 대신 node BFS, 의미론은 XState.** `/pstack:statechart` 는 TLA+ 를 TLC(Java)로 검사한다. 여기서는 이벤트 하나가 하는 일(중첩·병렬·`always`·`raise`·가드)을 XState v5 의 순수 전이 함수에 맡기고, 상태 `{value, context}` 를 canonical JSON 해시와 부모 맵으로 BFS 탐색해 같은 보장(규칙별 최단 반례)을 낸다. `xstate/graph` 는 불변식 검사가 없어 쓰지 않는다. 상태 수 상한에서 멈추고, 그보다 큰 모델은 FizzBee(Go, Java 불필요)로 옮긴다.
 - **보내기와 도착은 다른 단계.** 머신끼리의 `sendTo` 는 XState v5 의 순수 전이에서 action 으로만 나온다(대상 자식이 없으면 던지므로 상대 이름마다 자리표시 자식을 넣는다). 검사기가 그것을 꺼내 네트워크에 올리고, 배달·유실을 별도 단계로 탐색한다 — Stateright `Network` 의 방식이다. 그래서 요청과 응답 사이에 끼어드는 일을 모델 작성자가 손으로 쪼개지 않아도 된다. 시간은 세지 않는다: 타이머는 머신의 `after` 로, 유실은 `lossy` 로, 배달 기한은 가드로 쓴다(별도 timeout 옵션을 두지 않는 이유).
 - **다시 읽지 않는다.** 파일별 사실을 git blob id 로 캐시하고, 수정되지 않은 tracked 파일은 읽지도 않는다. 파싱은 파일 100개당 worker thread 하나로 나눈다. 측정한 10개 저장소에서 콜드 추출이 0.1.0 의 17~35%, 내용이 그대로일 때 3~16% 시간에 끝났다(작은 저장소 tauri 는 콜드 85%).
 - **`gh pr view --json files` 를 쓰지 않는다.** GraphQL `files(first: 100)` 고정이라 100개에서 잘린다. REST `pulls/N/files` 를 페이지로 받는다(최대 3000). 로컬 clone 이면 `git diff` 가 한도가 없어 먼저 쓴다.
