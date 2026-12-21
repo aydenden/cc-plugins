@@ -46,7 +46,10 @@ const OUTPUT_OPTIONS = [
   ['--format mermaid|text|json', 'mermaid draws a chart; text lists paths under their shared folder; json keeps whole paths'],
   ['--out FILE', 'also write the output to FILE'],
 ];
+const ENV_OPTION = ['--env NAME=value,…', 'values for the environment variables a URL or key is built from; kept for later runs until others are given'];
 const REPO_OPTION = ['--repo DIR', 'any folder inside the repository to read (default: the current directory); the whole repo is read from its git root — narrow with --prefix'];
+// every command that reads the graph can rebuild it, so each takes what the graph is built from
+const GRAPH_SOURCE = [ENV_OPTION, REPO_OPTION];
 // one set of graph filters for every lens; lib/query.mjs gives them their meaning
 const FILTER_OPTIONS = [
   ['--prefix a/,b/', 'only files under these folders'],
@@ -65,7 +68,7 @@ const HELP = {
   detect: { does: 'tools on PATH and the cache settings', options: [] },
   extract: {
     does: 'read the repo into <cache>/graph.json, reused while HEAD, the tree and code-map are unchanged',
-    options: [['--env NAME=value,…', 'values for the environment variables a URL or key is built from; kept for later runs until others are given'], REPO_OPTION],
+    options: [...GRAPH_SOURCE],
   },
   map: {
     does: 'the structure map of the groups in model.json',
@@ -76,7 +79,7 @@ const HELP = {
       ['--summaries', 'add each group summary to its box'],
       ['--max-edges N', `warn above N arrows (default ${DEFAULT_MAX_EDGES})`],
       ['--model FILE', 'a model.json other than the cached one'],
-      ...FILTER_OPTIONS, ...OUTPUT_OPTIONS, REPO_OPTION,
+      ...FILTER_OPTIONS, ...OUTPUT_OPTIONS, ...GRAPH_SOURCE,
     ],
   },
   changes: {
@@ -86,7 +89,7 @@ const HELP = {
       ['--range A..B', 'a git range on a local clone'],
       ['--working', 'the working tree against HEAD'],
       ['--all', `list every file, not the first ${CHANGES_LISTED}`],
-      REPO_OPTION,
+      ...GRAPH_SOURCE,
     ],
   },
   focus: {
@@ -96,10 +99,10 @@ const HELP = {
       ['--symbol NAME', 'a name declared somewhere in the repo'],
       ['--depth N', `hops of importers to follow (default ${DEFAULT_FOCUS_DEPTH})`],
       ['--model FILE', 'a model.json other than the cached one, for group names'],
-      KINDS_OPTION, ...FILTER_OPTIONS, COLLAPSE_OPTION, ...OUTPUT_OPTIONS, REPO_OPTION,
+      KINDS_OPTION, ...FILTER_OPTIONS, COLLAPSE_OPTION, ...OUTPUT_OPTIONS, ...GRAPH_SOURCE,
     ],
   },
-  path: { does: 'the shortest chain of edges between two files, across integration links too', options: [['--from PATH', ''], ['--to PATH', ''], KINDS_OPTION, ...FILTER_OPTIONS, ...OUTPUT_OPTIONS, REPO_OPTION] },
+  path: { does: 'the shortest chain of edges between two files, across integration links too', options: [['--from PATH', ''], ['--to PATH', ''], KINDS_OPTION, ...FILTER_OPTIONS, ...OUTPUT_OPTIONS, ...GRAPH_SOURCE] },
   skeleton: {
     does: 'a state model to start from: a region per group and the events of the integration links a flow from a file crosses; no rules',
     options: [
@@ -107,10 +110,10 @@ const HELP = {
       ['--depth N', `hops of edges and links to follow (default ${DEFAULT_SKELETON_DEPTH})`],
       ['--out FILE', 'also write the model to FILE'],
       ['--model FILE', 'a model.json other than the cached one; its groups are the regions (top folders without one)'],
-      KINDS_OPTION, ...FILTER_OPTIONS, REPO_OPTION,
+      KINDS_OPTION, ...FILTER_OPTIONS, ...GRAPH_SOURCE,
     ],
   },
-  hubs: { does: 'files with the most incoming and outgoing edges', options: [['--top N', `how many of each (default ${DEFAULT_TOP})`], ...FILTER_OPTIONS, COLLAPSE_OPTION, ...OUTPUT_OPTIONS, REPO_OPTION] },
+  hubs: { does: 'files with the most incoming and outgoing edges', options: [['--top N', `how many of each (default ${DEFAULT_TOP})`], ...FILTER_OPTIONS, COLLAPSE_OPTION, ...OUTPUT_OPTIONS, ...GRAPH_SOURCE] },
   check: {
     does: 'explore a state model (MODEL.mjs: one machine, or machines that message each other) for broken rules; exits 1 when one breaks',
     options: [
@@ -918,12 +921,23 @@ function cmdCache() {
 
 // --- main ---
 
+/**
+ * HELP is the list of options a command takes: one it does not list would otherwise be read by
+ * nothing, and a typo such as --prefx would quietly widen the answer.
+ */
+function refuseUnknownOptions(cmd, argv) {
+  const known = new Set(['help', ...HELP[cmd].options.map(([flag]) => flag.split(' ')[0].slice(2))]);
+  const unknown = argv.filter((a) => a.startsWith('--') && !known.has(a.slice(2)));
+  if (unknown.length) throw new UsageError(`${cmd} takes no ${unknown.join(', ')} — see \`code-map ${cmd} --help\``);
+}
+
 async function main(argv) {
   const args = parseArgs(argv);
   const cmd = args._[0];
   if (cmd === 'help' || (args.help && !cmd)) { process.stdout.write(`${helpText()}\n`); return 0; }
   if (!cmd) { process.stderr.write(`${helpText()}\n`); return 2; }
   if (args.help && Object.hasOwn(HELP, cmd)) { process.stdout.write(`${helpText(cmd)}\n`); return 0; }
+  if (Object.hasOwn(HELP, cmd)) refuseUnknownOptions(cmd, argv);
   const print = (out) => {
     if (out.text !== undefined) {
       process.stdout.write(`${out.text}\n`);

@@ -585,6 +585,28 @@ test('help lists every command; a command with --help lists its own options; no 
   assert.match(none.stderr, /^ {2}extract\b/m);
 });
 
+test('an option the command does not list in its help is a usage error, not a silent no-op', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const { repo } = committedRepo(tmp, { 'src/a.ts': "import './b';\n", 'src/b.ts': '' });
+  const cache = path.join(tmp, 'cache');
+
+  const typo = cm(['hubs', '--prefx', 'src/', '--repo', repo], cache);
+  assert.equal(typo.status, 2);
+  assert.match(typo.stderr, /--prefx/);
+  assert.match(typo.stderr, /hubs --help/);
+  assert.equal(typo.stdout, '');
+
+  const otherCommand = cm(['check', 'x.model.mjs', '--format', 'text', '--repo', repo], cache);
+  assert.equal(otherCommand.status, 2);
+  assert.match(otherCommand.stderr, /--format/);
+
+  // every command that reads the graph takes the values the graph is built with
+  const env = cm(['hubs', '--env', 'WUMPUS_API=/api', '--prefix', 'src/', '--repo', repo], cache);
+  assert.equal(env.status, 0, env.stderr);
+  assert.match(cm(['hubs', '--help'], cache).stdout, /--env/);
+});
+
 test('a default the help states is the value the code falls back to, read from where it is defined', async (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
