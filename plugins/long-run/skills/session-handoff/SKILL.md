@@ -1,7 +1,7 @@
 ---
 name: session-handoff
 allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/resolve-skill.mjs" *)
-description: "Hand the current session's work over to a fresh claude session in a new Orca tab — allocate the doc path, delegate the write-up to the `handoff` skill, boot the new session on it, and step out. Ownership transfer, not orchestration: the sending session does not supervise or wait. Triggers: '컨텍스트 꽉 찼어', '새 세션에 넘겨줘', '인계해줘', '핸드오프 문서 써줘', '/session-handoff'; when the remaining work will not fit in a single session. A coordinator that delegates a child task and waits for its reply is a different thing and does not belong here."
+description: "지금 세션의 작업을 새 Orca 탭의 claude 세션에 통째로 넘긴다 — 인계 문서를 쓰고, 새 세션을 띄우고, 이 세션은 빠진다. 트리거: '컨텍스트 꽉 찼어', '새 세션에 넘겨줘', '인계해줘', '핸드오프 문서 써줘', '/session-handoff', 남은 작업이 한 세션에 안 들어갈 때. 자식 작업을 맡기고 답을 기다리는 위임은 아니다."
 ---
 
 # Session Handoff — 세션을 갈아끼우고 작업을 이어간다
@@ -19,13 +19,20 @@ claude 를 띄우고, 인계 문서 하나로 소유권을 넘긴 뒤, 이 세�
 | 보내는 세션 | 인계 후 끝난다 | 남아서 완료 통보를 기다린다 |
 | 단위 | 지금 하던 일 전부 | 자식 작업 하나 |
 
-워커로 떠 있던 세션이 이 스킬로 갈아타면 완료 통보를 보낼 주체가 바뀐다. 그 명령 전문을 인계 문서
-§7 에 실어 넘긴다 — 빠뜨리면 코디네이터가 올 리 없는 통보를 기다린다. 웨이브 워커는 `--close-self` 없이 보낸다: 새 탭이 워커 탭에
-딸려 있어 함께 닫힌다. 문턱을 넘은 워커에게 훅이 알리는 안내에 그 명령들이 들어 있다.
+### 웨이브 워커가 넘길 때
+
+웨이브 워커로 떠 있던 세션(`wave-{티켓}` worktree)은 넷이 다르다. 문턱을 넘은 워커에게 훅이 알리는 안내에 명령 전문이 있다.
+
+- **사용자에게 묻지 않고** 넘긴다
+- **bd 를 부르지 않는다** — 그 worktree 에는 맵 DB 가 없다. 1단계는 git 상태만 보고, 진행 정본은 받은 명세다(`--bd` 도 뺀다)
+- **`--close-self` 를 뺀다** — 새 탭이 워커 탭에 딸려 있어 함께 닫힌다
+- **완료 통보 명령을 문서 §7 에 싣는다.** 통보는 원래 dispatch 로 가야 하므로 `--from {원래 워커의 터미널 handle}` 과 task·dispatch id 까지
+  적는다. 빠뜨리면 코디네이터가 올 리 없는 통보를 기다린다. 턴을 끝내기 전에 `[인계] {티켓}` 제목으로 코디네이터에게 알린다
 
 ## 언제
 
-사용자가 부르면 그때가 그때다. 사용자가 먼저 말하지 않아도 아래에서는 **제안**한다 — 판단은 사용자가 한다.
+사용자가 부르면 그때가 그때다. 맵의 가드나 워커 훅이 인계를 지시했으면 **묻지 않고** 넘긴다. 그 밖에 아래에서는 **제안**한다 —
+판단은 사용자가 한다.
 
 - 컨텍스트가 압박되기 시작했고 남은 작업이 아직 여러 단계다
 - 한 단계가 끝나 다음 단계로 넘어가는 경계다
@@ -96,6 +103,7 @@ Skill 도구를 호출한다(upstream 이 그 제한을 푼 경우다). 경로�
 ### 3. 넘기고 빠진다
 
 ```bash
+# 웨이브 워커는 --close-self 를 뺀다
 node "${CLAUDE_PLUGIN_ROOT}/scripts/handoff.mjs" send \
   --doc <문서 절대경로> --close-self \
   [--bd <부모id>] [--worktree <selector>] [--title <탭 제목>] [--close-delay <초>] [--submit-wait <초>] [--hold]
@@ -132,18 +140,14 @@ claim 시키면 남의 가드를 빼앗는다. 이사에 실패해도 인계는 
 
 `--hold` 를 주면 새 세션은 문서만 읽고 사용자 지시를 기다린다. claim·run-use 도 그때로 미룬다.
 
-🚨 **§0 에 교훈이 섞이거나 §0 을 인계 이력으로 써도 exit 2 다.** §0(사용자 원칙)은 다음 인계가 통째로
-복사해 가므로, 거기 붙은 것은 사슬을 따라 불어난다. 막히면 출력이 가리킨 줄을 소유 스킬의 references 로
-옮기고 §3 에 반영 위치를 한 줄 남기거나, 인계 번호별 소절을 주제별로 다시 묶은 뒤 다시 보낸다. 사용자가
-준 원칙인데 걸렸으면 그 줄에 `(사용자 지시 YYYY-MM-DD)` 출처를 붙인다(`references/handoff-doc.md` 계약 0).
-크기로는 막지 않는다.
+🚨 **§0 에 교훈이나 인계 이력이 섞여도 exit 2 다.** 출력이 가리킨 줄을 `references/handoff-doc.md` 계약 0 대로 고쳐 다시 보낸다.
 
 보낸 뒤 이 세션이 하는 일은 **사용자에게 한 줄 보고하고 끝내는 것**뿐이다. 새 탭을 읽지 않고, 추가
 지시를 보내지 않는다.
 
 ### 자기 탭 정리 — `--close-self`
 
-**기본으로 붙인다.** 빠진 세션의 탭은 claude 프로세스를 문 채로 남고, 쌓이면 pty 와 메모리를 계속
+**웨이브 워커가 아니면 기본으로 붙인다.** 빠진 세션의 탭은 claude 프로세스를 문 채로 남고, 쌓이면 pty 와 메모리를 계속
 먹는다(실측: 살아 있는 orca 터미널 17개 중 6개가 claude 가 이미 끝난 빈 셸이었다). 그 탭에 사람이 남아
 결과를 더 보겠다고 하면 그때만 뺀다.
 
