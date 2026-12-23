@@ -79,6 +79,18 @@ test('웨이브가 돌면 워커에게 나간 티켓 수를 프론티어 뒤에 
   assert.equal(statusLine(waving, usageAt(420_000)), '🧭 [결제 모듈 이전] · 밀기 2 · 막힘 0 · 질문 0 · 웨이브 1건 대기 · 컨텍스트 42%/50%');
 });
 
+test('대기열이 있으면 실행 중/동시 실행 수와 대기 수를 그리고, 워커가 없어도 남은 대기열을 보인다', () => {
+  const waveQueue = { runId: 'run_1', width: 3, tickets: ['map-abcd.11', 'map-abcd.12'] };
+  const wave = { runId: 'run_1', tickets: [{ id: 'map-abcd.9', dispatchId: 'ctx_a' }] };
+  const line = (marker) => statusLine({ ...claimed, marker: { epic: 'map-abcd', ...marker } }, usageAt(420_000));
+  assert.match(line({ wave, waveQueue }), /웨이브 1\/3 · 대기열 2/);
+  assert.match(line({ waveQueue }), /웨이브 0\/3 · 대기열 2/);
+});
+
+test('웨이브 명령도 상태줄의 숫자를 바꾼다', () => {
+  assert.equal(movesMap('node "/p/scripts/wave.mjs" fill'), true);
+});
+
 test('맵 제목은 20자, 잡은 티켓 제목은 40자에서 자른다', () => {
   const status = {
     ...claimed,

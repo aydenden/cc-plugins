@@ -7,7 +7,10 @@
  *                                                           은 닫은 티켓 수로 인계를 되밀지 않는다(코디네이터 맵) —
  *                                                           같은 맵을 다시 claim 하면 물려받고, `--ticket-limit` 으로만 다시 켠다
  *   node frontier-guard.mjs wave-begin <runId> <티켓>=<dispatch>[=<worktreeId>]...
- *                                                           워커에게 넘긴 티켓을 적는다(정산 전까지 기다리라고 되민다)
+ *                                                           워커에게 넘긴 티켓을 적는다(정산 전까지 기다리라고 되민다).
+ *                                                           같은 Run 이면 도는 웨이브에 더하고 대기열에서 뺀다
+ *   node frontier-guard.mjs wave-queue <JSON>               승인받은 대기열(`{runId, width, tickets, baseBranch, agent, model?}`)을 바꾼다
+ *   node frontier-guard.mjs context                         이 세션의 컨텍스트(JSON) — `wave.mjs` 가 더 띄울지 가른다
  *   node frontier-guard.mjs wave-settle <티켓>              정산한 티켓을 웨이브에서 뺀다(마지막이면 웨이브가 끝난다)
  *   node frontier-guard.mjs answer <질문> --quote <사람 원문> [--answer <뜻>]
  *                                                           사람의 답으로 질문을 닫는다. 원문은 그 질문 이후의 영수증에 있어야 한다
@@ -23,7 +26,7 @@
  *   node frontier-guard.mjs clear                           선언 해제(맵을 놓을 때. 인계할 때는 지우지 않는다)
  *   node frontier-guard.mjs times [맵]                      티켓별 예상·실제 시간과 중앙값(JSON) — 다음 예상의 기준
  *   node frontier-guard.mjs epic                            이 worktree 에 선언된 맵 id 한 줄(없으면 빈 출력)
- *   node frontier-guard.mjs wave [--json]                   정산 안 된 웨이브의 Run id 한 줄, --json 이면 웨이브 전체(없으면 빈 출력)
+ *   node frontier-guard.mjs wave [--json]                   정산 안 됐거나 대기열이 남은 웨이브의 Run id 한 줄, --json 이면 대기열까지 전체(없으면 빈 출력)
  *   node frontier-guard.mjs move <경로>                     선언을 다른 worktree 로 옮긴다(주인은 비운다)
  *   node frontier-guard.mjs status [--session <id>] [트랜스크립트]   지금 판정을 사람이 읽는 꼴로
  *   node frontier-guard.mjs judge --session <id> [--transcript <경로>] [--active] [--cwd <경로>] [--tokens <n> --window <n>]
@@ -88,9 +91,11 @@ import {
   readTranscriptTail,
   resumeMarker,
   settleWave,
+  setWaveQueue,
   stalledSincePush,
   ticketLimitOf,
   waveCarriedBy,
+  waveStateOf,
   withAskHint,
 } from './lib/guard-core.mjs';
 import { normalizeBdOutput, schemaGaps, shapeMessage, versionOf } from './lib/bd-shape.mjs';
@@ -460,8 +465,22 @@ if (command === 'claim') {
   if (marker?.epic) console.log(marker.epic);
 } else if (command === 'wave') {
   // 인계가 새 세션에게 run-use 를 시키려고 읽는다(`--json` 이면 정산이 티켓 행까지). 정산할 워커가 없으면 빈 출력이다.
+  const wave = waveStateOf(readJson(MARKER));
+  if (wave) console.log(argument === '--json' ? JSON.stringify(wave) : wave.runId);
+} else if (command === 'context') {
+  const sessionId = process.env.CLAUDE_CODE_SESSION_ID || undefined;
+  console.log(JSON.stringify(measure(sessionId ? transcriptOf(sessionId) : undefined, sessionId)));
+} else if (command === 'wave-queue') {
   const marker = readJson(MARKER);
-  if (pendingWave(marker).length) console.log(argument === '--json' ? JSON.stringify(marker.wave) : marker.wave.runId);
+  if (!marker?.epic) refuse('이 worktree 에 선언된 맵이 없다 — 대기열은 claim 한 맵 위에서만 둔다.');
+  let queue = null;
+  try {
+    queue = JSON.parse(argument);
+  } catch {
+    // 아래에서 꼴로 거른다.
+  }
+  if (!queue?.runId || !Number.isInteger(queue.width) || queue.width < 1 || !Array.isArray(queue.tickets)) refuse('usage: wave-queue \'{"runId", "width", "tickets", "baseBranch", "agent", "model"}\'');
+  writeMarker(MARKER, setWaveQueue(marker, queue));
 } else if (command === 'move') {
   // 인계가 worktree 를 옮길 때 선언도 따라가야 한다 — 안 옮기면 새 세션이 가드 없이 출발하고 떠난
   // worktree 엔 아무도 안 미는 마커가 남는다.
@@ -493,12 +512,12 @@ if (command === 'claim') {
     console.error(`[frontier-guard] ${wave.error}`);
     process.exit(1);
   }
-  if (pendingWave(marker).length) {
-    console.error(`[frontier-guard] 웨이브 ${marker.wave.runId} 가 아직 돈다 — 정산(wave-settle)한 뒤에 새 웨이브를 연다.`);
-    process.exit(1);
-  }
+  const current = waveStateOf(marker);
+  if (current && current.runId !== wave.runId) refuse(`웨이브 ${current.runId} 가 아직 돈다 — 워커는 그 Run 에 더한다.`);
+  const twice = wave.tickets.find((t) => current?.tickets.some((r) => r.id === t.id));
+  if (twice) refuse(`${twice.id} 는 이미 워커에게 나가 있다 — 정산하기 전에 다시 적지 않는다.`);
   writeMarker(MARKER, beginWave(marker, { ...wave, startedAt: new Date().toISOString() }));
-  console.log(`[frontier-guard] 웨이브 ${wave.runId} 를 열었다 — ${wave.tickets.map((t) => t.id).join(', ')}. 정산 전까지 가드는 워커의 보고를 기다리라고 되민다.`);
+  console.log(`[frontier-guard] 웨이브 ${wave.runId} 에 적었다 — ${wave.tickets.map((t) => t.id).join(', ')}. 정산 전까지 가드는 워커의 보고를 기다리라고 되민다.`);
 } else if (command === 'wave-settle') {
   const marker = readJson(MARKER);
   if (!argument || !pendingWave(marker).some((t) => t.id === argument)) {
@@ -511,7 +530,7 @@ if (command === 'claim') {
   console.log(
     left.length
       ? `[frontier-guard] ${argument} 를 정산했다. 남은 워커 ${left.length}건(${left.map((t) => t.id).join(', ')}).`
-      : `[frontier-guard] ${argument} 를 정산했다. 웨이브가 끝났다 — 평소처럼 다음 티켓을 민다.`
+      : `[frontier-guard] ${argument} 를 정산했다. ${waveStateOf(next) ? '도는 워커가 없다 — 남은 대기열을 `wave.mjs fill` 로 띄운다.' : '웨이브가 끝났다 — 평소처럼 다음 티켓을 민다.'}`
   );
 } else if (command === 'answer') {
   const args = process.argv.slice(4);
@@ -725,6 +744,6 @@ if (command === 'claim') {
   }
   process.exit(0);
 } else {
-  console.error('usage: node frontier-guard.mjs <claim <epic> [--no-ticket-limit|--ticket-limit]|wave-begin <runId> <티켓>=<dispatch>[=<worktreeId>]...|wave-settle <티켓>|answer <질문> --quote <원문>|delegate --quote <원문>|delegate --off|delegate-answer <질문> --choice <고른 것> --cite <헌장 원문> --why <이유>|delegation-report [맵]|hand-over|wait <요지>|pause|resume|clear|times [맵]|epic|wave|move <경로>|status [--session <id>] [트랜스크립트]|judge|--hook|--gate|--receipt|--refresh>');
+  console.error('usage: node frontier-guard.mjs <claim <epic> [--no-ticket-limit|--ticket-limit]|wave-begin <runId> <티켓>=<dispatch>[=<worktreeId>]...|wave-queue <JSON>|wave-settle <티켓>|context|answer <질문> --quote <원문>|delegate --quote <원문>|delegate --off|delegate-answer <질문> --choice <고른 것> --cite <헌장 원문> --why <이유>|delegation-report [맵]|hand-over|wait <요지>|pause|resume|clear|times [맵]|epic|wave|move <경로>|status [--session <id>] [트랜스크립트]|judge|--hook|--gate|--receipt|--refresh>');
   process.exit(1);
 }

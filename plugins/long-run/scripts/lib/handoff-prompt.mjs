@@ -45,7 +45,7 @@ export function buildPrompt({ doc, bdId, mapEpic, guard, waveRun, hold = false }
     parts.push(`0) 맵 ${map} 의 주인이 된다 — 다른 무엇보다 먼저 ${claim} 를 실행한다. 이것이 없으면 프론티어 가드가 이 세션을 판정하지 않는다.`);
   }
   if (runUse && !hold) {
-    parts.push(`0-1) 진행 중 웨이브의 코디네이터가 된다 — 이어서 ${runUse} 를 실행한다. 워커 보고는 이 Run 으로 오므로 이 터미널이 받고, 남은 보고는 ${waitReports} 로 기다린다.`);
+    parts.push(`0-1) 진행 중 웨이브의 코디네이터가 된다 — 이어서 ${runUse} 를 실행한다. 워커 보고는 이 Run 으로 오므로 이 터미널이 받고, 워커가 돌고 있으면 남은 보고는 ${waitReports} 로 기다린다. 대기열만 남았으면 \`wave.mjs fill\` 로 띄운다.`);
   }
   parts.push(`1) Read 로 ${doc} 을 읽는다.`);
   const resume = [claim && `${claim} 를 실행하고`, runUse && `${runUse} 로 웨이브를 이어받은 뒤`].filter(Boolean).join(' ');

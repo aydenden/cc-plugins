@@ -145,3 +145,25 @@ test('wave 는 정산 안 된 웨이브의 Run id 한 줄을 내고, 웨이브�
   assert.equal(guard('wave').out, '');
   assert.equal(guard('wave', '--json').out, '');
 });
+
+test('🚨 도는 웨이브에는 같은 Run 의 워커만 더 적고, 다른 Run·이미 적힌 티켓은 거부한다', (t) => {
+  const guard = sandbox(t);
+  guard('claim', 'map-x');
+  guard('wave-begin', 'run_abc', 'map-x.1=ctx_1');
+  assert.equal(guard('wave-begin', 'run_other', 'map-x.2=ctx_2').code, 1);
+  assert.equal(guard('wave-begin', 'run_abc', 'map-x.1=ctx_9').code, 1);
+  assert.equal(guard('wave-begin', 'run_abc', 'map-x.2=ctx_2').code, 0);
+  assert.deepEqual(guard.marker().wave.tickets.map((x) => x.id), ['map-x.1', 'map-x.2']);
+});
+
+test('🚨 대기열은 다시 claim 해도 남고, 워커가 없어도 wave 가 그 Run 을 낸다', (t) => {
+  const guard = sandbox(t);
+  const queue = { runId: 'run_abc', width: 2, tickets: ['map-x.1', 'map-x.2'], baseBranch: 'main', agent: 'claude' };
+  assert.equal(guard('wave-queue', JSON.stringify(queue)).code, 1);
+  guard('claim', 'map-x');
+  assert.equal(guard('wave-queue', '{"width":0}').code, 1);
+  assert.equal(guard('wave-queue', JSON.stringify(queue)).code, 0);
+  guard('claim', 'map-x');
+  assert.equal(guard('wave').out, 'run_abc');
+  assert.deepEqual(JSON.parse(guard('wave', '--json').out), { runId: 'run_abc', tickets: [], queue });
+});

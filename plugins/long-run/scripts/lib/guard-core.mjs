@@ -14,7 +14,7 @@
  * | 컨텍스트가 얼마나 찼는가 | 세션이 잰 값(mod 가 CLI 에 실어 세션별로 남긴다), 없으면 트랜스크립트의 마지막 `usage` — 고르는 일은 `context-reading.mjs`. 못 재면 «계측 불가» |
  * | 프론티어에 지금 밀 수 있는 것이 있는가 | 열린 자식(`bd list --parent`)을 `bd ready` 와 `human` 라벨로 가른 것. 못 읽으면 «모름» |
  * | 맵이 닫혔는가 | `bd show <epic>` 의 status — 프론티어가 빈 것만으로는 선언을 지우지 않는다 |
- * | 워커에게 나간 웨이브가 있는가 | 마커의 `wave`(`wave-begin` 이 쓴다). 있으면 다른 축보다 먼저 «보고를 기다리라» 로 되민다 |
+ * | 워커에게 나간 웨이브가 있는가 | 마커의 `wave`(`wave-begin` 이 쓴다). 있으면 «보고를 기다리라» 로 되민다. 인계 문턱만 그보다 먼저다 — 빈자리를 계속 채우는 웨이브는 스스로 끝나지 않는다 |
  *
  * 🚨 **같은 worktree 안에서는 주인 세션 하나만 판정된다**(`ownership`). 맵이 도는 worktree 에서
  * 다른 일로 연 세션까지 «프론티어를 밀라» 로 되밀리면 안 된다. 주인은 마커의 `session.id` 이고,
@@ -313,22 +313,64 @@ export function countClosedSince(rows, since) {
  * 않게, 무엇이 누구에게 나가 있는지를 마커에 적는다. 워커 세션은 하위 worktree 라 마커 키가 달라
  * 이 가드에 판정되지 않으므로, 가드가 볼 것은 코디네이터뿐이다.
  *
+ * 이미 도는 웨이브가 있으면 그 뒤에 더한다 — 덮어쓰면 남은 워커의 보고를 아무도 기다리지 않는다. 띄운 티켓은
+ * 대기열에서 뺀다. 둘을 한 번에 바꿔야 그 사이에 죽어도 같은 티켓을 두 번 띄우지 않는다.
+ *
  * @param {object} marker 지금 마커. 고치지 않고 새 객체를 돌려준다
  * @param {{runId: string, startedAt: string, tickets: {id: string, dispatchId: string}[]}} wave
  *   티켓 행의 다른 칸(worktree·branch 등)은 그대로 싣는다 — 정산하는 쪽이 읽는다
  * @returns {object}
  */
 export function beginWave(marker, { runId, startedAt, tickets }) {
-  return { ...marker, wave: { runId, startedAt, tickets: tickets.map((t) => ({ ...t })) } };
+  const running = pendingWave(marker);
+  const launched = new Set(tickets.map((t) => t.id));
+  return {
+    ...marker,
+    wave: { runId, startedAt: running.length ? marker.wave.startedAt : startedAt, tickets: [...running, ...tickets.map((t) => ({ ...t }))] },
+    ...(marker.waveQueue ? { waveQueue: { ...marker.waveQueue, tickets: marker.waveQueue.tickets.filter((id) => !launched.has(id)) } } : {}),
+  };
+}
+
+/** 승인받고 아직 안 띄운 티켓 id. 대기열이 없으면 빈 배열. */
+export const queuedOf = (marker) => (Array.isArray(marker?.waveQueue?.tickets) ? marker.waveQueue.tickets : []);
+
+const withoutQueue = ({ waveQueue: _queue, ...rest }) => rest;
+
+/**
+ * 승인받은 대기열을 통째로 바꾼다. 웨이브 칸과 따로 두는 이유: 마지막 워커가 빠지면 웨이브 칸은 사라지지만
+ * 선행 티켓을 기다리던 대기열은 남아야 한다. 도는 워커도 대기 티켓도 없으면 칸을 지운다.
+ *
+ * @param {object} marker
+ * @param {{runId: string, width: number, tickets: string[], baseBranch: string, agent: string, model?: string}} queue
+ *   `width` 는 동시 실행 수, `tickets` 는 띄울 순서다. 나머지는 다음 워커를 같은 조건으로 띄우려고 남긴다
+ * @returns {object}
+ */
+export const setWaveQueue = (marker, queue) =>
+  queue.tickets.length || pendingWave(marker).length ? { ...marker, waveQueue: queue } : withoutQueue(marker);
+
+/**
+ * 지금 웨이브의 상태. 도는 워커가 없어도 대기열이 남았으면 그 Run 은 이어진다 — 인계받은 세션이 같은 Run 의
+ * 코디네이터가 되어야 다음 워커를 그 Run 에 띄운다.
+ *
+ * @returns {{runId: string, startedAt?: string, tickets: object[], queue?: object} | null} 도는 것도 기다리는 것도 없으면 `null`
+ */
+export function waveStateOf(marker) {
+  const tickets = pendingWave(marker);
+  if (!tickets.length && !queuedOf(marker).length) return null;
+  const queue = marker.waveQueue ? { queue: marker.waveQueue } : {};
+  return tickets.length ? { ...marker.wave, ...queue } : { runId: marker.waveQueue.runId, tickets: [], ...queue };
 }
 
 /**
- * 새로 쓰는 마커가 물려받을 웨이브. claim 은 마커를 새로 쓰는데, 같은 맵의 인계에서 웨이브를 버리면
- * 나간 워커의 보고를 아무도 기다리지 않는다. 다른 맵이면 물려받지 않는다.
+ * 새로 쓰는 마커가 물려받을 웨이브와 대기열. claim 은 마커를 새로 쓰는데, 같은 맵의 인계에서 웨이브를 버리면
+ * 나간 워커의 보고를 아무도 기다리지 않고, 대기열을 버리면 승인을 다시 받아야 한다. 다른 맵이면 물려받지 않는다.
  *
- * @returns {{wave?: object}} 마커에 펼쳐 넣을 칸
+ * @returns {{wave?: object, waveQueue?: object}} 마커에 펼쳐 넣을 칸
  */
-export const waveCarriedBy = (existing, epic) => (existing?.epic === epic && pendingWave(existing).length ? { wave: existing.wave } : {});
+export function waveCarriedBy(existing, epic) {
+  if (existing?.epic !== epic || !waveStateOf(existing)) return {};
+  return { ...(pendingWave(existing).length ? { wave: existing.wave } : {}), ...(existing.waveQueue ? { waveQueue: existing.waveQueue } : {}) };
+}
 
 /** 새로 쓰는 마커가 물려받을 위임. 인계받은 세션의 claim 이 위임을 버리면 밤새 돌던 맵이 첫 질문에 선다. 다른 맵이면 물려받지 않는다. */
 export const delegationCarriedBy = (existing, epic) => (existing?.epic === epic && existing.delegation ? { delegation: existing.delegation } : {});
@@ -365,14 +407,15 @@ export const pendingWave = (marker) => (Array.isArray(marker?.wave?.tickets) ? m
 
 /**
  * 그 티켓을 웨이브에서 뺀다. 마지막 티켓이 빠지면 웨이브 칸을 지운다 — 빈 웨이브를 남기면 «기다릴 것이
- * 없는데 기다리라» 가 된다. 웨이브에 없는 티켓이면 마커를 그대로 돌려준다.
+ * 없는데 기다리라» 가 된다. 남은 대기열은 그대로 둔다. 웨이브에 없는 티켓이면 마커를 그대로 돌려준다.
  */
 export function settleWave(marker, ticketId) {
   const tickets = pendingWave(marker);
   if (!tickets.some((t) => t.id === ticketId)) return marker;
   const rest = tickets.filter((t) => t.id !== ticketId);
   const { wave, ...without } = marker;
-  return rest.length ? { ...without, wave: { ...wave, tickets: rest } } : without;
+  if (rest.length) return { ...without, wave: { ...wave, tickets: rest } };
+  return queuedOf(without).length ? without : withoutQueue(without);
 }
 
 /**
@@ -540,8 +583,12 @@ function backgroundNoticeDue(notice, ids, toolUses) {
  */
 export const WAVE_WAIT_MS = 540000;
 
-/** 웨이브가 도는 동안의 되밂. 워커의 보고를 받고 정산하는 길만 말한다. */
-function waveReason(epic, wave, tickets) {
+/** 잰 컨텍스트가 인계 문턱을 넘었는가. 못 쟀으면 거짓이다 — 0 도 큰 값도 믿을 근거가 없다. */
+export const contextDue = ({ measured, contextTokens, contextLimit }, ratio = HANDOFF_RATIO) =>
+  measured === true && contextLimit > 0 && contextTokens / contextLimit >= ratio;
+
+/** 웨이브가 도는 동안의 되밂. 워커의 보고를 받고 정산하고 빈자리를 채우는 길만 말한다. */
+function waveReason(epic, wave, tickets, queue) {
   const list = tickets.map((t) => `${t.id}→${t.dispatchId}`).join(', ');
   return (
     `${epic} 의 웨이브(${wave.runId})가 돌고 있다 — 워커에게 나간 티켓 ${tickets.length}건(${list}). ` +
@@ -550,7 +597,18 @@ function waveReason(epic, wave, tickets) {
     `(Bash 호출의 timeout 을 그보다 길게 준다). ` +
     `빈 결과·시한 초과는 실패가 아니라 다시 기다릴 자리다. 질문에는 답하고, worker_done 이 온 티켓은 ` +
     `\`wave.mjs settle <티켓>\` 으로 판정받아 검증한 뒤 \`--apply\`(떨어뜨리면 \`--apply --park\`)로 병합·정리하고 웨이브에서 뺀다. ` +
+    fillHint(tickets.length, queue) +
     `웨이브가 비면 평소처럼 다음 티켓을 민다.`
+  );
+}
+
+/** 빈자리와 대기 티켓이 둘 다 있을 때만 채우라고 한다. 지금 넣을 수 있는지는 bd 와 파일 겹침을 보는 `fill` 이 가른다. */
+function fillHint(running, queue) {
+  const free = (queue?.width ?? 0) - running;
+  if (free <= 0 || !queue.tickets.length) return '';
+  return (
+    `**빈자리 ${free} · 대기열 ${queue.tickets.length}건** — 정산한 티켓을 \`bd close\` 한 뒤 \`wave.mjs fill\` 로 채운다` +
+    `(닫아야 뒤 티켓이 풀린다). 띄울 것이 없다고 답하면 그대로 보고를 기다린다. `
   );
 }
 
@@ -614,7 +672,22 @@ export function decide({
   }
   // 웨이브는 마커가 말하므로 bd 를 못 읽어도 선다 — 워커가 도는 동안 코디네이터가 떠나면 보고를 받을 이가 없다.
   const inFlight = pendingWave(marker);
-  if (inFlight.length) return { block: true, ratio, reason: waveReason(marker.epic, marker.wave, inFlight) };
+  const queued = queuedOf(marker);
+  // 코디네이터는 판정만 하므로 닫은 수가 컨텍스트를 말해 주지 않는다. 컨텍스트를 못 쟀을 때만 그 수로 물러선다.
+  const closedLimit = (inFlight.length || queued.length) && measured ? null : handoffClosed;
+  const closedDue = closedLimit != null && closedSinceSession != null && closedSinceSession >= closedLimit;
+  if (inFlight.length) {
+    const due = contextDue({ measured, contextTokens, contextLimit }, handoffRatio);
+    if (!due && !closedDue) return { block: true, ratio, reason: waveReason(marker.epic, marker.wave, inFlight, marker.waveQueue) };
+    return {
+      block: true,
+      ratio,
+      reason:
+        `${due ? `컨텍스트 ${pct} 다` : `컨텍스트를 못 쟀고 이 세션이 ${closedSinceSession}건을 닫았다`}. ${marker.epic} 의 웨이브(${marker.wave.runId})에 워커 ${inFlight.length}건이 돌고 대기열에 ${queued.length}건이 남았다. ` +
+        `새 워커를 띄우지 않고 **도는 웨이브를 정산하지 않고 그대로 ${HANDOFF_SKILL} 로 넘긴다**(\`--bd ${marker.epic}\`) — 워커와 대기열은 새 세션이 이어받는다. ` +
+        `이미 병합한 티켓이 안 닫혔으면 그것만 닫고 넘긴다. 🚨 마커는 지우지 않는다. 사용자에게 넘길지 묻지 않는다 — 그것이 규약이다.`,
+    };
+  }
   if (background.length) {
     const backgroundNotice = backgroundNoticeDue(marker.backgroundNotice, background, toolUses);
     if (!backgroundNotice) return { block: false, ratio };
@@ -677,10 +750,10 @@ export function decide({
   });
 
   // 🚨 1차 축이다 — 계측기가 죽어도 서고, 창 크기가 바뀌어도 뜻이 안 변한다(머리말).
-  if (handoffClosed != null && closedSinceSession != null && closedSinceSession >= handoffClosed) {
+  if (closedDue) {
     return handoff(`이 세션이 ${closedSinceSession}건을 닫았다(문턱 ${handoffClosed}건 — 티켓 하나가 세션의 40~50% 다).`);
   }
-  if (measured && ratio >= handoffRatio) {
+  if (contextDue({ measured, contextTokens, contextLimit }, handoffRatio)) {
     return handoff(`컨텍스트 ${pct} 다(${contextTokens.toLocaleString()} / ${contextLimit.toLocaleString()}).`);
   }
 
@@ -697,6 +770,18 @@ export function decide({
         (marker.delegation ? `위임으로 답한 결정이 있으면 먼저 \`frontier-guard.mjs delegation-report\` 로 보고서를 만들고, 그 경로를 close reason 에 싣고 사용자에게 알린다. ` : '') +
         `전부 참이면 \`bd close ${marker.epic} --reason "<줄마다의 관측>"\` 으로 맵을 닫는다 — 닫힌 것을 보고서야 가드가 선언을 지운다. ` +
         `맵을 접는 것이라면 \`frontier-guard.mjs clear\` 로 선언을 직접 지운다.`,
+    };
+  }
+
+  const startable = queued.filter((id) => pushable.includes(id));
+  if (startable.length) {
+    return {
+      block: true,
+      ratio,
+      reason:
+        `${marker.epic} 의 대기열에 띄울 수 있는 티켓이 ${startable.length}건 있다(${startable.join(', ')}). ` +
+        `직접 claim 하지 않고 \`wave.mjs fill\` 로 띄운다. 띄우지 못하면 결과의 \`waiting\` 에 티켓마다 사유가 있다 — 그 사유를 푼다. ` +
+        `승인한 계획에서 뺄 티켓이면 \`wave.mjs drop <티켓>\` 이다.`,
     };
   }
 

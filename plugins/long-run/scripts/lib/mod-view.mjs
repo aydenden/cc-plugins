@@ -9,7 +9,7 @@
  * `node:` import 를 두지 않는다. 이 파일은 hooks module 이 import 하므로 mod 의 실행 환경에서 돌아야 한다.
  */
 
-import { HANDOFF_RATIO, HANDOFF_SKILL, handoffClosedOf, pendingWave } from './guard-core.mjs';
+import { HANDOFF_RATIO, HANDOFF_SKILL, handoffClosedOf, pendingWave, waveStateOf } from './guard-core.mjs';
 
 /**
  * `frontier-guard.mjs status` 의 stdout 을 읽는다. 못 읽으면 null(«모름»)이고, 가드는 모를 때 통과시킨다.
@@ -91,7 +91,9 @@ export function statusLine(status, usage) {
   const { pushable = [], blocked = [], questions = [] } = status.frontier ?? {};
   parts.push(`밀기 ${count(pushable)}`, `막힘 ${count(blocked)}`, `질문 ${count(questions)}`);
   const inFlight = pendingWave(status.marker).length;
-  if (inFlight) parts.push(`웨이브 ${inFlight}건 대기`);
+  const queue = waveStateOf(status.marker)?.queue;
+  if (queue) parts.push(`웨이브 ${inFlight}/${queue.width}`, `대기열 ${queue.tickets.length}`);
+  else if (inFlight) parts.push(`웨이브 ${inFlight}건 대기`);
   if (status.frontier?.unscoped?.length) parts.push(`범위 없는 질문 ${status.frontier.unscoped.length} — 맵 정지`);
   // 위임 중이라는 사실과 에이전트가 대신 고른 수를 늘 보인다 — 사람이 돌아와 무엇을 볼지 아는 자리다.
   if (status.marker.delegation) parts.push(`위임 답변 ${status.delegated ?? '?'}`);
@@ -134,7 +136,7 @@ export function toggleOf(paused) {
 }
 
 /** 맵의 티켓이나 선언을 움직이는 셸 명령. status 는 bd 를 여러 번 부르므로 이것이 돈 뒤에만 상태줄을 다시 그린다. */
-const MAP_COMMAND = /\bbd\s+(update|close|create|reopen|dep|human|label|delete|defer)\b|frontier-guard/;
+const MAP_COMMAND = /\bbd\s+(update|close|create|reopen|dep|human|label|delete|defer)\b|frontier-guard|\bwave\.mjs\b/;
 
 /** 그 셸 명령이 상태줄의 숫자를 바꿀 수 있는가. */
 export const movesMap = (command) => typeof command === 'string' && MAP_COMMAND.test(command);

@@ -8,6 +8,7 @@ import {
   MOD_FLAG,
   awaitMarker,
   beginWave,
+  contextDue,
   classifyFrontier,
   clearAwaiting,
   contextLimitOf,
@@ -29,10 +30,12 @@ import {
   readTranscriptTail,
   resumeMarker,
   settleWave,
+  setWaveQueue,
   stalledSincePush,
   STOP_PLACE_LIST,
   ticketLimitOf,
   waveCarriedBy,
+  waveStateOf,
   withAskHint,
 } from '../lib/guard-core.mjs';
 
@@ -822,4 +825,69 @@ test('🚨 같은 맵을 다시 claim 해도 웨이브를 물려받는다 — �
 test('웨이브가 끝나면 평소 판정으로 돌아간다', () => {
   const settled = settleWave(settleWave(waving, 'map-abcd.9'), 'map-abcd.11');
   assert.match(decide({ ...base, marker: settled }).reason, /bd update <id> --claim/);
+});
+
+// --- 웨이브 대기열 ---
+
+const queue = { runId: 'run_1', width: 3, tickets: ['map-abcd.12', 'map-abcd.13'], baseBranch: 'main', agent: 'claude' };
+const queued = setWaveQueue(waving, queue);
+
+test('🚨 도는 웨이브에 워커를 더 적으면 남은 워커를 잃지 않고, 띄운 티켓은 대기열에서 빠진다', () => {
+  const next = beginWave(queued, { runId: 'run_1', startedAt: 'later', tickets: [{ id: 'map-abcd.12', dispatchId: 'ctx_c' }] });
+  assert.deepEqual(pendingWave(next).map((t) => t.id), ['map-abcd.9', 'map-abcd.11', 'map-abcd.12']);
+  assert.equal(next.wave.startedAt, waving.wave.startedAt);
+  assert.deepEqual(next.waveQueue.tickets, ['map-abcd.13']);
+});
+
+test('🚨 마지막 워커가 빠져도 남은 대기열은 같은 Run 으로 살아 있고, 둘 다 비면 사라진다', () => {
+  const idle = settleWave(settleWave(queued, 'map-abcd.9'), 'map-abcd.11');
+  assert.equal('wave' in idle, false);
+  assert.equal(waveStateOf(idle).runId, 'run_1');
+  assert.deepEqual(waveStateOf(idle).tickets, []);
+  assert.deepEqual(waveStateOf(idle).queue.tickets, queue.tickets);
+  assert.deepEqual(waveCarriedBy(idle, 'map-abcd'), { waveQueue: queue });
+
+  assert.equal('waveQueue' in setWaveQueue(idle, { ...queue, tickets: [] }), false);
+  const drained = settleWave(settleWave(setWaveQueue(waving, { ...queue, tickets: [] }), 'map-abcd.9'), 'map-abcd.11');
+  assert.equal('waveQueue' in drained, false);
+  assert.equal(waveStateOf(drained), null);
+});
+
+test('빈자리와 대기열이 있으면 되밀 때 채우라고 하고, 자리가 없으면 말하지 않는다', () => {
+  const reason = (m) => decide({ ...base, marker: m }).reason;
+  assert.match(reason(queued), /빈자리 1[\s\S]*wave\.mjs fill/);
+  assert.doesNotMatch(reason(setWaveQueue(waving, { ...queue, width: 2 })), /wave\.mjs fill/);
+  assert.doesNotMatch(reason(waving), /wave\.mjs fill/);
+});
+
+test('🚨 워커가 돌아도 컨텍스트가 문턱을 넘으면 새로 띄우지 않고 인계하라고 되민다', () => {
+  const full = { ...base, marker: queued, measured: true, contextTokens: 600_000, contextLimit: 1_000_000 };
+  for (const frontier of [base.frontier, null]) {
+    const { reason } = decide({ ...full, frontier });
+    assert.match(reason, /session-handoff/);
+    assert.match(reason, /정산하지 않고/);
+    assert.doesNotMatch(reason, /check --run/);
+  }
+});
+
+test('웨이브 중에는 닫은 수가 아니라 컨텍스트로 인계하고, 컨텍스트를 못 쟀을 때만 닫은 수를 본다', () => {
+  const closed = { ...base, marker: queued, closedSinceSession: 5 };
+  assert.match(decide({ ...closed, measured: true, contextTokens: 100_000, contextLimit: 1_000_000 }).reason, /check --run/);
+  assert.match(decide({ ...closed, measured: false }).reason, /session-handoff/);
+  assert.match(decide({ ...closed, measured: false, handoffClosed: null }).reason, /check --run/);
+});
+
+test('워커 없이 대기열만 남으면 티켓을 직접 claim 하라고 하지 않고 채우라고 되민다', () => {
+  const idle = settleWave(settleWave(setWaveQueue(waving, { ...queue, tickets: ['map-abcd.12'] }), 'map-abcd.9'), 'map-abcd.11');
+  const frontier = { pushable: ['map-abcd.12'], questions: [], blocked: [], deferred: [], unscoped: [] };
+  const { reason } = decide({ ...base, marker: idle, frontier });
+  assert.match(reason, /wave\.mjs fill/);
+  assert.doesNotMatch(reason, /bd update <id> --claim/);
+  assert.match(decide({ ...base, marker: idle, frontier: { ...frontier, pushable: ['map-abcd.40'] } }).reason, /bd update <id> --claim/);
+});
+
+test('컨텍스트 문턱은 잰 값으로만 넘는다', () => {
+  assert.equal(contextDue({ measured: true, contextTokens: 50, contextLimit: 100 }), true);
+  assert.equal(contextDue({ measured: true, contextTokens: 49, contextLimit: 100 }), false);
+  assert.equal(contextDue({ measured: false, contextTokens: 99, contextLimit: 100 }), false);
 });
