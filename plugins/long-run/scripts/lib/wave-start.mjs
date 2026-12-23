@@ -1,8 +1,9 @@
 /**
- * 웨이브 시작의 순서 — 계획 → orca 점검 → Run → 워커 기동 → 마커에 웨이브 기록. I/O 는 전부 주입받는다
+ * 웨이브 시작의 순서 — 계획 → orca 점검 → Run → 티켓 claim → 워커 기동 → 마커에 웨이브 기록. I/O 는 전부 주입받는다
  * (`wave.mjs` 가 실제 bd·git·orca·가드를 꽂는다).
  */
 import { capabilityGaps, requiredCapabilities, runIdOf, workerReceiptOf } from './orca-adapter.mjs';
+import { releaseCommand, waveClaimArgs } from './ticket.mjs';
 import { baseBranchOf, planWave, TERMINAL_SLOT } from './wave-plan.mjs';
 
 /**
@@ -31,6 +32,7 @@ function launchWorker(worker, deps) {
  *   readTicket: (id: string) => object, gitHead: () => string, epic: () => string|null, pendingWaveRun: () => string|null,
  *   orca: (args: string[]) => object, orcaSchema: () => object, orcaVersion: () => string,
  *   waitTuiIdle: (handle: string) => void,
+ *   ownName: () => string|null, claimTicket: (args: string[]) => void,
  *   excludeWorktree: (name: string) => void, beginWave: (runId: string, tickets: object[]) => void,
  * }}} input
  * @returns {object} `--dry-run` 이면 `{dryRun, plan}`, 아니면 `{ok, runId, started, failed?, notStarted}`
@@ -50,6 +52,8 @@ export function startWave({ ticketIds, flags, deps }) {
   };
   // 계획은 orca 를 부르기 전에 세운다 — 티켓·base 문제로 죽을 웨이브가 Run 부터 만들지 않게.
   const draft = planWave(input);
+  const own = deps.ownName();
+  const claims = new Map(draft.workers.map((w, i) => [w.ticket, waveClaimArgs({ ticket: input.tickets[i], name: w.name, own })]));
   if (flags['dry-run']) {
     // 승인용 출력이라 spec 을 인자 안에 한 번 더 싣지 않는다.
     const workers = draft.workers.map((w) => ({ ...w, args: w.args.map((a) => (a === w.spec ? '<spec>' : a)) }));
@@ -68,7 +72,11 @@ export function startWave({ ticketIds, flags, deps }) {
   let failed = null;
   for (const worker of plan.workers) {
     deps.excludeWorktree(worker.name);
+    let claimed = false;
     try {
+      // 워커를 띄우기 전에 잡는다 — 잡지 못한 티켓에 워커를 붙이지 않고, 시작 시각에 기동 시간까지 든다.
+      deps.claimTicket(claims.get(worker.ticket));
+      claimed = true;
       const { receipt } = launchWorker(worker, deps);
       if (!receipt.ready) {
         throw Object.assign(new Error(`worker-start 가 ready 가 아니다(단계 ${receipt.stage}): ${JSON.stringify(receipt)}`), { worktreeId: receipt.worktreeId });
@@ -76,7 +84,7 @@ export function startWave({ ticketIds, flags, deps }) {
       started.push({ ticket: worker.ticket, name: worker.name, codeMode: worker.codeMode, ...receipt });
     } catch (error) {
       // 🚨 재시도하지 않는다 — 반쯤 뜬 워커가 있을 수 있고, 같은 티켓에 둘을 띄우면 안 된다.
-      failed = { ticket: worker.ticket, name: worker.name, error: error.message, ...(error.worktreeId ? { worktreeId: error.worktreeId } : {}) };
+      failed = { ticket: worker.ticket, name: worker.name, error: error.message, ...(error.worktreeId ? { worktreeId: error.worktreeId } : {}), ...(claimed ? { release: releaseCommand(worker.ticket) } : {}) };
       break;
     }
   }

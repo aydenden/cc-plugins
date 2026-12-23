@@ -119,13 +119,15 @@ export function planWave({ epic, tickets, baseBranch, agent, model, runId }) {
       const name = worktreeNameOf(ticket.id);
       const spec = specOf({ ticket, baseBranch });
       const title = `${ticket.id}: ${ticket.title ?? ''}`.trim();
+      const estimatedMinutes = ticket.estimated_minutes || null;
       if (!isCodeMode(ticket)) {
-        return { ticket: ticket.id, name, title, spec, codeMode: false, args: workerStartArgs({ name, spec, title, baseBranch, runId, agent, model }) };
+        return { ticket: ticket.id, name, title, estimatedMinutes, spec, codeMode: false, args: workerStartArgs({ name, spec, title, baseBranch, runId, agent, model }) };
       }
       return {
         ticket: ticket.id,
         name,
         title,
+        estimatedMinutes,
         spec,
         codeMode: true,
         launch: codeModeLaunchOf({ name, baseBranch, model }),

@@ -1,6 +1,6 @@
 # long-run
 
-여러 세션에 걸치는 작업을 끝까지 민다. 승인 질문과 백그라운드 대기는 반복해서 되밀지 않고, 사람은 입력창 위 버튼으로 되밀기를 일시정지할 수 있다. 병렬 웨이브도 지원한다 — base worktree 의 코디네이터가 사용자가 승인한 폭·티켓 목록대로 ready 티켓을 orca 하위 worktree 워커에 나눠 돌린다(`wave.mjs start`). 워커는 bd 를 쓰지 않고, 코디네이터가 결과를 검증한 뒤 base 에 순차 병합·정리한다(`wave.mjs settle`).
+여러 세션에 걸치는 작업을 끝까지 민다. 승인 질문과 백그라운드 대기는 반복해서 되밀지 않고, 사람은 입력창 위 버튼으로 되밀기를 일시정지할 수 있다. 병렬 웨이브도 지원한다 — base worktree 의 코디네이터가 사용자가 승인한 폭·티켓 목록대로 ready 티켓을 orca 하위 worktree 워커에 나눠 돌린다(`wave.mjs start`). 워커는 bd 를 쓰지 않고, 코디네이터가 결과를 검증한 뒤 base 에 순차 병합·정리한다(`wave.mjs settle` — 합치지 못하면 git 원문과 다음 행동을 낸다). 티켓은 일하는 worktree 이름으로 잡고 예상·실제 시간을 남긴다.
 
 ![map-run 중 상태줄: 맵 제목 · 밀기 · 막힘 · 질문 · 컨텍스트](../../docs/images/long-run.png)
 
@@ -158,6 +158,15 @@ mod 는 마커 경로와 프론티어를 직접 계산하지 않고 `frontier-gu
 세션의 cwd 가 옮겨 가도(웨이브 worktree 검증 등) 가드는 이 세션이 주인인 마커를 찾아 판정하고, 맵은 마커의
 worktree 에서 읽는다.
 
+## 담당자와 시간: 누가 얼마나 걸렸나
+
+티켓의 담당자는 사람이 아니라 **그 일을 하는 worktree 이름**이다. 맵 세션은 `claim` 이 알려 준 이름을 `--actor` 로 주고, 웨이브
+티켓은 `wave.mjs start` 가 `wave-<티켓>` 으로 잡는다. bd 는 담당자와 `--actor` 가 다르면 닫기를 거부하므로 닫을 때도 같은 이름을
+준다(`settle` 결과의 `close` 가 그 명령이다). 놓을 때는 `--assignee ""` 로 비워야 다른 worktree 가 잡을 수 있다.
+
+예상은 bd 의 `--estimate`(분), 시작·완료 시각은 bd 가 claim·close 때 적는 값이다. `times` 가 둘을 나란히 내고 닫힌 티켓의
+중앙값을 다음 예상의 기준으로 준다. 실제 시간에는 답·인계를 기다린 시간이 들어 있고, claim 없이 닫은 티켓은 «모름» 이다.
+
 ## 상태가 사는 곳
 
 작업 저장소가 아니라 홈 아래다. 이 플러그인은 아무 repo 에서나 열린 세션에 붙으므로, 남의 repo 에
@@ -184,6 +193,8 @@ node scripts/frontier-guard.mjs clear
 node scripts/frontier-guard.mjs status [--session <id>] [트랜스크립트]
 # 이 worktree 의 맵 id / 선언을 다른 worktree 로 옮기기(주인은 비운다 — 그곳에서 claim 해야 선다)
 node scripts/frontier-guard.mjs epic
+# 티켓별 예상·실제 시간과 중앙값(JSON)
+node scripts/frontier-guard.mjs times [맵]
 node scripts/frontier-guard.mjs move <worktree 경로>
 # 워커에게 넘긴 티켓을 적는다(정산 전까지 가드가 보고를 기다리라고 되민다) / 정산한 티켓을 뺀다
 node scripts/frontier-guard.mjs wave-begin <runId> <티켓>=<dispatch>[=<worktreeId>]...
@@ -200,9 +211,10 @@ node scripts/frontier-guard.mjs delegation-report [맵]
 # --dry-run 은 orca 를 부르지 않고 승인에 보일 계획 JSON 만 낸다. 시작 전에 orca 명령 스키마를 대조한다.
 # long-run:code-mode 라벨 티켓의 워커는 Code Mode claude 로 뜬다(worktree·터미널을 직접 띄워 --terminal 로 넘긴다)
 node scripts/wave.mjs start <티켓>... [--run <runId>] [--base-branch <ref>] [--model <id>] [--dry-run]
-# 워커 하나의 판정(merge·park·wait·refuse)을 worker-show 영수증·시험 병합으로 낸다. 코디네이터가 그 worktree 에서
-# 검증한 뒤 --apply 로 병합·release·worktree rm·wave-settle 을 한다(검증 실패면 --apply --park — worktree 는 남긴다)
-node scripts/wave.mjs settle <티켓> [--apply] [--park] [--message <병합 메시지>]
+# 워커 하나의 판정(merge·conflict·park·wait·refuse)을 worker-show 영수증·시험 병합으로 낸다. 코디네이터가 그 worktree 에서
+# 검증한 뒤 --apply 로 병합·release·worktree rm·wave-settle 을 한다(검증 실패면 --apply --park — worktree 는 남긴다).
+# 합치지 못하면 base 를 되돌리고 cause·files·git(원문)·next(다음 행동)를 낸다
+node scripts/wave.mjs settle <티켓> [--apply] [--park] [--message <병합 메시지> | --message-file <경로>]
 
 # 인계 문서 경로 할당 → 문서를 쓴 뒤 → 넘기고 빠진다
 node scripts/handoff.mjs allocate --slug <슬러그>
@@ -268,7 +280,7 @@ node --test "scripts/test/*.test.mjs"
 claude plugin validate .
 ```
 
-순수 로직만 테스트한다. 프론티어 분류·주인·판정(`lib/guard-core.mjs`), 질문 게이트(`lib/gate.mjs`), 영수증·헌장 근거·위임 보고서(`lib/delegation.mjs`), claim 토큰(`lib/claim.mjs`), 헌장과 가드의 문구 일치
+순수 로직을 테스트한다. 예외는 git 병합 어댑터(`lib/git-merge.mjs`)로, 임시 저장소에서 실제 git 으로 충돌·덮어쓰기·훅 거부를 만든다. 프론티어 분류·주인·판정(`lib/guard-core.mjs`), 질문 게이트(`lib/gate.mjs`), 영수증·헌장 근거·위임 보고서(`lib/delegation.mjs`), claim 토큰(`lib/claim.mjs`), 헌장과 가드의 문구 일치
 (`test/charter-wording.test.mjs`), mod 의 입력 조립과 상태줄 문구(`lib/mod-view.mjs`),
 문서 메타 대조와 §0 검사(`lib/doc-meta.mjs`), 인계 프롬프트(`lib/handoff-prompt.mjs`), 경로·키 계산(`lib/handoff-path.mjs`), 남의 스킬 설치 위치와 호출 방법(`lib/skill-locate.mjs`), bd 조회의 동시성과 «모름» 처리(`lib/read-map.mjs` — bd 는 스텁으로
 갈아 끼운다), bd 출력 꼴의 정규화와 `bd schema` 대조(`lib/bd-shape.mjs` — 버전별 실측 출력을 `test/fixtures/bd/<버전>/` 에 둔다), 컨텍스트를 어디서 읽을지(`lib/context-reading.mjs` — `status` 배선은 가짜 bd 로 `test/context-cli.test.mjs` 가 본다). orca·bd 자체의 동작은 실측 대상이라 테스트하지 않는다. `hooks/register.mjs` 는 배선뿐이라 `claude plugin validate` 가 읽어 내는 hooks·calls

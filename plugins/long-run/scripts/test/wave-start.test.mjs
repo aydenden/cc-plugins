@@ -15,7 +15,7 @@ const readyReceipt = (dispatchId, worktreeId) => {
 };
 
 /** 부른 순서를 남기는 가짜 I/O. orca 를 안 부르는 경로에서는 `orcaForbidden` 으로 부르는 순간 터진다. */
-function fakeDeps({ orcaForbidden = false, epic = 'map-x', waveRun = null, gaps = false, startFails = [], codeIds = [], idleFails = false } = {}) {
+function fakeDeps({ orcaForbidden = false, epic = 'map-x', waveRun = null, gaps = false, startFails = [], codeIds = [], idleFails = false, holder, claimFails = false } = {}) {
   const calls = [];
   const orcaCall = (name, fn) => (...args) => {
     calls.push([name, ...args]);
@@ -26,8 +26,13 @@ function fakeDeps({ orcaForbidden = false, epic = 'map-x', waveRun = null, gaps 
   return {
     calls,
     deps: {
-      readTicket: (id) => ({ id, title: `제목 ${id}`, description: '본문', status: 'open', labels: codeIds.includes(id) ? [CODE_MODE_LABEL] : [] }),
+      readTicket: (id) => ({ id, title: `제목 ${id}`, description: '본문', status: 'open', estimated_minutes: 15, assignee: holder, labels: codeIds.includes(id) ? [CODE_MODE_LABEL] : [] }),
       gitHead: () => 'main',
+      ownName: () => 'glorp',
+      claimTicket: (args) => {
+        calls.push(['claim', args]);
+        if (claimFails) throw new Error('issue already claimed');
+      },
       epic: () => epic,
       pendingWaveRun: () => waveRun,
       orcaVersion: orcaCall('version', () => '1.4.282'),
@@ -81,7 +86,7 @@ test('Run 을 만들고 티켓마다 exclude 뒤 워커를 띄운 다음, 웨이
   assert.equal(out.runId, 'run_fb4934954c3b');
 
   const order = calls.filter(([n]) => n !== 'version' && n !== 'schema').map(([n, a]) => (n === 'orca' ? a[1] : n));
-  assert.deepEqual(order, ['run-create', 'exclude', 'worker-start', 'exclude', 'worker-start', 'beginWave']);
+  assert.deepEqual(order, ['run-create', 'exclude', 'claim', 'worker-start', 'exclude', 'claim', 'worker-start', 'beginWave']);
 
   const starts = calls.filter(([n, a]) => n === 'orca' && a[1] === 'worker-start').map(([, a]) => a);
   assert.ok(starts.every((a) => a[a.indexOf('--run') + 1] === 'run_fb4934954c3b'));
@@ -120,8 +125,8 @@ test('🚨 code-mode 티켓은 worktree → code mode 터미널 → 입력 대�
   const order = calls.filter(([n]) => n !== 'version' && n !== 'schema').map(([n, a]) => (n === 'orca' ? a.slice(0, 2).join(' ') : n));
   assert.deepEqual(order, [
     'orchestration run-create',
-    'exclude', 'orchestration worker-start',
-    'exclude', 'worktree create', 'terminal create', 'waitTuiIdle', 'orchestration worker-start',
+    'exclude', 'claim', 'orchestration worker-start',
+    'exclude', 'claim', 'worktree create', 'terminal create', 'waitTuiIdle', 'orchestration worker-start',
     'beginWave',
   ]);
 
@@ -167,4 +172,36 @@ test('첫 워커부터 실패하면 웨이브를 열지 않는다 — 기다릴 
   const out = startWave({ ticketIds: ['map-x.1'], flags: {}, deps });
   assert.equal(out.ok, false);
   assert.ok(!calls.some(([n]) => n === 'beginWave'));
+});
+
+test('🚨 워커를 띄우기 전에 티켓을 그 worktree 이름으로 claim 한다', () => {
+  const { deps, calls } = fakeDeps({ holder: 'glorp' });
+  startWave({ ticketIds: ['map-x.1'], flags: {}, deps });
+  assert.deepEqual(calls.find(([n]) => n === 'claim')[1], ['update', 'map-x.1', '--claim', '--assignee', 'wave-map-x-1', '--actor', 'glorp']);
+});
+
+test('🚨 남이 잡은 티켓이 섞이면 dry-run 부터 막고 Run 을 만들지 않는다', () => {
+  for (const flags of [{ 'dry-run': true }, {}]) {
+    const { deps, calls } = fakeDeps({ holder: 'wumpus' });
+    assert.throws(() => startWave({ ticketIds: ['map-x.1'], flags, deps }), /wumpus/);
+    assert.deepEqual(calls, []);
+  }
+});
+
+test('claim 이 실패하면 워커를 띄우지 않는다', () => {
+  const { deps, calls } = fakeDeps({ claimFails: true });
+  const out = startWave({ ticketIds: ['map-x.1'], flags: {}, deps });
+  assert.match(out.failed.error, /already claimed/);
+  assert.equal(out.failed.release, undefined);
+  assert.ok(!calls.some(([n, a]) => n === 'orca' && a[1] === 'worker-start'));
+});
+
+test('claim 뒤 워커 기동이 실패하면 티켓을 놓는 명령을 보고한다', () => {
+  const out = startWave({ ticketIds: ['map-x.1'], flags: {}, deps: fakeDeps({ startFails: [1] }).deps });
+  assert.match(out.failed.release, /bd update map-x\.1 --status open --assignee ""/);
+});
+
+test('계획은 티켓의 예상 시간을 싣는다', () => {
+  const out = startWave({ ticketIds: ['map-x.1'], flags: { 'dry-run': true }, deps: fakeDeps().deps });
+  assert.equal(out.plan.workers[0].estimatedMinutes, 15);
 });
