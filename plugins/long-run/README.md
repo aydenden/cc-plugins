@@ -1,6 +1,6 @@
 # long-run
 
-여러 세션에 걸치는 작업을 끝까지 민다. 승인 질문과 백그라운드 대기는 반복해서 되밀지 않고, 사람은 입력창 위 버튼으로 되밀기를 일시정지할 수 있다. 병렬 웨이브도 지원한다 — base worktree 의 코디네이터가 사용자가 승인한 폭·티켓 목록대로 ready 티켓을 orca 하위 worktree 워커에 나눠 돌린다(`wave.mjs start`). 워커는 bd 를 쓰지 않고, 코디네이터가 결과를 검증한 뒤 base 에 순차 병합·정리한다(`wave.mjs settle` — 합치지 못하면 git 원문과 다음 행동을 낸다). 티켓은 일하는 worktree 이름으로 잡고 예상·실제 시간을 남긴다.
+여러 세션에 걸치는 작업을 끝까지 민다. 승인 질문과 백그라운드 대기는 반복해서 되밀지 않고, 사람은 입력창 위 버튼으로 되밀기를 일시정지할 수 있다. 병렬 웨이브도 지원한다 — base worktree 의 코디네이터가 사용자가 승인한 동시 실행 수·티켓 순서대로 orca 하위 worktree 워커를 띄우고(`wave.mjs start`), 하나를 정산할 때마다 선행 티켓이 닫혔고 파일이 안 겹치는 다음 티켓으로 빈자리를 채운다(`wave.mjs fill`). 워커는 bd 를 쓰지 않고, 코디네이터가 결과를 검증한 뒤 base 에 순차 병합·정리한다(`wave.mjs settle` — 그사이 base 가 바뀌었으면 다시 검증하게 하고, 합치지 못하면 git 원문과 다음 행동을 낸다). 티켓은 일하는 worktree 이름으로 잡고 예상·실제 시간을 남긴다.
 
 ![map-run 중 상태줄: 맵 제목 · 밀기 · 막힘 · 질문 · 컨텍스트](../../docs/images/long-run.png)
 
@@ -167,6 +167,21 @@ worktree 에서 읽는다.
 예상은 bd 의 `--estimate`(분), 시작·완료 시각은 bd 가 claim·close 때 적는 값이다. `times` 가 둘을 나란히 내고 닫힌 티켓의
 중앙값을 다음 예상의 기준으로 준다. 실제 시간에는 답·인계를 기다린 시간이 들어 있고, claim 없이 닫은 티켓은 «모름» 이다.
 
+## 웨이브: 빈자리를 바로 채운다
+
+묶음으로 나눠 돌리면 가장 느린 워커 하나를 나머지가 기다린다. 그래서 Run 하나에 동시 실행 수를 정해 두고, 하나를
+정산할 때마다 대기열의 다음 티켓을 띄운다. 그 대신 넣는 순간마다 확인할 것이 생긴다:
+
+| 틀어질 수 있는 것 | 막는 것 |
+|---|---|
+| 선행 티켓이 끝나기 전에 시작 | `bd dep` 의 blocks 의존과 `bd ready` 로 거른다. 앞뒤가 뒤집힌 계획은 `start` 가 거부한다 |
+| 같은 파일을 두 워커가 고침 | 티켓의 `metadata.files` 가 겹치면 건너뛴다. 안 적힌 티켓은 혼자만 돈다 |
+| 텍스트는 합쳐졌는데 코드가 깨짐 | 그사이 base 가 바뀌었으면 `settle` 이 병합 대신 `update` 를 낸다. base 를 합쳐 검증한 뒤에만 병합한다 |
+| 채우기가 끝나지 않아 인계할 자리가 없음 | 컨텍스트 50% 부터 `fill` 이 거부하고, 가드가 워커를 둔 채 넘기라고 되민다 |
+| 띄우다 죽어 워커를 잃음 | 워커마다 뜨는 즉시 마커에 적는다. 잡혔는데 마커에 없는 티켓은 다시 띄우지 않는다 |
+
+의존과 예상 파일은 사람이나 에이전트가 적은 만큼만 맞다. 안 적은 의존은 스크립트가 알 수 없다.
+
 ## 상태가 사는 곳
 
 작업 저장소가 아니라 홈 아래다. 이 플러그인은 아무 repo 에서나 열린 세션에 붙으므로, 남의 repo 에
@@ -196,7 +211,7 @@ node scripts/frontier-guard.mjs epic
 # 티켓별 예상·실제 시간과 중앙값(JSON)
 node scripts/frontier-guard.mjs times [맵]
 node scripts/frontier-guard.mjs move <worktree 경로>
-# 워커에게 넘긴 티켓을 적는다(정산 전까지 가드가 보고를 기다리라고 되민다) / 정산한 티켓을 뺀다
+# (wave.mjs 가 부른다) 워커에게 넘긴 티켓을 적는다(정산 전까지 가드가 보고를 기다리라고 되민다) / 정산한 티켓을 뺀다
 node scripts/frontier-guard.mjs wave-begin <runId> <티켓>=<dispatch>[=<worktreeId>]...
 node scripts/frontier-guard.mjs wave-settle <티켓>
 
@@ -208,10 +223,14 @@ node scripts/frontier-guard.mjs delegate-answer <질문> --choice <고른 것> -
 node scripts/frontier-guard.mjs delegation-report [맵]
 
 # 승인받은 티켓마다 base 안에 하위 worktree(wave-<티켓>)를 orca 로 만들어 워커를 띄우고 wave-begin 까지 한다.
-# --dry-run 은 orca 를 부르지 않고 승인에 보일 계획 JSON 만 낸다. 시작 전에 orca 명령 스키마를 대조한다.
+# --width 만큼만 뜨고 나머지는 준 순서대로 대기열에 남는다. 도는 웨이브가 있으면 그 대기열 뒤에 붙는다.
+# --dry-run 은 orca 를 부르지 않고 승인에 보일 계획 JSON(선행 티켓·예상 파일·추천 순서·경고)만 낸다. 시작 전에 orca 명령 스키마를 대조한다.
 # long-run:code-mode 라벨 티켓의 워커는 Code Mode claude 로 뜬다(worktree·터미널을 직접 띄워 --terminal 로 넘긴다)
-node scripts/wave.mjs start <티켓>... [--run <runId>] [--base-branch <ref>] [--model <id>] [--dry-run]
-# 워커 하나의 판정(merge·conflict·park·wait·refuse)을 worker-show 영수증·시험 병합으로 낸다. 코디네이터가 그 worktree 에서
+node scripts/wave.mjs start <티켓>... [--width <동시 실행 수>] [--run <runId>] [--base-branch <ref>] [--model <id>] [--dry-run]
+# 빈자리를 대기열의 다음 티켓으로 채운다. 선행 티켓이 안 닫혔거나 도는 티켓과 파일이 겹치면 건너뛴다 / 대기열에서 뺀다
+node scripts/wave.mjs fill [--dry-run]
+node scripts/wave.mjs drop <티켓>...
+# 워커 하나의 판정(merge·update·conflict·park·wait·refuse — update 는 그사이 base 가 바뀐 것)을 worker-show 영수증·시험 병합으로 낸다. 코디네이터가 그 worktree 에서
 # 검증한 뒤 --apply 로 병합·release·worktree rm·wave-settle 을 한다(검증 실패면 --apply --park — worktree 는 남긴다).
 # 합치지 못하면 base 를 되돌리고 cause·files·git(원문)·next(다음 행동)를 낸다
 node scripts/wave.mjs settle <티켓> [--apply] [--park] [--message <병합 메시지> | --message-file <경로>]

@@ -124,10 +124,10 @@ worktree 면 선언을 그쪽으로 옮긴다(주인은 비운다) — 마커가
 claim 시키면 남의 가드를 빼앗는다. 이사에 실패해도 인계는 죽지 않으므로, 그 줄이 「실패」면 새 세션에서
 `claim` 을 다시 한다.
 
-**정산 안 된 웨이브가 있으면 claim 다음 단계가 `orca orchestration run-use --id <runId>` 다**(결과 JSON 의
+**정산 안 된 워커나 대기열이 남은 웨이브가 있으면 claim 다음 단계가 `orca orchestration run-use --id <runId>` 다**(결과 JSON 의
 `waveRun`). Run 의 전달 큐는 터미널이 아니라 Run 에 묶여 있어 run-use 한 새 터미널이 남은 `worker_done` 을
 받고, 보낸 터미널은 그 순간 `consumer_fenced` 가 된다(실측). 그래서 웨이브 도중에 넘겨도 워커는 그대로
-두고, 정산은 새 세션이 한다. ①과 같은 조건(맵을 잇는 인계)에서만 박힌다.
+두고, 정산과 채우기(`wave.mjs fill`)는 새 세션이 한다. ①과 같은 조건(맵을 잇는 인계)에서만 박힌다.
 
 `--hold` 를 주면 새 세션은 문서만 읽고 사용자 지시를 기다린다. claim·run-use 도 그때로 미룬다.
 
