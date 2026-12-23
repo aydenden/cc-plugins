@@ -38,6 +38,12 @@ import { assigneeOf, claimCommand } from './ticket.mjs';
 export const HANDOFF_RATIO = 0.5;
 
 /**
+ * 웨이브를 처음 시작할 때의 문턱. 코디네이터는 워커 여럿의 보고·검증·병합을 한 창에 담으므로, 이미 찬 채로 시작하면
+ * 도는 중에 인계하게 된다. 도는 웨이브를 채울 때는 `HANDOFF_RATIO` 다.
+ */
+export const WAVE_START_RATIO = 0.35;
+
+/**
  * 이 세션이 이만큼 닫았으면 넘긴다. 운영 규약 «티켓 하나 = 세션의 40~50%» 의 산수 그대로 — 둘이면 한 세션이다.
  * 계측기와 달리 이 축은 bd 가 답하므로 창 크기가 바뀌어도, 트랜스크립트를 못 읽어도 선다.
  */
@@ -587,6 +593,9 @@ export const WAVE_WAIT_MS = 540000;
 export const contextDue = ({ measured, contextTokens, contextLimit }, ratio = HANDOFF_RATIO) =>
   measured === true && contextLimit > 0 && contextTokens / contextLimit >= ratio;
 
+/** 웨이브를 새로 시작하기 전에 넘겨야 하는가. 창 크기를 추정했으면 낮은 문턱을 쓰지 않는다 — 큰 창의 세션이 한참 일찍 걸린다. */
+export const waveStartDue = (context) => contextDue(context, context.windowGuessed ? HANDOFF_RATIO : WAVE_START_RATIO);
+
 /** 웨이브가 도는 동안의 되밂. 워커의 보고를 받고 정산하고 빈자리를 채우는 길만 말한다. */
 function waveReason(epic, wave, tickets, queue) {
   const list = tickets.map((t) => `${t.id}→${t.dispatchId}`).join(', ');
@@ -595,7 +604,7 @@ function waveReason(epic, wave, tickets, queue) {
     `**그 티켓을 다시 claim 하지 않고 워커의 보고를 기다린다**: ` +
     `\`orca orchestration check --run ${wave.runId} --wait --types "worker_done,escalation,question" --timeout-ms ${WAVE_WAIT_MS} --json\` ` +
     `(Bash 호출의 timeout 을 그보다 길게 준다). ` +
-    `빈 결과·시한 초과는 실패가 아니라 다시 기다릴 자리다. 질문에는 답하고, worker_done 이 온 티켓은 ` +
+    `빈 결과·시한 초과는 실패가 아니다 — \`wave.mjs attention\` 으로 답 안 한 질문과 멈춘 워커가 없는지 보고 다시 기다린다. 질문에는 답하고, worker_done 이 온 티켓은 ` +
     `\`wave.mjs settle <티켓>\` 으로 판정받아 검증한 뒤 \`--apply\`(떨어뜨리면 \`--apply --park\`)로 병합·정리하고 웨이브에서 뺀다. ` +
     fillHint(tickets.length, queue) +
     `웨이브가 비면 평소처럼 다음 티켓을 민다.`
@@ -633,7 +642,7 @@ function fillHint(running, queue) {
  * }} input `background` 는 돌고 있는 백그라운드 호출(`pendingBackground`), `toolUses` 는 트랜스크립트의 도구 호출 수다. `handoffClosed` 가 `null` 이면 티켓 수 축이 없는 맵이다(`handoffClosedOf`). `frontier` 가 null 이면 «모름» 이다 — bd 를 못 읽었다는 뜻이지 비었다는 뜻이 아니다.
  *   `owner` 를 주지 않으면 주인 자리에서 본 판정이다. `measured` 가 거짓이면 `contextTokens` 는
  *   «못 쟀다» 는 뜻이지 «비었다» 가 아니다. `closedSinceSession` 의 `null` 도 «모름» 이라 문턱을 넘은 것으로 읽지 않는다.
- * @returns {{block: boolean, reason?: string, clear?: boolean, ratio: number}}
+ * @returns {{block: boolean, reason?: string, clear?: boolean, ratio: number, waveConsidered?: string[]}} `waveConsidered` 는 병렬로 나눌지 보라고 한 묶음이다 — 마커에 남겨 다시 묻지 않는다
  */
 export function decide({
   marker,
@@ -726,7 +735,7 @@ export function decide({
       reported: digest,
       reason:
         `${marker.epic} 에 지금 밀 수 있는 티켓이 없다. ${asked}${held}${scope}${delegated} ` +
-        `**기다리는 것을 한 번에 모아 보고하고 멈춘다** — 질문마다 A/B 와 각 선택이 완료 조건에 무엇을 바꾸는지 한 줄씩. ` +
+        `**기다리는 것을 한 번에 모아 보고하고 멈춘다** — 질문마다 배경(무엇을 하다 왜 갈렸는지), 선택지와 각 선택이 완료 조건에 무엇을 바꾸는지, 추천을 적는다. 사람은 앞 대화를 못 본 채 읽는다. ` +
         `🚨 사람의 답 없이 진행하지 않는다 — 쓰기와 claim 은 게이트가 막는다. 사람이 답하면 \`frontier-guard.mjs answer <질문> --quote "<사람이 친 원문>" --answer "<뜻>"\` 로 닫는다(닫히면 막힌 티켓이 풀린다). ` +
         `🚨 마커는 지우지 않는다 — 답이 오면 이 worktree 에서 이어 민다.`,
     };
@@ -782,6 +791,21 @@ export function decide({
         `${marker.epic} 의 대기열에 띄울 수 있는 티켓이 ${startable.length}건 있다(${startable.join(', ')}). ` +
         `직접 claim 하지 않고 \`wave.mjs fill\` 로 띄운다. 띄우지 못하면 결과의 \`waiting\` 에 티켓마다 사유가 있다 — 그 사유를 푼다. ` +
         `승인한 계획에서 뺄 티켓이면 \`wave.mjs drop <티켓>\` 이다.`,
+    };
+  }
+
+  // 기본이 한 티켓씩이라 병렬로 나눌 수 있는 맵도 말없이 순차로 간다. 처음 보는 티켓이 섞인 묶음에서 한 번만 묻는다.
+  const considered = marker.waveConsidered ?? [];
+  if (!queued.length && pushable.length > 1 && pushable.some((id) => !considered.includes(id))) {
+    return {
+      block: true,
+      ratio,
+      waveConsidered: pushable,
+      reason:
+        `${marker.epic} 에 지금 밀 수 있는 티켓이 ${pushable.length}건이다(${pushable.join(', ')}). ` +
+        `**하나씩 밀기 전에 병렬로 나눌 수 있는지 먼저 본다.** 이미 잡은 티켓이 있으면 그것을 마친 뒤다. ` +
+        `map-run 의 \`references/wave.md\` 대로 선행 티켓과 예상 파일을 적고 \`wave.mjs start <티켓>... --width <동시 실행 수> --dry-run\` 으로 계획을 내 사용자의 승인을 받는다(헌장이 미리 승인했으면 바로 띄운다). ` +
+        `파일이 겹치거나 나눌 만큼 크지 않으면 그 이유를 한 줄 남기고 다음 티켓을 \`${claimCommand('<id>', assigneeOf(marker.worktree))}\` 해 이어간다. 이 묶음으로는 다시 묻지 않는다.`,
     };
   }
 

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 import { normalizeBdOutput } from '../lib/bd-shape.mjs';
-import { expectedFilesOf, filesOverlap, openBlockersOf, orderProblemOf, pickNext, queuePlanOf } from '../lib/wave-queue.mjs';
+import { expectedFilesOf, filesOverlap, LARGE_TICKET_MINUTES, openBlockersOf, orderProblemOf, pickNext, queuePlanOf } from '../lib/wave-queue.mjs';
 
 const blocks = (id, status = 'open') => ({ depends_on_id: id, type: 'blocks', status });
 const ticket = (id, { files, deps = [], estimate, ...rest } = {}) => ({
@@ -126,6 +126,8 @@ test('계획은 티켓마다 선행·파일·겹치는 티켓을 보인다', () 
 });
 
 test('파일·예상 시간이 빈 티켓과 계획 밖 티켓을 기다리는 티켓은 승인 전에 경고한다', () => {
+  assert.match(queuePlanOf([ticket('big', { files: 'x', estimate: LARGE_TICKET_MINUTES })]).warnings.join(), /big[\s\S]*나눈다/);
+  assert.deepEqual(queuePlanOf([ticket('ok', { files: 'x', estimate: LARGE_TICKET_MINUTES - 1 })]).warnings, []);
   const { warnings } = queuePlanOf([ticket('a', { deps: ['q'] }), ticket('b', { files: 'b', estimate: 5, deps: ['run'] })], ['run']);
   assert.equal(warnings.length, 3);
   assert.match(warnings.join('\n'), /a[\s\S]*혼자[\s\S]*a[\s\S]*예상 시간[\s\S]*a[\s\S]*q/);

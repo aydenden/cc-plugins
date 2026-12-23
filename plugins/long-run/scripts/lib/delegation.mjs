@@ -30,8 +30,11 @@ const squeeze = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
  */
 export function isHumanPrompt(text) {
   const t = squeeze(text);
-  return t.length > 0 && !t.startsWith('[세션 인계]') && !t.startsWith('<');
+  return t.length > 0 && !t.startsWith('[세션 인계]') && !t.startsWith('<') && !ORCA_MAIL.test(t);
 }
+
+/** orca 가 입력창에 쳐 넣는 우편함 알림. 사람이 치던 글에 섞여 들어오면 그 글은 사람의 말이라 통째로 이 꼴일 때만 거른다. */
+const ORCA_MAIL = /^You have \d+ orchestration messages?\. Run `orca orchestration check[^`]*`\.?$/;
 
 /** 결과 문장의 `"질문"="답"` 짝 — 답 객체가 안 실려 온 AskUserQuestion 결과의 꼴(세션 기록 실측). */
 const ANSWER_PAIR = /"((?:[^"\\]|\\.)*)"="((?:[^"\\]|\\.)*)"/g;

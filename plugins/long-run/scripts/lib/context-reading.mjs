@@ -41,7 +41,8 @@ export function readingOf(tokens, window, at) {
  * 133% 로 읽혀 한참 이른 인계를 시킨다.
  *
  * @param {{reading?: {tokens: number | null, window: number} | null, usage?: object | null, model?: string | null}} input
- * @returns {{contextTokens: number, contextLimit: number, measured: boolean, source: 'session' | 'transcript' | 'none'}}
+ * @returns {{contextTokens: number, contextLimit: number, measured: boolean, source: 'session' | 'transcript' | 'none', windowGuessed?: true}}
+ *   `windowGuessed` 는 창을 표준으로 추정했다는 뜻이다 — 실제로는 더 클 수 있어 비율이 부풀어 있다
  */
 export function resolveContext({ reading, usage, model }) {
   if (typeof reading?.tokens === 'number') {
@@ -51,7 +52,8 @@ export function resolveContext({ reading, usage, model }) {
   if (usage) {
     const tokens = contextTokensOf(usage);
     const limit = reading?.window ?? (tokens > STANDARD_WINDOW ? Math.max(named, LARGE_WINDOW) : named);
-    return { contextTokens: tokens, contextLimit: limit, measured: true, source: 'transcript' };
+    const guessed = !reading?.window && named === STANDARD_WINDOW && tokens <= STANDARD_WINDOW;
+    return { contextTokens: tokens, contextLimit: limit, measured: true, source: 'transcript', ...(guessed ? { windowGuessed: true } : {}) };
   }
   return { contextTokens: 0, contextLimit: reading?.window ?? named, measured: false, source: 'none' };
 }

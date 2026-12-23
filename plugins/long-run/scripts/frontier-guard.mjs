@@ -34,7 +34,7 @@
  *   node frontier-guard.mjs --hook                          Stop hook 모드(stdin JSON)
  *   node frontier-guard.mjs --gate                          PreToolUse 모드 — 답을 기다리는 동안 진행을 거부한다
  *   node frontier-guard.mjs --receipt                       UserPromptSubmit·PostToolUse(AskUserQuestion) 모드 — 사람의 말을 영수증으로 남긴다
- *   node frontier-guard.mjs --refresh                       PostToolUse 모드 — 맵을 움직인 명령 뒤 게이트 스냅샷을 고친다
+ *   node frontier-guard.mjs --refresh                       PostToolUse 모드 — 맵을 움직인 명령 뒤 게이트 스냅샷을 고치고, 문턱을 넘은 웨이브 워커에게 넘기는 길을 알린다
  *
  * 마커는 **worktree 별로** 갈라 두고(`lib/state-root.mjs`), 그 안에서 판정되는 것은 **claim 한 주인
  * 세션 하나**다(`guard-core.mjs` 의 `ownership`). 플러그인은 아무 repo 에서나 열린 세션에 붙으므로
@@ -44,7 +44,7 @@
  * 세션을 못 끝내게 만드는 쪽이 훨씬 나쁜 고장이다.
  */
 import { execFile } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import os from 'node:os';
 import { promisify } from 'node:util';
@@ -65,7 +65,7 @@ import {
   renderDelegationReport,
   spokeSince,
 } from './lib/delegation.mjs';
-import { closesEpic, denyCommand, denyWrite, needsGate, PAUSE_DENIAL, pausesGuard } from './lib/gate.mjs';
+import { CHOOSER_DENIAL, closesEpic, denyCommand, denyWrite, needsGate, PAUSE_DENIAL, pausesGuard } from './lib/gate.mjs';
 import { movesMap } from './lib/mod-view.mjs';
 import {
   awaitMarker,
@@ -103,6 +103,7 @@ import { contextFileName, readingOf, resolveContext, transcriptCandidates } from
 import { BD_TIMEOUT_MS, bdEnvFor, bdReadLine, readMap } from './lib/read-map.mjs';
 import { repoKeyOf, repoRootOf, stateRoot } from './lib/state-root.mjs';
 import { assigneeOf, claimCommand, closeCommand, timingReport } from './lib/ticket.mjs';
+import { looksLikeWorker, workerHandoffNotice, workerHandoffRatio, workerTicketOf } from './lib/worker-handoff.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -283,6 +284,7 @@ async function judgeStop(input, reading) {
     ...(verdict.block && toolUses !== null ? { lastPushTools: toolUses } : {}),
     ...(reported ? { reportedWaiting: reported } : {}),
     ...(notice ? { backgroundNotice: notice } : {}),
+    ...(verdict.waveConsidered ? { waveConsidered: verdict.waveConsidered } : {}),
   });
   return verdict;
 }
@@ -322,6 +324,10 @@ async function gate(input) {
   if (isShell && !pausing && !needsGate(command)) return;
   const found = locateOwned(cwd, input.session_id, input.transcript_path);
   if (!found) return;
+  if (input.tool_name === 'AskUserQuestion') {
+    if (pendingWave(found.marker).length) printDenial(CHOOSER_DENIAL);
+    return;
+  }
   if (pausing) {
     printDenial(PAUSE_DENIAL);
     return;
@@ -413,6 +419,41 @@ function measure(transcriptPath, sessionId) {
   const reading = file ? readJson(file) : null;
   const { usage, model } = readTranscriptTail(readText(transcriptPath));
   return resolveContext({ reading, usage, model });
+}
+
+/** 트랜스크립트의 끝에서 이만큼만 읽는다. 워커 기록은 수십 MB 까지 자라고 이 훅은 셸 호출마다 돈다. */
+const TAIL_BYTES = 512 * 1024;
+
+function readTail(file) {
+  const size = statSync(file).size;
+  const length = Math.min(size, TAIL_BYTES);
+  const buffer = Buffer.alloc(length);
+  const handle = openSync(file, 'r');
+  try {
+    readSync(handle, buffer, 0, length, size - length);
+  } finally {
+    closeSync(handle);
+  }
+  return buffer.toString('utf8');
+}
+
+/** 웨이브의 워커 세션이 인계 문턱을 넘었으면 넘기는 길을 도구 결과에 덧붙인다. 알린 비율은 세션별로 남긴다. */
+function tellWorker(input) {
+  const cwd = input.cwd || process.cwd();
+  if (!input.transcript_path || !looksLikeWorker(cwd)) return;
+  const name = contextFileName(input.session_id);
+  const dir = join(stateRoot(), 'frontier-guard');
+  if (!name || !existsSync(dir)) return;
+  const markers = readdirSync(dir).filter((file) => file.endsWith('.json')).map((file) => readJson(join(dir, file)));
+  const ticket = workerTicketOf(markers, cwd);
+  if (!ticket) return;
+  const { usage, model } = readTranscriptTail(readTail(input.transcript_path));
+  const file = join(dir, 'worker', name);
+  const ratio = workerHandoffRatio(resolveContext({ usage, model }), readJson(file)?.ratio);
+  if (ratio === null) return;
+  writeMarker(file, { ticket, ratio, at: new Date().toISOString() });
+  const additionalContext = workerHandoffNotice({ ticket, ratio, terminal: process.env.ORCA_TERMINAL_HANDLE });
+  console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext } }));
 }
 
 const readStdin = async () => {
@@ -731,6 +772,7 @@ if (command === 'claim') {
 } else if (command === '--refresh') {
   try {
     const input = JSON.parse((await readStdin()) || '{}');
+    tellWorker(input);
     if (movesMap(input.tool_input?.command)) {
       const cwd = input.cwd || process.cwd();
       const found = locateOwned(cwd, input.session_id, input.transcript_path);

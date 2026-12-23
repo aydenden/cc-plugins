@@ -78,6 +78,10 @@ export const pausesGuard = (command) =>
 /** 일시정지의 거부 사유. 사람은 입력창 위 버튼이나 `!` 명령으로 켠다 — 둘 다 이 게이트를 지나지 않는다. */
 export const PAUSE_DENIAL = '가드 일시정지는 사람이 켠다 — 세션이 스스로 되밀기를 끄지 않는다. 멈춰야 하는 이유가 있으면 그 이유를 보고한다.';
 
+/** 워커가 도는 동안 선택창(AskUserQuestion)의 거부 사유. 창이 열려 있으면 세션이 서서 워커의 질문이 답 없이 쌓인다. */
+export const CHOOSER_DENIAL =
+  '워커가 도는 동안에는 선택창으로 묻지 않는다 — 사람이 고를 때까지 이 세션이 서서 워커의 질문과 보고를 못 받는다. 배경·선택지·추천을 글로 적고 `frontier-guard.mjs wait "<요지>"` 를 남긴 뒤 멈춘다. 워커의 메시지는 orca 가 이 세션을 깨워 알린다.';
+
 /** 이 명령이 그 맵을 닫는가. */
 export const closesEpic = (command, epic) => bdCalls(command).some(([sub, ...rest]) => sub === 'close' && rest.includes(epic));
 

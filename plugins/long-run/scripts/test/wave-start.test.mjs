@@ -15,7 +15,7 @@ const readyReceipt = (dispatchId, worktreeId) => {
 };
 
 /** 부른 순서를 남기는 가짜 I/O. orca 를 안 부르는 경로에서는 `orcaForbidden` 으로 부르는 순간 터진다. */
-function fakeDeps({ orcaForbidden = false, epic = 'map-x', wave = null, frontier, context = { measured: false }, extra = {}, gaps = false, startFails = [], codeIds = [], idleFails = false, holder, claimFails = false } = {}) {
+function fakeDeps({ orcaForbidden = false, epic = 'map-x', wave = null, frontier, context = { measured: false }, extra = {}, gaps = false, startFails = [], codeIds = [], idleFails = false, holder, claimFails = false, createError = null, lateWorktree = null } = {}) {
   const calls = [];
   const orcaCall = (name, fn) => (...args) => {
     calls.push([name, ...args]);
@@ -44,6 +44,7 @@ function fakeDeps({ orcaForbidden = false, epic = 'map-x', wave = null, frontier
       ),
       orca: orcaCall('orca', (args) => {
         if (args[1] === 'run-create') return runCreated;
+        if (args[0] === 'worktree' && createError) throw new Error(`orca worktree create 실패\n{"ok": false, "error": {"code": "${createError}"}}`);
         if (args[0] === 'worktree') return { worktree: { id: `repo::C:/base/${args[args.indexOf('--name') + 1]}` } };
         if (args[0] === 'terminal') return { terminal: { handle: `term_${args[args.indexOf('--worktree') + 1].split('/').pop()}` } };
         started += 1;
@@ -55,6 +56,10 @@ function fakeDeps({ orcaForbidden = false, epic = 'map-x', wave = null, frontier
       waitTuiIdle: (handle) => {
         calls.push(['waitTuiIdle', handle]);
         if (idleFails) throw new Error(`${handle} 가 입력 대기 상태가 되지 않았다`);
+      },
+      awaitWorktree: (name) => {
+        calls.push(['awaitWorktree', name]);
+        return lateWorktree;
       },
       excludeWorktree: (name) => calls.push(['exclude', name]),
       beginWave: (runId, tickets) => calls.push(['beginWave', runId, tickets]),
@@ -159,6 +164,24 @@ test('code mode 워커가 있는 웨이브는 터미널 기동 명령이 없는 
   deps.orcaSchema = () => bare;
   assert.throws(() => startWave({ ticketIds: ['map-x.1'], flags: {}, deps }), /worktree create/);
   assert.ok(!calls.some(([name]) => name === 'orca'));
+});
+
+// 큰 저장소에서는 orca CLI 가 worktree 생성을 기다리다 runtime_timeout 을 내도 런타임은 생성을 끝낸다(orca 1.4.x 실측).
+test('🚨 code mode worktree 생성이 runtime_timeout 이면 다시 만들지 않고 늦게 생긴 worktree 로 이어 띄운다', () => {
+  const { deps, calls } = fakeDeps({ codeIds: ['map-x.1'], createError: 'runtime_timeout', lateWorktree: 'repo::C:/base/wave-map-x-1' });
+  const out = startWave({ ticketIds: ['map-x.1', 'map-x.2'], flags: {}, deps });
+  assert.equal(out.ok, true);
+  assert.deepEqual(out.started.map((s) => s.ticket), ['map-x.1', 'map-x.2']);
+  assert.equal(calls.filter(([n, a]) => n === 'orca' && a[0] === 'worktree').length, 1);
+  assert.deepEqual(calls.filter(([n]) => n === 'awaitWorktree'), [['awaitWorktree', 'wave-map-x-1']]);
+});
+
+test('늦게도 안 생기면 원래 오류로 실패하고, 다른 오류는 기다리지 않는다', () => {
+  const gone = fakeDeps({ codeIds: ['map-x.1'], createError: 'runtime_timeout' });
+  assert.match(startWave({ ticketIds: ['map-x.1'], flags: {}, deps: gone.deps }).failed.error, /runtime_timeout/);
+  const denied = fakeDeps({ codeIds: ['map-x.1'], createError: 'branch_exists', lateWorktree: 'repo::C:/base/wave-map-x-1' });
+  assert.match(startWave({ ticketIds: ['map-x.1'], flags: {}, deps: denied.deps }).failed.error, /branch_exists/);
+  assert.ok(!denied.calls.some(([n]) => n === 'awaitWorktree'));
 });
 
 test('--dry-run 은 code mode 워커의 기동 명령을 보여 준다', () => {
@@ -294,6 +317,31 @@ test('🚨 컨텍스트가 인계 문턱을 넘었으면 새 워커를 띄우지
   const { deps, calls } = fakeDeps({ context: { measured: true, contextTokens: 60, contextLimit: 100 }, wave: running(['map-x.1'], queueOf(['map-x.2'])) });
   assert.throws(() => fillWave({ flags: {}, deps }), /session-handoff/);
   assert.deepEqual(calls, []);
+});
+
+const filled = (percent, extra = {}) => ({ measured: true, contextTokens: percent * 10_000, contextLimit: 1_000_000, ...extra });
+
+test('🚨 웨이브를 처음 시작할 때는 컨텍스트 35% 부터 인계를 먼저 시키고, 계획은 그 사실과 함께 보인다', () => {
+  const first = fakeDeps({ context: filled(35) });
+  assert.throws(() => startWave({ ticketIds: ['map-x.1'], flags: {}, deps: first.deps }), /35%[\s\S]*session-handoff[\s\S]*승인을 다시 받지 않는다/);
+  assert.deepEqual(first.calls, []);
+  assert.match(startWave({ ticketIds: ['map-x.1'], flags: { 'dry-run': true }, deps: first.deps }).plan.handoffFirst, /session-handoff/);
+
+  const roomy = fakeDeps({ context: filled(34) });
+  assert.equal(startWave({ ticketIds: ['map-x.1'], flags: {}, deps: roomy.deps }).ok, true);
+  assert.equal(startWave({ ticketIds: ['map-x.1'], flags: { 'dry-run': true }, deps: roomy.deps }).plan.handoffFirst, undefined);
+});
+
+test('도는 웨이브에 더하거나 채울 때는 35% 가 아니라 50% 다', () => {
+  const wave = running(['map-x.1'], queueOf(['map-x.2'], 3));
+  assert.equal(fillWave({ flags: {}, deps: fakeDeps({ wave, context: filled(45) }).deps }).ok, true);
+  assert.equal(startWave({ ticketIds: ['map-x.3'], flags: {}, deps: fakeDeps({ wave, context: filled(45) }).deps }).ok, true);
+});
+
+// 모델 이름에 창 크기가 없으면 200k 로 추정한다 — 그 추정으로 재면 1M 세션이 7만 토큰에서 인계당한다.
+test('🚨 창 크기를 추정한 값으로는 35% 문턱을 적용하지 않는다', () => {
+  const { deps } = fakeDeps({ context: { measured: true, windowGuessed: true, contextTokens: 80_000, contextLimit: 200_000 } });
+  assert.equal(startWave({ ticketIds: ['map-x.1'], flags: {}, deps }).ok, true);
 });
 
 test('bd 를 못 읽었으면 띄우지 않는다 — 막힌 티켓을 가릴 수 없다', () => {

@@ -25,6 +25,7 @@ export const REQUIRED_CAPABILITIES = {
 /** code mode 워커를 띄울 때 더 쓰는 것 — worktree 와 claude 터미널을 직접 만들어 worker-start 에 넘긴다. */
 const CODE_MODE_CAPABILITIES = {
   'worktree create': ['name', 'branch', 'base-branch'],
+  'worktree list': [],
   'terminal create': ['worktree', 'title', 'command'],
   'terminal wait': ['terminal', 'for', 'timeout-ms'],
   'orchestration worker-start': ['terminal'],
@@ -92,8 +93,8 @@ export function workerReceiptOf(result) {
   };
 }
 
-/** 영수증(Run id·state·effects)을 읽는 명령. */
-const FULL_RECEIPT = new Set(['orchestration run-create', 'orchestration worker-start', 'orchestration worker-show']);
+/** 영수증(Run id·state·effects)이나 메시지 원문(payload·thread_id)을 읽는 명령. */
+const FULL_RECEIPT = new Set(['orchestration run-create', 'orchestration worker-start', 'orchestration worker-show', 'orchestration inbox']);
 
 /**
  * orca 호출 인자에 JSON 출력 플래그를 붙인다. 1.4.274 부터 `--json` 기본 출력이 요약이라 영수증을 읽는

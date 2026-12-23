@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import { claudeCommandOf } from '../lib/cli.mjs';
 import { CODE_MODE_LABEL } from '../lib/guard-core.mjs';
-import { baseBranchOf, excludeAddition, planWave, specOf, TERMINAL_SLOT, workerStartArgs, worktreeNameOf } from '../lib/wave-plan.mjs';
+import { baseBranchOf, excludeAddition, heavyChecksOf, planWave, specOf, TERMINAL_SLOT, workerStartArgs, worktreeNameOf } from '../lib/wave-plan.mjs';
 
 const ticket = {
   id: 'map-x.14',
@@ -119,6 +119,14 @@ test('🚨 닫힌 티켓은 계획에 넣지 않는다 — 끝난 일을 워커�
 
 test('질문 티켓은 워커에게 맡기지 않는다', () => {
   assert.throws(() => planWave({ epic: 'map-x', tickets: [{ ...ticket, labels: ['human'] }], baseBranch: 'main', agent: 'claude' }), /질문/);
+});
+
+test('🚨 무거운 검사는 코디네이터 몫이라고 말한다 — 맵이 적은 목록이 있으면 그 목록을 싣는다', () => {
+  assert.match(specOf({ ticket, baseBranch: 'main' }), /무거운 검사\(전체 테스트, 전체 빌드, e2e\)는 코디네이터가 돌린다/);
+  const epic = { id: 'map-x', metadata: { heavy_checks: 'karma, dotnet test' } };
+  const { workers } = planWave({ epic: 'map-x', tickets: [ticket], baseBranch: 'main', agent: 'claude', heavyChecks: heavyChecksOf(epic) });
+  assert.match(workers[0].spec, /무거운 검사\(karma, dotnet test\)/);
+  assert.equal(heavyChecksOf({ id: 'map-x' }), undefined);
 });
 
 test('🚨 예상 파일이 있으면 spec 에 싣고, 목록 밖의 기존 파일은 고치기 전에 묻게 한다', () => {

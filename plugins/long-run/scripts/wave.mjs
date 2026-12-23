@@ -4,6 +4,7 @@
  *
  *   node wave.mjs start <티켓>... [--width <동시 실행 수>] [--run <runId>] [--base-branch <ref>] [--agent <id>] [--model <id>] [--dry-run]
  *   node wave.mjs fill [--dry-run]
+ *   node wave.mjs attention
  *   node wave.mjs drop <티켓>...
  *   node wave.mjs settle <티켓> [--apply] [--park] [--message <병합 메시지> | --message-file <경로>]
  *
@@ -22,6 +23,9 @@
  * 남긴다). 합치지 못하면 base 를 되돌리고 `cause`·`files`·`git`(원문)·`next`(다음 행동)를 낸다. 우편함 ack 와
  * bd close(결과의 `close` 명령)·주차 질문은 코디네이터가 한다.
  *
+ * start·fill·settle 의 결과에는 손대지 않은 것(답 없는 질문·보고 없이 멈춘 워커)이 `attention` 으로 붙는다. 우편함은 소비하지 않는다.
+ * attention: 그것만 낸다. 보고를 기다리다 시한이 지났을 때 부른다.
+ *
  * 종료코드: 0 정상(fill 이 띄울 것이 없는 것도) / 1 실패·거부·충돌·base 갱신 필요(start 에서 워커 일부만 떴으면 결과 JSON 의 `started`·`failed` 를, settle 이
  * 병합 뒤 정리에 실패했으면 `cleanupFailed` 를 본다 — 그 티켓은 이미 웨이브에서 빠졌다) / 2 사용법
  */
@@ -36,6 +40,7 @@ import { gitMerger } from './lib/git-merge.mjs';
 import { normalizeBdOutput, shapeMessage } from './lib/bd-shape.mjs';
 import { bdEnvFor, readMap } from './lib/read-map.mjs';
 import { assigneeOf } from './lib/ticket.mjs';
+import { withAttention } from './lib/wave-attention.mjs';
 import { excludeAddition } from './lib/wave-plan.mjs';
 import { settleTicket } from './lib/wave-settle.mjs';
 import { dropFromQueue, fillWave, startWave } from './lib/wave-start.mjs';
@@ -82,6 +87,23 @@ function excludeWorktree(name) {
   appendFileSync(file, addition);
 }
 
+const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+/** `runtime_timeout` 뒤 런타임이 늦게 끝내는 worktree 를 이름으로 기다린다. 시한 안에 안 나타나면 null. */
+function awaitWorktree(orca, name, { timeoutMs = 300_000, intervalMs = 5_000 } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const hit = orca(['worktree', 'list'])?.worktrees?.find((w) => String(w.path ?? '').replace(/\\/g, '/').endsWith(`/${name}`));
+      if (hit?.id) return hit.id;
+    } catch {
+      // 런타임이 생성으로 바빠 목록도 시한을 넘긴다 — 다음 간격에 다시 본다.
+    }
+    sleepSync(intervalMs);
+  }
+  return null;
+}
+
 const waveState = () => JSON.parse(guard('wave', '--json') || 'null');
 
 /** `--message`·`--message-file`. 파일은 정산을 시작하기 전에 확인한다. */
@@ -99,7 +121,9 @@ function settle(ticketId) {
   const message = mergeMessage();
   const merger = gitMerger(process.cwd());
   const orca = createOrcaAdapter().orca;
-  return settleTicket({
+  // 정산하면 마지막 워커의 Run 이 마커에서 빠질 수 있어 먼저 읽어 둔다.
+  const wave = waveState();
+  const out = settleTicket({
     ticketId,
     apply: !!flags.apply,
     park: !!flags.park,
@@ -123,7 +147,10 @@ function settle(ticketId) {
       guardSettle: (id) => guard('wave-settle', id),
     },
   });
+  return attended(out, out.applied ? { ...wave, tickets: wave.tickets.filter((t) => t.id !== ticketId) } : wave, orca);
 }
+
+const attended = (out, wave, orca) => withAttention(out, { wave, orca, now: new Date().toISOString() });
 
 const { flags, positional } = parseArgs(process.argv.slice(2), { booleans: ['dry-run', 'apply', 'park'] });
 const [sub, ...ticketIds] = positional;
@@ -143,8 +170,19 @@ if (sub === 'settle') {
   }
 }
 
+if (sub === 'attention' && ticketIds.length === 0) {
+  const wave = waveState();
+  if (!wave) {
+    console.error('[wave] 이 worktree 에 도는 웨이브가 없다.');
+    process.exit(1);
+  }
+  const out = attended({ attention: [] }, wave, createOrcaAdapter().orca);
+  console.log(JSON.stringify(out, null, 2));
+  process.exit(out.attentionUnread ? 1 : 0);
+}
+
 if (!['start', 'fill', 'drop'].includes(sub) || (sub === 'fill') !== (ticketIds.length === 0)) {
-  console.error('usage: node wave.mjs <start <티켓>... [--width <동시 실행 수>] [--run <runId>] [--base-branch <ref>] [--agent <id>] [--model <id>] [--dry-run] | fill [--dry-run] | drop <티켓>... | settle <티켓> [--apply] [--park] [--message <m> | --message-file <경로>]>');
+  console.error('usage: node wave.mjs <start <티켓>... [--width <동시 실행 수>] [--run <runId>] [--base-branch <ref>] [--agent <id>] [--model <id>] [--dry-run] | fill [--dry-run] | attention | drop <티켓>... | settle <티켓> [--apply] [--park] [--message <m> | --message-file <경로>]>');
   process.exit(2);
 }
 
@@ -158,6 +196,7 @@ try {
   }
   const map = epic();
   const { frontier } = map ? await readMap(map, async (args) => bdRows(args)) : { frontier: null };
+  const adapter = createOrcaAdapter();
   const deps = {
     readTicket,
     ownName: () => assigneeOf(basePath()),
@@ -168,13 +207,15 @@ try {
     frontier: () => frontier,
     context: () => JSON.parse(guard('context')),
     saveQueue,
-    ...createOrcaAdapter(),
+    ...adapter,
     waitTuiIdle: (handle) => waitTuiIdle(handle, 180_000),
+    awaitWorktree: (name) => awaitWorktree(adapter.orca, name),
     excludeWorktree,
     beginWave: (runId, tickets) =>
       guard('wave-begin', runId, ...tickets.map((t) => [t.id, t.dispatchId, t.worktreeId].filter(Boolean).join('='))),
   };
-  const out = sub === 'fill' ? fillWave({ flags, deps }) : startWave({ ticketIds, flags, deps });
+  const result = sub === 'fill' ? fillWave({ flags, deps }) : startWave({ ticketIds, flags, deps });
+  const out = result.dryRun ? result : attended(result, waveState(), adapter.orca);
   console.log(JSON.stringify(out, null, 2));
   process.exit(out.dryRun || out.ok ? 0 : 1);
 } catch (error) {

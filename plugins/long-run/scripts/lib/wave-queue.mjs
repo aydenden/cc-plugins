@@ -8,6 +8,11 @@ import { QUESTION_LABEL } from './guard-core.mjs';
 import { releaseCommand } from './ticket.mjs';
 import { FILES_KEY, worktreeNameOf } from './wave-plan.mjs';
 
+/**
+ * 예상 시간이 이 이상이면 티켓을 나누라고 한다. 워커 기록 442개에서 30분 미만은 0.6%, 45분 이상은 27% 가 50만 토큰을 넘었다.
+ */
+export const LARGE_TICKET_MINUTES = 45;
+
 export const filesCommand = (id) => `bd update ${id} --set-metadata "${FILES_KEY}=<경로>,<폴더/>"`;
 
 /** 저장소 기준 경로 하나. glob 은 그 앞의 폴더로 넓힌다 — 좁게 읽으면 겹침을 놓친다. */
@@ -135,6 +140,7 @@ export function queuePlanOf(tickets, runningIds = []) {
     return [
       ...(files ? [] : [`${ticket}: 예상 파일이 없어 혼자만 돌고, 다른 티켓이 도는 동안 계속 밀린다 — ${filesCommand(ticket)}`]),
       ...(estimatedMinutes ? [] : [`${ticket}: 예상 시간이 없어 추천 순서가 부정확하다 — bd update ${ticket} --estimate <분>`]),
+      ...(estimatedMinutes >= LARGE_TICKET_MINUTES ? [`${ticket}: 예상 ${estimatedMinutes}분이다 — 워커의 창이 찰 크기라 따로 검증할 수 있는 조각으로 나눈다. 나눌 수 없으면 그 이유를 계획에 적고 그대로 둔다`] : []),
       ...(outside.length ? [`${ticket}: 계획 밖의 ${outside.join(', ')} 가 닫혀야 시작한다 — 이 대기열만으로는 풀리지 않는다`] : []),
     ];
   });

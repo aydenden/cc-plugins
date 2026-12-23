@@ -11,6 +11,14 @@ export const TERMINAL_SLOT = '<terminal>';
 /** 예상 파일을 적는 bd `metadata` 의 키. 본문을 해석하지 않아도 되는 자리다. 값의 꼴은 `wave-queue.mjs` 가 읽는다. */
 export const FILES_KEY = 'files';
 
+/** 워커가 돌리지 않을 검사를 적는 맵(epic) `metadata` 의 키. 무엇이 무거운지는 저장소마다 다르다. */
+export const HEAVY_CHECKS_KEY = 'heavy_checks';
+
+const DEFAULT_HEAVY_CHECKS = '전체 테스트, 전체 빌드, e2e';
+
+/** 맵이 적은 무거운 검사 목록. 안 적혔으면 `undefined` — 명세가 기본 목록을 쓴다. */
+export const heavyChecksOf = (epic) => epic?.metadata?.[HEAVY_CHECKS_KEY]?.trim() || undefined;
+
 /** 티켓의 하위 worktree 이름. git 브랜치·폴더 이름이 되므로 영숫자와 `-` 만 남긴다. */
 export const worktreeNameOf = (ticketId) => `wave-${String(ticketId).replace(/[^A-Za-z0-9-]+/g, '-')}`;
 
@@ -33,7 +41,7 @@ export function baseBranchOf({ flag, head }) {
  * 워커에게 보내는 과업 명세. 워커는 bd 를 못 읽으므로(하위 worktree 엔 맵 DB 설정이 없다) 티켓 본문·완료
  * 조건·노트를 여기 다 싣는다. 합치는 것은 코디네이터라서 워커는 자기 브랜치에 커밋만 한다.
  */
-export function specOf({ ticket, baseBranch }) {
+export function specOf({ ticket, baseBranch, heavyChecks = DEFAULT_HEAVY_CHECKS }) {
   const acceptance = ticket.acceptance_criteria?.trim() || '위 본문에 적힌 완료 조건.';
   const notes = ticket.notes?.trim();
   const files = ticket.metadata?.[FILES_KEY];
@@ -55,6 +63,7 @@ export function specOf({ ticket, baseBranch }) {
     '- bd 를 쓰지 않는다 — 이 worktree 에는 맵 DB 가 없다. 티켓은 이 명세가 전부다.',
     '- 이 worktree 밖의 파일과 다른 워커의 worktree 를 건드리지 않는다.',
     ...(files ? ['- 예상 파일 밖의 기존 파일은 다른 워커가 고치고 있을 수 있다. 고쳐야 하면 먼저 orchestration ask 로 묻는다. 새 파일은 그냥 만든다.'] : []),
+    `- 무거운 검사(${heavyChecks})는 코디네이터가 돌린다 — 워커 여럿이 함께 돌리면 PC 가 느려진다. 워커는 바꾼 곳의 테스트만 돌린다. 완료 조건이 무거운 검사의 결과를 직접 요구하면 그것만 한 번 돌린다.`,
     '- 결과는 이 worktree 의 브랜치에 저장소의 커밋 규약대로 커밋한다. push·merge·rebase 하지 않는다 — base 에 합치는 것은 코디네이터다.',
     '- 완료 조건으로 판정이 서지 않는 선택을 만나면 추측하지 말고 orchestration ask 로 묻는다.',
     '',
@@ -105,9 +114,9 @@ const isCodeMode = (ticket) => Array.isArray(ticket.labels) && ticket.labels.inc
 /**
  * 웨이브 계획. Run id 는 아직 없을 수 있다 — 실행이 Run 을 정한 뒤 인자에 붙인다.
  *
- * @param {{epic: string, tickets: object[], baseBranch: string, agent: string, model?: string, runId?: string}} input
+ * @param {{epic: string, tickets: object[], baseBranch: string, agent: string, model?: string, runId?: string, heavyChecks?: string}} input
  */
-export function planWave({ epic, tickets, baseBranch, agent, model, runId }) {
+export function planWave({ epic, tickets, baseBranch, agent, model, runId, heavyChecks }) {
   if (!tickets.length) throw new Error('웨이브에 넣을 티켓이 없다 — 승인받은 티켓 id 를 하나 이상 준다.');
   const ids = tickets.map((t) => t.id);
   const dup = ids.find((id, i) => ids.indexOf(id) !== i);
@@ -125,7 +134,7 @@ export function planWave({ epic, tickets, baseBranch, agent, model, runId }) {
     baseBranch,
     workers: tickets.map((ticket) => {
       const name = worktreeNameOf(ticket.id);
-      const spec = specOf({ ticket, baseBranch });
+      const spec = specOf({ ticket, baseBranch, heavyChecks });
       const title = `${ticket.id}: ${ticket.title ?? ''}`.trim();
       const estimatedMinutes = ticket.estimated_minutes || null;
       if (!isCodeMode(ticket)) {

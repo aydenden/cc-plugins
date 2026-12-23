@@ -30,6 +30,14 @@ test('창을 모르고 200k 안이면 모델 이름의 창을 쓴다', () => {
   assert.equal(resolveContext({ reading: null, usage: usage(120_000), model: 'claude-opus-5[1m]' }).contextLimit, 1_000_000);
 });
 
+test('🚨 창 크기가 추정이면 그렇다고 말한다 — 세션이 알려 줬거나 이름·담은 양이 증명하면 추정이 아니다', () => {
+  const guessed = (input) => resolveContext({ reading: null, model: 'claude-opus-5-6', ...input }).windowGuessed;
+  assert.equal(guessed({ usage: usage(120_000) }), true);
+  assert.equal(guessed({ usage: usage(266_000) }), undefined);
+  assert.equal(guessed({ usage: usage(120_000), model: 'claude-opus-5[1m]' }), undefined);
+  assert.equal(guessed({ usage: usage(120_000), reading: { tokens: null, window: 200_000 } }), undefined);
+});
+
 test('어느 쪽도 없으면 «못 쟀다» 고 말한다 — 0 을 여유로 읽히게 두지 않는다', () => {
   const ctx = resolveContext({ reading: null, usage: null, model: null });
   assert.equal(ctx.measured, false);

@@ -3,10 +3,10 @@
  * 처음 시작(`startWave`)과 빈자리 채우기(`fillWave`)가 같은 길을 탄다. I/O 는 전부 주입받는다(`wave.mjs` 가 실제
  * bd·git·orca·가드를 꽂는다).
  */
-import { contextDue, HANDOFF_SKILL } from './guard-core.mjs';
+import { contextDue, HANDOFF_SKILL, waveStartDue } from './guard-core.mjs';
 import { capabilityGaps, requiredCapabilities, runIdOf, workerReceiptOf } from './orca-adapter.mjs';
 import { releaseCommand, waveClaimArgs } from './ticket.mjs';
-import { baseBranchOf, planWave, TERMINAL_SLOT } from './wave-plan.mjs';
+import { baseBranchOf, heavyChecksOf, planWave, TERMINAL_SLOT } from './wave-plan.mjs';
 import { orderProblemOf, pickNext, queuePlanOf } from './wave-queue.mjs';
 
 /**
@@ -15,7 +15,7 @@ import { orderProblemOf, pickNext, queuePlanOf } from './wave-queue.mjs';
  */
 function launchWorker(worker, deps) {
   if (!worker.codeMode) return { receipt: workerReceiptOf(deps.orca(worker.args)) };
-  const worktreeId = deps.orca(worker.launch.worktreeArgs)?.worktree?.id;
+  const worktreeId = createWorktree(worker, deps);
   if (!worktreeId) throw new Error('worktree create 영수증에 worktree id 가 없다');
   try {
     const handle = deps.orca(['terminal', 'create', '--worktree', `id:${worktreeId}`, '--title', worker.title, '--command', worker.launch.command])?.terminal?.handle;
@@ -30,12 +30,36 @@ function launchWorker(worker, deps) {
   }
 }
 
+/**
+ * code mode 워커의 worktree 를 만들고 id 를 낸다.
+ *
+ * 큰 저장소에서는 orca CLI 가 생성을 기다리다 `runtime_timeout` 을 내도 런타임은 생성을 끝낸다(orca 1.4.x 실측 —
+ * 생성 ~40초, 앞 워커 기동과 겹치면 CLI 시한을 넘는다). 그때 다시 만들지 않고 같은 이름이 나타나길 기다린다.
+ */
+function createWorktree(worker, deps) {
+  try {
+    return deps.orca(worker.launch.worktreeArgs)?.worktree?.id;
+  } catch (error) {
+    const late = /runtime_timeout/.test(error.message) ? deps.awaitWorktree(worker.name) : null;
+    if (!late) throw error;
+    return late;
+  }
+}
+
 /** 동시 실행 수. 지정이 없으면 이미 승인받은 폭, 처음이면 준 티켓 전부다. */
 function widthOf(flag, approved, count) {
   if (flag === undefined) return approved ?? count;
   const width = Number(flag);
   if (flag === true || !Number.isInteger(width) || width < 1) throw new Error('--width 는 1 이상의 정수다 — 동시에 돌릴 워커 수.');
   return width;
+}
+
+/** 워커를 더 띄우지 않고 넘겨야 하는 사유. 넘길 때가 아니면 `null`. */
+function handoffReason(context, wave) {
+  const filled = `${Math.round((context.contextTokens / context.contextLimit) * 100)}%`;
+  if (wave) return contextDue(context) ? `컨텍스트가 인계 문턱을 넘었다(${filled}) — 새 워커를 띄우지 않고 ${HANDOFF_SKILL} 로 넘긴다. 도는 워커와 대기열은 새 세션이 이어받는다.` : null;
+  if (!waveStartDue(context)) return null;
+  return `컨텍스트가 ${filled} 라 웨이브를 시작하면 도는 중에 넘기게 된다 — 먼저 ${HANDOFF_SKILL} 로 넘긴다. 승인받은 \`wave.mjs start\` 명령을 인계 문서의 첫 작업에 그대로 적으면 새 세션은 승인을 다시 받지 않는다.`;
 }
 
 function requireMap(deps) {
@@ -51,7 +75,7 @@ function requireMap(deps) {
  */
 function launchNext({ epic, queued, wave, settings, dryRun, deps }) {
   const { width, baseBranch, agent, model } = settings;
-  const input = { epic, tickets: queued, baseBranch, agent, model };
+  const input = { epic, tickets: queued, baseBranch, agent, model, heavyChecks: heavyChecksOf(deps.readTicket(epic)) };
   const draft = queued.length ? planWave(input) : { objective: '', workers: [] };
   const frontier = deps.frontier();
   if (!frontier) throw new Error('bd 에서 맵을 못 읽었다 — 막힌 티켓을 가릴 수 없어 띄우지 않는다. frontier-guard status 로 원인을 본다.');
@@ -71,17 +95,15 @@ function launchNext({ epic, queued, wave, settings, dryRun, deps }) {
   const waiting = [...heldByOther, ...picked.waiting];
   const startIds = picked.start.map((t) => t.id);
 
+  const handoffFirst = handoffReason(deps.context(), wave);
   if (dryRun) {
     // 승인용 출력이라 spec 을 인자 안에 한 번 더 싣지 않는다.
     const workers = draft.workers.map((w) => ({ ...w, args: w.args.map((a) => (a === w.spec ? '<spec>' : a)) }));
     const order = queuePlanOf(queued, running.map((t) => t.id));
-    return { dryRun: true, plan: { objective: draft.objective, baseBranch, width, running: running.map((t) => t.id), ...order, startNow: startIds, waiting, workers } };
+    return { dryRun: true, plan: { objective: draft.objective, baseBranch, width, running: running.map((t) => t.id), ...order, startNow: startIds, waiting, workers, ...(handoffFirst ? { handoffFirst } : {}) } };
   }
 
-  const context = deps.context();
-  if (contextDue(context)) {
-    throw new Error(`컨텍스트가 인계 문턱을 넘었다(${Math.round((context.contextTokens / context.contextLimit) * 100)}%) — 새 워커를 띄우지 않고 ${HANDOFF_SKILL} 로 넘긴다. 도는 워커와 대기열은 새 세션이 이어받는다.`);
-  }
+  if (handoffFirst) throw new Error(handoffFirst);
   if (!startIds.length && !wave) {
     throw new Error(`지금 띄울 수 있는 티켓이 없다 — ${waiting.map((w) => `${w.ticket}: ${w.reason}`).join(' / ')}`);
   }
@@ -144,9 +166,9 @@ function launchNext({ epic, queued, wave, settings, dryRun, deps }) {
  * @param {{ticketIds: string[], flags: {width?: string, run?: string, 'base-branch'?: string, agent?: string, model?: string, 'dry-run'?: boolean}, deps: {
  *   readTicket: (id: string) => object, gitHead: () => string, epic: () => string|null,
  *   wave: () => {runId: string, tickets: object[], queue?: object}|null, frontier: () => object|null,
- *   context: () => {measured: boolean, contextTokens?: number, contextLimit?: number},
+ *   context: () => {measured: boolean, contextTokens?: number, contextLimit?: number, windowGuessed?: boolean},
  *   orca: (args: string[]) => object, orcaSchema: () => object, orcaVersion: () => string,
- *   waitTuiIdle: (handle: string) => void,
+ *   waitTuiIdle: (handle: string) => void, awaitWorktree: (name: string) => string|null,
  *   ownName: () => string|null, claimTicket: (args: string[]) => void, excludeWorktree: (name: string) => void,
  *   saveQueue: (queue: object) => void, beginWave: (runId: string, tickets: object[]) => void,
  * }}} input

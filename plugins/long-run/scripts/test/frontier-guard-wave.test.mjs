@@ -98,6 +98,77 @@ test('🚨 사람이 말하면 대기 표지가 지워지고, 프로그램이 �
   assert.equal(guard.marker().awaiting, undefined);
 });
 
+test('🚨 orca 의 우편함 알림은 사람의 말이 아니다 — 대기 표지를 지우지도 영수증이 되지도 않는다', (t) => {
+  const guard = sandbox(t);
+  guard('claim', 'map-x');
+  guard.setMarker({ ...guard.marker(), session: { id: 'owner', since: 'x' } });
+  guard('wait', '질문 답');
+
+  guard.hook('--receipt', { session_id: 'owner', prompt: 'You have 1 orchestration message. Run `orca orchestration check --run run_1 --terminal term_1`.' });
+  guard.hook('--receipt', { session_id: 'owner', prompt: ' You have 2 orchestration messages. Run `orca orchestration check`.' });
+  assert.equal(guard.marker().awaiting.reason, '질문 답');
+
+  guard.hook('--receipt', { session_id: 'owner', prompt: 'a 로 가자 You have 1 orchestration message. Run `orca orchestration check`.' });
+  assert.equal(guard.marker().awaiting, undefined);
+  assert.equal(guard.receipts().length, 1);
+});
+
+test('🚨 워커가 도는 동안에는 선택창을 거부하고 글로 묻게 한다 — 창이 열린 동안 워커의 질문을 못 받는다', (t) => {
+  const guard = sandbox(t);
+  guard('claim', 'map-x');
+  guard.setMarker({ ...guard.marker(), session: { id: 'owner', since: 'x' } });
+  const ask = (session_id = 'owner') => guard.hook('--gate', { session_id, hook_event_name: 'PreToolUse', tool_name: 'AskUserQuestion', tool_input: { questions: [] } }).stdout;
+  assert.equal(ask(), '');
+
+  guard('wave-begin', 'run_abc', 'map-x.1=ctx_1');
+  const { hookSpecificOutput } = JSON.parse(ask());
+  assert.equal(hookSpecificOutput.permissionDecision, 'deny');
+  assert.match(hookSpecificOutput.permissionDecisionReason, /frontier-guard\.mjs wait/);
+  assert.equal(ask('other'), '');
+});
+
+test('훅 배선이 선택창까지 게이트로 보낸다', () => {
+  const { hooks } = JSON.parse(readFileSync(new URL('../../hooks/hooks.json', import.meta.url), 'utf8'));
+  assert.ok(new RegExp(`^(${hooks.PreToolUse[0].matcher})$`).test('AskUserQuestion'));
+});
+
+test('🚨 워커 세션이 문턱을 넘으면 넘기는 길을 한 번 알리고, 10%p 더 찰 때까지는 다시 알리지 않는다', (t) => {
+  const guard = sandbox(t);
+  guard('claim', 'map-x');
+  const worker = mkdtempSync(join(tmpdir(), 'wave-map-x-1-'));
+  t.after(() => rmSync(worker, { recursive: true, force: true }));
+  guard('wave-begin', 'run_abc', `map-x.1=ctx_1=repo::${worker.replace(/\\/g, '/')}`);
+
+  const transcript = join(worker, 'session.jsonl');
+  const hook = (tokens, cwd = worker) => {
+    writeFileSync(transcript, `${JSON.stringify({ message: { model: 'claude-opus-5-6', usage: { cache_read_input_tokens: tokens } } })}\n`);
+    return guard.hook('--refresh', { cwd, session_id: 'w1', transcript_path: transcript, hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'ls' } }).stdout;
+  };
+  assert.equal(hook(490_000), '');
+  // 창 크기를 모르는 채 200k 로 추정하면 55% 다 — 그 값으로는 알리지 않는다.
+  assert.equal(hook(110_000), '');
+
+  const said = JSON.parse(hook(520_000)).hookSpecificOutput;
+  assert.equal(said.hookEventName, 'PostToolUse');
+  assert.match(said.additionalContext, /52%[\s\S]*map-x\.1[\s\S]*session-handoff/);
+  assert.match(said.additionalContext, /\[인계\]/);
+  assert.match(said.additionalContext, /--close-self/);
+  assert.equal(hook(600_000), '');
+  assert.match(hook(630_000), /63%/);
+});
+
+test('맵을 미는 세션과 웨이브 밖의 worktree 에는 워커 안내를 하지 않는다', (t) => {
+  const guard = sandbox(t);
+  guard('claim', 'map-x');
+  guard('wave-begin', 'run_abc', 'map-x.1=ctx_1=repo::C:/elsewhere/wave-map-x-1');
+  const outside = mkdtempSync(join(tmpdir(), 'wave-stranger-'));
+  t.after(() => rmSync(outside, { recursive: true, force: true }));
+  const transcript = join(outside, 'session.jsonl');
+  writeFileSync(transcript, JSON.stringify({ message: { model: 'm', usage: { input_tokens: 700_000 } } }));
+  assert.equal(guard.hook('--refresh', { cwd: outside, session_id: 'w1', transcript_path: transcript, tool_name: 'Bash', tool_input: { command: 'ls' } }).stdout, '');
+  assert.equal(guard.hook('--refresh', { session_id: 'owner', transcript_path: transcript, tool_name: 'Bash', tool_input: { command: 'ls' } }).stdout, '');
+});
+
 test('🚨 AskUserQuestion 으로 고른 답도 영수증이 되고 대기 표지를 지운다', (t) => {
   const guard = sandbox(t);
   guard('claim', 'map-x');

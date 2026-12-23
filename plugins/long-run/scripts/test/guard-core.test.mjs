@@ -41,7 +41,7 @@ import {
 
 const marker = { epic: 'map-abcd' };
 const frontierOf = (pushable = [], questions = [], blocked = [], unscoped = []) => ({ pushable, questions, blocked, deferred: [], unscoped });
-const pushing = frontierOf(['map-abcd.9', 'map-abcd.11']);
+const pushing = frontierOf(['map-abcd.9']);
 const base = { marker, contextTokens: 100_000, contextLimit: 1_000_000, measured: true, frontier: pushing, epicOpen: true, stalled: false };
 
 test('창 크기는 모델 이름이 말한다 — [1m] 이면 백만', () => {
@@ -884,6 +884,38 @@ test('워커 없이 대기열만 남으면 티켓을 직접 claim 하라고 하�
   assert.match(reason, /wave\.mjs fill/);
   assert.doesNotMatch(reason, /bd update <id> --claim/);
   assert.match(decide({ ...base, marker: idle, frontier: { ...frontier, pushable: ['map-abcd.40'] } }).reason, /bd update <id> --claim/);
+});
+
+// --- 병렬로 나눌 수 있는지 먼저 본다 ---
+
+const two = frontierOf(['map-abcd.9', 'map-abcd.11']);
+
+test('🚨 밀 수 있는 티켓이 둘 이상이면 하나를 잡기 전에 웨이브 계획부터 내게 한다', () => {
+  const verdict = decide({ ...base, frontier: two });
+  assert.equal(verdict.block, true);
+  assert.match(verdict.reason, /wave\.mjs start[\s\S]*--dry-run/);
+  assert.match(verdict.reason, /승인/);
+  assert.deepEqual(verdict.waveConsidered, ['map-abcd.9', 'map-abcd.11']);
+});
+
+test('🚨 한 번 본 묶음은 줄어들어도 다시 묻지 않고, 새 티켓이 들어오면 다시 묻는다', () => {
+  const seen = { ...marker, waveConsidered: ['map-abcd.9', 'map-abcd.11', 'map-abcd.12'] };
+  const again = decide({ ...base, marker: seen, frontier: two });
+  assert.match(again.reason, /곧장 다음 티켓/);
+  assert.equal(again.waveConsidered, undefined);
+  assert.match(decide({ ...base, marker: seen, frontier: frontierOf(['map-abcd.9', 'map-abcd.40']) }).reason, /--dry-run/);
+});
+
+test('인계할 자리이거나 이미 승인받은 대기열이 있으면 새 계획을 내라고 하지 않는다', () => {
+  assert.doesNotMatch(decide({ ...base, frontier: two, contextTokens: 600_000 }).reason, /--dry-run/);
+  const idle = settleWave(settleWave(queued, 'map-abcd.9'), 'map-abcd.11');
+  assert.doesNotMatch(decide({ ...base, marker: idle, frontier: two }).reason, /--dry-run/);
+});
+
+test('질문을 모아 보고할 때 티켓 번호만이 아니라 배경과 추천까지 적게 한다', () => {
+  const { reason } = decide({ ...base, frontier: waiting });
+  assert.match(reason, /배경/);
+  assert.match(reason, /추천/);
 });
 
 test('컨텍스트 문턱은 잰 값으로만 넘는다', () => {
