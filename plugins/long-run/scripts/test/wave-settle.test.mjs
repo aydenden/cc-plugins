@@ -71,7 +71,7 @@ test('base 에 커밋 안 된 추적 파일 변경이 있으면 시험 병합 �
 });
 
 /** 부른 순서를 남기는 가짜 I/O. */
-function fakeDeps({ show = childShow(), wave = [entry], porcelain = '', ahead = 1, trial = { ok: true }, merged = { ok: true }, ticket = { id: 'map-x.1', assignee: 'wave-map-x-1', estimated_minutes: 20, started_at: '2026-12-01T00:00:00Z' }, branchLeft = true, failing = [] } = {}) {
+function fakeDeps({ show = childShow(), wave = [entry], porcelain = '', ahead = 1, trial = { ok: true }, merged = { ok: true }, ticket = { id: 'map-x.1', assignee: 'wave-map-x-1', estimated_minutes: 20, started_at: '2026-12-01T00:00:00Z' }, branchLeft = true, failing = [], behind = 0, queued = 0 } = {}) {
   const calls = [];
   const log = (name, value) => (...args) => {
     calls.push([name, ...args]);
@@ -87,6 +87,8 @@ function fakeDeps({ show = childShow(), wave = [entry], porcelain = '', ahead = 
       orca: log('orca', (args) => (args[1] === 'worker-show' ? show : {})),
       porcelain: log('porcelain', porcelain),
       ahead: log('ahead', ahead),
+      behind: log('behind', behind),
+      queued: () => queued,
       trialMerge: log('trialMerge', trial),
       merge: log('merge', merged),
       baseRef: () => 'main',
@@ -216,4 +218,30 @@ test('bd 를 못 읽어도 정산은 간다', () => {
   const out = settleTicket({ ticketId: 'map-x.1', apply: true, deps: fakeDeps({ failing: ['readTicket'] }).deps });
   assert.equal(out.applied, true);
   assert.match(out.close, /^bd close map-x\.1 --reason/);
+});
+
+// --- base 가 그사이 움직였을 때 ---
+
+test('🚨 워커가 도는 사이 base 가 바뀌었으면 텍스트 충돌이 없어도 합치지 않는다 — 합친 것을 검증한 적이 없다', () => {
+  for (const apply of [false, true]) {
+    const { deps, calls } = fakeDeps({ behind: 3 });
+    const out = settleTicket({ ticketId: 'map-x.1', apply, deps });
+    assert.equal(out.action, 'update');
+    assert.equal(out.applied, false);
+    assert.match(out.reason, /3/);
+    assert.match(out.next, /wave-map-x-1" merge --no-ff main[\s\S]*검증[\s\S]*settle map-x\.1 --apply/);
+    assert.deepEqual(mutating(calls), []);
+  }
+});
+
+test('base 가 움직였어도 충돌은 충돌로, 커밋 없는 워커는 주차로 판정한다', () => {
+  assert.equal(settleTicket({ ticketId: 'map-x.1', deps: fakeDeps({ behind: 1, trial: conflicted }).deps }).action, 'conflict');
+  assert.equal(settleTicket({ ticketId: 'map-x.1', deps: fakeDeps({ behind: 1, ahead: 0 }).deps }).action, 'park');
+});
+
+test('🚨 대기열이 남았으면 정산 결과가 닫은 뒤 채우라고 말한다 — 닫기 전에는 뒤 티켓이 안 풀린다', () => {
+  const settle = (options) => settleTicket({ ticketId: 'map-x.1', apply: true, deps: fakeDeps(options).deps });
+  assert.match(settle({ queued: 2 }).next, /bd close[\s\S]*wave\.mjs fill/);
+  assert.match(settle({ queued: 2, show: childShow({ outcome: 'failed' }) }).next, /wave\.mjs fill/);
+  assert.equal(settle({ queued: 0 }).next, undefined);
 });

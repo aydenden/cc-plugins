@@ -1,5 +1,5 @@
 /**
- * 웨이브 정산 — 워커 하나의 결과를 판정하고(병합·충돌·주차·대기·거부), 판정대로 base 병합과 정리를 한다.
+ * 웨이브 정산 — 워커 하나의 결과를 판정하고(병합·base 갱신·충돌·주차·대기·거부), 판정대로 base 병합과 정리를 한다.
  * I/O 는 전부 주입받는다(`wave.mjs` 가 실제 git·orca·가드를 꽂는다).
  *
  * 결과는 우편함(`check`)이 아니라 dispatch 의 영수증(`worker-show`)에서 읽는다 — 우편함 배치는 코디네이터가
@@ -40,11 +40,11 @@ export function baseDirtyReason(porcelain) {
  * 워커 하나의 정산 판정. 병합은 코디네이터 검증 뒤 순차로 한다. 충돌은 코디네이터가 풀 수 있는 일이라
  * 주차와 가르고, base 쪽 문제로 병합이 안 되면 워커를 주차하지 않고 거부한다.
  *
- * @param {{entry: {id: string, dispatchId: string}, worker: ReturnType<typeof workerStateOf>, basePath: string, ahead?: number, failure?: ReturnType<typeof mergeFailureOf> | null, park?: boolean}} input
- *   `ahead`·`failure`(시험 병합의 실패)는 병합 후보일 때만 잰 값이다
- * @returns {{action: 'merge'|'conflict'|'park'|'wait'|'refuse', reason: string}}
+ * @param {{entry: {id: string, dispatchId: string}, worker: ReturnType<typeof workerStateOf>, basePath: string, ahead?: number, behind?: number, baseRef?: string, failure?: ReturnType<typeof mergeFailureOf> | null, park?: boolean}} input
+ *   `ahead`·`behind`(워커 브랜치에 없는 base 커밋 수)·`failure`(시험 병합의 실패)는 병합 후보일 때만 잰 값이다
+ * @returns {{action: 'merge'|'update'|'conflict'|'park'|'wait'|'refuse', reason: string}}
  */
-export function settleVerdict({ entry, worker, basePath, ahead, failure = null, park }) {
+export function settleVerdict({ entry, worker, basePath, ahead, behind = 0, baseRef, failure = null, park }) {
   if (worker.dispatchId !== entry.dispatchId) {
     return { action: 'refuse', reason: `${entry.id} 의 기대 dispatch 는 ${entry.dispatchId} 인데 영수증은 ${worker.dispatchId} 다 — 다른 시도의 결과를 합치지 않는다.` };
   }
@@ -60,6 +60,14 @@ export function settleVerdict({ entry, worker, basePath, ahead, failure = null, 
   if (ahead === 0) return { action: 'park', reason: `${worker.branch} 에 base 보다 앞선 커밋이 없다 — 워커가 커밋하지 않았다.` };
   if (failure?.cause === 'conflict') return { action: 'conflict', reason: `${worker.branch} 를 base 에 시험 병합하니 ${failure.files.length}개 파일이 충돌한다.`, ...failure };
   if (failure) return { action: 'refuse', reason: `${worker.branch} 를 base 에 합치지 못했다(${failure.cause}) — 워커의 결과가 아니라 base 쪽 문제다.`, ...failure };
+  // 텍스트가 안 부딪혀도 합친 코드는 깨질 수 있다. 워커가 검증한 것은 옛 base 위의 결과뿐이다.
+  if (behind > 0) {
+    return {
+      action: 'update',
+      reason: `워커가 도는 사이 base 에 커밋 ${behind}개가 더 들어왔다 — 합친 상태를 검증한 적이 없다.`,
+      next: `워커 worktree 에서 base 를 먼저 합친다: \`git -C "${worker.worktreePath}" merge --no-ff ${baseRef}\` → 그곳에서 검증 → 통과면 \`wave.mjs settle ${entry.id} --apply\`, 떨어지면 \`--apply --park\`.`,
+    };
+  }
   return { action: 'merge', reason: `${worker.branch} 가 커밋 ${ahead}개를 갖고 base 에 깨끗이 합쳐진다.` };
 }
 
@@ -73,7 +81,7 @@ export function settleVerdict({ entry, worker, basePath, ahead, failure = null, 
  *
  * @param {{ticketId: string, apply?: boolean, park?: boolean, message?: {text?: string, file?: string}, deps: {
  *   waveEntry: (id: string) => object|null, basePath: () => string, orca: (args: string[]) => object,
- *   porcelain: () => string, ahead: (branch: string) => number, trialMerge: (branch: string) => object,
+ *   porcelain: () => string, ahead: (branch: string) => number, behind: (branch: string) => number, queued: () => number, trialMerge: (branch: string) => object,
  *   merge: (branch: string, message: {text?: string, file?: string}) => object, baseRef: () => string,
  *   readTicket: (id: string) => object, now: () => string, branchExists: (branch: string) => boolean,
  *   deleteBranch: (branch: string) => void, guardSettle: (id: string) => void,
@@ -94,7 +102,7 @@ export function settleTicket({ ticketId, apply = false, park = false, message, d
     ahead = deps.ahead(worker.branch);
     const trial = ahead > 0 ? deps.trialMerge(worker.branch) : { ok: true };
     const failure = trial.ok ? null : mergeFailureOf(trial, { ...where, baseRef: deps.baseRef() });
-    verdict = settleVerdict({ entry, worker, basePath, ahead, failure });
+    verdict = settleVerdict({ entry, worker, basePath, ahead, behind: deps.behind(worker.branch), baseRef: deps.baseRef(), failure });
   }
 
   const ticket = ticketOf(ticketId, deps);
@@ -128,7 +136,8 @@ export function settleTicket({ ticketId, apply = false, park = false, message, d
   }
   deps.guardSettle(ticketId);
   const bd = verdict.action === 'merge' ? { close: closeCommand(ticketId, ticket?.assignee) } : { release: releaseCommand(ticketId) };
-  return { ...report, applied: true, cleanupFailed, ...bd };
+  const next = deps.queued() ? { next: `${bd.close ? '`close` 명령(bd close)으로 닫은 뒤' : '다시 시킬 티켓이면 `release` 로 놓고'} \`wave.mjs fill\` 로 빈자리를 채운다.` } : {};
+  return { ...report, applied: true, cleanupFailed, ...bd, ...next };
 }
 
 /** 담당자·시간은 보고에 덧붙일 뿐이라 bd 를 못 읽어도 정산은 간다. */

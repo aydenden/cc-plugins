@@ -3,10 +3,13 @@
  * 않는다(`wave-start.mjs` 가 주입받은 I/O 로 실행한다).
  */
 import { claudeCommandOf } from './cli.mjs';
-import { CODE_MODE_LABEL } from './guard-core.mjs';
+import { CODE_MODE_LABEL, QUESTION_LABEL } from './guard-core.mjs';
 
 /** code mode 워커의 worker-start 인자에서 기동한 터미널 handle 이 들어갈 자리. 실행이 채운다. */
 export const TERMINAL_SLOT = '<terminal>';
+
+/** 예상 파일을 적는 bd `metadata` 의 키. 본문을 해석하지 않아도 되는 자리다. 값의 꼴은 `wave-queue.mjs` 가 읽는다. */
+export const FILES_KEY = 'files';
 
 /** 티켓의 하위 worktree 이름. git 브랜치·폴더 이름이 되므로 영숫자와 `-` 만 남긴다. */
 export const worktreeNameOf = (ticketId) => `wave-${String(ticketId).replace(/[^A-Za-z0-9-]+/g, '-')}`;
@@ -33,6 +36,7 @@ export function baseBranchOf({ flag, head }) {
 export function specOf({ ticket, baseBranch }) {
   const acceptance = ticket.acceptance_criteria?.trim() || '위 본문에 적힌 완료 조건.';
   const notes = ticket.notes?.trim();
+  const files = ticket.metadata?.[FILES_KEY];
   return [
     `[웨이브 워커] 티켓 ${ticket.id}: ${ticket.title ?? ''}`,
     '',
@@ -45,10 +49,12 @@ export function specOf({ ticket, baseBranch }) {
     '## 완료 조건',
     acceptance,
     ...(notes ? ['', '## 노트', notes] : []),
+    ...(files ? ['', '## 예상 파일', String(files)] : []),
     '',
     '## 제약',
     '- bd 를 쓰지 않는다 — 이 worktree 에는 맵 DB 가 없다. 티켓은 이 명세가 전부다.',
     '- 이 worktree 밖의 파일과 다른 워커의 worktree 를 건드리지 않는다.',
+    ...(files ? ['- 예상 파일 밖의 기존 파일은 다른 워커가 고치고 있을 수 있다. 고쳐야 하면 먼저 orchestration ask 로 묻는다. 새 파일은 그냥 만든다.'] : []),
     '- 결과는 이 worktree 의 브랜치에 저장소의 커밋 규약대로 커밋한다. push·merge·rebase 하지 않는다 — base 에 합치는 것은 코디네이터다.',
     '- 완료 조건으로 판정이 서지 않는 선택을 만나면 추측하지 말고 orchestration ask 로 묻는다.',
     '',
@@ -108,6 +114,8 @@ export function planWave({ epic, tickets, baseBranch, agent, model, runId }) {
   if (dup) throw new Error(`${dup} 가 중복됐다 — 한 티켓에 워커 둘을 띄우지 않는다.`);
   const closed = tickets.filter((t) => t.status === 'closed').map((t) => t.id);
   if (closed.length) throw new Error(`닫힌 티켓이 섞였다(${closed.join(', ')}) — 끝난 일을 워커에게 다시 시키지 않는다.`);
+  const asked = tickets.filter((t) => t.labels?.includes(QUESTION_LABEL)).map((t) => t.id);
+  if (asked.length) throw new Error(`${asked.join(', ')} 는 사람에게 묻는 질문이다 — 워커에게 맡기지 않는다.`);
   const coded = tickets.filter(isCodeMode).map((t) => t.id);
   if (coded.length && agent !== 'claude') {
     throw new Error(`code mode 는 claude 에만 있다 — ${coded.join(', ')} 를 ${agent} 로 띄울 수 없다. --agent 를 빼거나 ${CODE_MODE_LABEL} 라벨을 뗀다.`);

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 
 import { CODE_MODE_LABEL } from '../lib/guard-core.mjs';
 import { envelopeResult } from '../lib/orca-adapter.mjs';
-import { startWave } from '../lib/wave-start.mjs';
+import { dropFromQueue, fillWave, startWave } from '../lib/wave-start.mjs';
 
 const fixture = (name) => JSON.parse(readFileSync(new URL(`./fixtures/orca/${name}.json`, import.meta.url), 'utf8'));
 const schema = fixture('agent-context-1.4.282');
@@ -15,7 +15,7 @@ const readyReceipt = (dispatchId, worktreeId) => {
 };
 
 /** 부른 순서를 남기는 가짜 I/O. orca 를 안 부르는 경로에서는 `orcaForbidden` 으로 부르는 순간 터진다. */
-function fakeDeps({ orcaForbidden = false, epic = 'map-x', waveRun = null, gaps = false, startFails = [], codeIds = [], idleFails = false, holder, claimFails = false } = {}) {
+function fakeDeps({ orcaForbidden = false, epic = 'map-x', wave = null, frontier, context = { measured: false }, extra = {}, gaps = false, startFails = [], codeIds = [], idleFails = false, holder, claimFails = false } = {}) {
   const calls = [];
   const orcaCall = (name, fn) => (...args) => {
     calls.push([name, ...args]);
@@ -26,7 +26,7 @@ function fakeDeps({ orcaForbidden = false, epic = 'map-x', waveRun = null, gaps 
   return {
     calls,
     deps: {
-      readTicket: (id) => ({ id, title: `제목 ${id}`, description: '본문', status: 'open', estimated_minutes: 15, assignee: holder, labels: codeIds.includes(id) ? [CODE_MODE_LABEL] : [] }),
+      readTicket: (id) => ({ id, title: `제목 ${id}`, description: '본문', status: 'open', estimated_minutes: 15, assignee: holder, labels: codeIds.includes(id) ? [CODE_MODE_LABEL] : [], metadata: { files: `src/${id}` }, ...extra[id] }),
       gitHead: () => 'main',
       ownName: () => 'glorp',
       claimTicket: (args) => {
@@ -34,7 +34,10 @@ function fakeDeps({ orcaForbidden = false, epic = 'map-x', waveRun = null, gaps 
         if (claimFails) throw new Error('issue already claimed');
       },
       epic: () => epic,
-      pendingWaveRun: () => waveRun,
+      wave: () => wave,
+      frontier: () => frontier ?? { pushable: ['map-x.1', 'map-x.2', 'map-x.3', 'map-x.4'], questions: [], blocked: [], deferred: [], unscoped: [] },
+      context: () => context,
+      saveQueue: (queue) => calls.push(['saveQueue', queue]),
       orcaVersion: orcaCall('version', () => '1.4.282'),
       orcaSchema: orcaCall('schema', () =>
         gaps ? { ...schema, commands: schema.commands.filter((c) => c.command !== 'worktree rm') } : schema
@@ -68,9 +71,8 @@ test('🚨 --dry-run 은 orca 를 부르지 않고 마커·exclude 도 건드리
   assert.deepEqual(calls, []);
 });
 
-test('선언된 맵이 없거나 정산 안 된 웨이브가 있으면 시작하지 않는다', () => {
+test('선언된 맵이 없으면 시작하지 않는다', () => {
   assert.throws(() => startWave({ ticketIds: ['t'], flags: {}, deps: fakeDeps({ epic: null }).deps }), /claim/);
-  assert.throws(() => startWave({ ticketIds: ['t'], flags: {}, deps: fakeDeps({ waveRun: 'run_old' }).deps }), /run_old/);
 });
 
 test('🚨 쓰는 orca 서브커맨드가 없으면 설치 버전과 그 이름을 말하며 Run 을 만들기 전에 실패한다', () => {
@@ -79,21 +81,21 @@ test('🚨 쓰는 orca 서브커맨드가 없으면 설치 버전과 그 이름�
   assert.ok(!calls.some(([name]) => name === 'orca'));
 });
 
-test('Run 을 만들고 티켓마다 exclude 뒤 워커를 띄운 다음, 웨이브를 dispatch·worktree 와 함께 적는다', () => {
+test('🚨 Run 을 만들고 대기열을 적은 뒤, 워커가 뜰 때마다 dispatch·worktree 를 곧바로 적는다 — 중간에 죽어도 뜬 워커를 잃지 않게', () => {
   const { deps, calls } = fakeDeps();
   const out = startWave({ ticketIds: ['map-x.1', 'map-x.2'], flags: {}, deps });
   assert.equal(out.ok, true);
   assert.equal(out.runId, 'run_fb4934954c3b');
 
   const order = calls.filter(([n]) => n !== 'version' && n !== 'schema').map(([n, a]) => (n === 'orca' ? a[1] : n));
-  assert.deepEqual(order, ['run-create', 'exclude', 'claim', 'worker-start', 'exclude', 'claim', 'worker-start', 'beginWave']);
+  assert.deepEqual(order, ['run-create', 'saveQueue', 'exclude', 'claim', 'worker-start', 'beginWave', 'exclude', 'claim', 'worker-start', 'beginWave']);
 
   const starts = calls.filter(([n, a]) => n === 'orca' && a[1] === 'worker-start').map(([, a]) => a);
   assert.ok(starts.every((a) => a[a.indexOf('--run') + 1] === 'run_fb4934954c3b'));
 
-  const [, runId, tickets] = calls.find(([n]) => n === 'beginWave');
-  assert.equal(runId, 'run_fb4934954c3b');
-  assert.deepEqual(tickets, [
+  const recorded = calls.filter(([n]) => n === 'beginWave');
+  assert.ok(recorded.every(([, runId]) => runId === 'run_fb4934954c3b'));
+  assert.deepEqual(recorded.flatMap(([, , tickets]) => tickets), [
     { id: 'map-x.1', dispatchId: 'ctx_1', worktreeId: 'repo::C:/base/wave-map-x-1' },
     { id: 'map-x.2', dispatchId: 'ctx_2', worktreeId: 'repo::C:/base/wave-map-x-2' },
   ]);
@@ -124,8 +126,8 @@ test('🚨 code-mode 티켓은 worktree → code mode 터미널 → 입력 대�
 
   const order = calls.filter(([n]) => n !== 'version' && n !== 'schema').map(([n, a]) => (n === 'orca' ? a.slice(0, 2).join(' ') : n));
   assert.deepEqual(order, [
-    'orchestration run-create',
-    'exclude', 'claim', 'orchestration worker-start',
+    'orchestration run-create', 'saveQueue',
+    'exclude', 'claim', 'orchestration worker-start', 'beginWave',
     'exclude', 'claim', 'worktree create', 'terminal create', 'waitTuiIdle', 'orchestration worker-start',
     'beginWave',
   ]);
@@ -138,8 +140,8 @@ test('🚨 code-mode 티켓은 worktree → code mode 터미널 → 입력 대�
   assert.equal(codeStart[codeStart.indexOf('--terminal') + 1], 'term_wave-map-x-2');
   assert.equal(codeStart[codeStart.indexOf('--run') + 1], 'run_fb4934954c3b');
 
-  const [, , tickets] = calls.find(([n]) => n === 'beginWave');
-  assert.deepEqual(tickets[1], { id: 'map-x.2', dispatchId: 'ctx_2', worktreeId: 'repo::C:/base/wave-map-x-2' });
+  const [, , tickets] = calls.findLast(([n]) => n === 'beginWave');
+  assert.deepEqual(tickets[0], { id: 'map-x.2', dispatchId: 'ctx_2', worktreeId: 'repo::C:/base/wave-map-x-2' });
 });
 
 test('🚨 code mode 워커가 worktree 를 만든 뒤 실패하면 그 worktree 를 실패 보고에 남긴다 — 정리할 것을 잃지 않게', () => {
@@ -204,4 +206,129 @@ test('claim 뒤 워커 기동이 실패하면 티켓을 놓는 명령을 보고�
 test('계획은 티켓의 예상 시간을 싣는다', () => {
   const out = startWave({ ticketIds: ['map-x.1'], flags: { 'dry-run': true }, deps: fakeDeps().deps });
   assert.equal(out.plan.workers[0].estimatedMinutes, 15);
+});
+
+// --- 빈자리 채우기 ---
+
+const deps1 = (id) => ({ dependencies: [{ depends_on_id: id, type: 'blocks', status: 'open' }] });
+const running = (tickets, queue) => ({ runId: 'run_live', tickets: tickets.map((id) => ({ id, dispatchId: `ctx_${id}` })), ...(queue ? { queue } : {}) });
+const queueOf = (tickets, width = 2) => ({ runId: 'run_live', width, tickets, baseBranch: 'develop', agent: 'claude', model: 'm1' });
+const startsOf = (calls) => calls.filter(([n, a]) => n === 'orca' && a[1] === 'worker-start').map(([, a]) => a);
+
+test('--width 만큼만 띄우고 나머지는 순서대로 대기열에 남긴다', () => {
+  const { deps, calls } = fakeDeps();
+  const out = startWave({ ticketIds: ['map-x.1', 'map-x.2', 'map-x.3'], flags: { width: '2' }, deps });
+  assert.deepEqual(out.started.map((s) => s.ticket), ['map-x.1', 'map-x.2']);
+  assert.deepEqual(out.queue, ['map-x.3']);
+  assert.match(out.waiting[0].reason, /빈자리/);
+  assert.deepEqual(calls.find(([n]) => n === 'saveQueue')[1], { runId: 'run_fb4934954c3b', width: 2, tickets: ['map-x.1', 'map-x.2', 'map-x.3'], baseBranch: 'main', agent: 'claude' });
+});
+
+test('--width 는 1 이상의 정수다', () => {
+  for (const width of ['0', 'x', '1.5', true]) assert.throws(() => startWave({ ticketIds: ['map-x.1'], flags: { width }, deps: fakeDeps().deps }), /--width/);
+});
+
+test('🚨 워커 하나가 도는 채로 fill 은 대기열의 다음 티켓을 같은 Run·같은 조건으로 띄운다', () => {
+  const { deps, calls } = fakeDeps({ wave: running(['map-x.1'], queueOf(['map-x.2', 'map-x.3'])) });
+  const out = fillWave({ flags: {}, deps });
+  assert.deepEqual(out.started.map((s) => s.ticket), ['map-x.2']);
+  assert.deepEqual(out.queue, ['map-x.3']);
+  const [args] = startsOf(calls);
+  assert.equal(args[args.indexOf('--run') + 1], 'run_live');
+  assert.equal(args[args.indexOf('--base-branch') + 1], 'develop');
+  assert.equal(args[args.indexOf('--model') + 1], 'm1');
+  assert.ok(!calls.some(([n, a]) => n === 'orca' && a[1] === 'run-create'));
+});
+
+test('🚨 막혔거나 도는 티켓과 파일이 겹치면 건너뛰고, 넣을 것이 없으면 자리를 비워 둔다', () => {
+  const extra = { 'map-x.2': deps1('map-x.1'), 'map-x.3': { metadata: { files: 'src/map-x.1/deep' } } };
+  const one = fillWave({ flags: {}, deps: fakeDeps({ extra, wave: running(['map-x.1'], queueOf(['map-x.2', 'map-x.3', 'map-x.4'])) }).deps });
+  assert.deepEqual(one.started.map((s) => s.ticket), ['map-x.4']);
+
+  const { deps, calls } = fakeDeps({ extra, wave: running(['map-x.1'], queueOf(['map-x.2', 'map-x.3'])) });
+  const none = fillWave({ flags: {}, deps });
+  assert.equal(none.ok, true);
+  assert.deepEqual(none.started, []);
+  assert.deepEqual(none.waiting.map((w) => w.ticket), ['map-x.2', 'map-x.3']);
+  assert.ok(!calls.some(([n]) => n === 'orca'));
+});
+
+test('도는 웨이브에 start 하면 승인받은 티켓이 대기열 뒤에 붙고 폭은 그대로다', () => {
+  const { deps, calls } = fakeDeps({ wave: running(['map-x.1'], queueOf(['map-x.2'], 1)) });
+  const out = startWave({ ticketIds: ['map-x.3'], flags: {}, deps });
+  assert.deepEqual(out.started, []);
+  assert.deepEqual(calls.find(([n]) => n === 'saveQueue')[1], queueOf(['map-x.2', 'map-x.3'], 1));
+});
+
+test('🚨 이미 돌거나 대기 중인 티켓을 또 넣거나 다른 Run 을 대면 거부한다', () => {
+  const wave = running(['map-x.1'], queueOf(['map-x.2']));
+  const start = (ticketIds, flags = {}) => () => startWave({ ticketIds, flags, deps: fakeDeps({ wave }).deps });
+  assert.throws(start(['map-x.1']), /map-x\.1/);
+  assert.throws(start(['map-x.2']), /map-x\.2/);
+  assert.throws(start(['map-x.3'], { run: 'run_other' }), /run_live/);
+});
+
+test('🚨 순서가 거꾸로면 dry-run 부터 막고 추천 순서를 말한다', () => {
+  const { deps, calls } = fakeDeps({ extra: { 'map-x.1': deps1('map-x.2') } });
+  assert.throws(() => startWave({ ticketIds: ['map-x.1', 'map-x.2'], flags: { 'dry-run': true }, deps }), /map-x\.2 map-x\.1/);
+  assert.deepEqual(calls, []);
+});
+
+test('🚨 지금 띄울 수 있는 티켓이 하나도 없으면 사유를 말하고 Run 을 만들지 않는다', () => {
+  const { deps, calls } = fakeDeps({ extra: { 'map-x.1': deps1('map-x.9') } });
+  assert.throws(() => startWave({ ticketIds: ['map-x.1'], flags: {}, deps }), /map-x\.9/);
+  assert.deepEqual(calls, []);
+});
+
+test('--dry-run 은 순서의 근거·추천 순서·경고와 지금 뜰 티켓을 보인다', () => {
+  const { deps } = fakeDeps({ orcaForbidden: true, extra: { 'map-x.2': deps1('map-x.1') } });
+  const { plan } = startWave({ ticketIds: ['map-x.1', 'map-x.2'], flags: { 'dry-run': true, width: '2' }, deps });
+  assert.equal(plan.width, 2);
+  assert.deepEqual(plan.queue.map((q) => [q.ticket, q.blockedBy, q.files]), [['map-x.1', [], ['src/map-x.1']], ['map-x.2', ['map-x.1'], ['src/map-x.2']]]);
+  assert.deepEqual(plan.suggestedOrder, ['map-x.1', 'map-x.2']);
+  assert.deepEqual(plan.warnings, []);
+  assert.deepEqual(plan.startNow, ['map-x.1']);
+});
+
+test('🚨 컨텍스트가 인계 문턱을 넘었으면 새 워커를 띄우지 않는다', () => {
+  const { deps, calls } = fakeDeps({ context: { measured: true, contextTokens: 60, contextLimit: 100 }, wave: running(['map-x.1'], queueOf(['map-x.2'])) });
+  assert.throws(() => fillWave({ flags: {}, deps }), /session-handoff/);
+  assert.deepEqual(calls, []);
+});
+
+test('bd 를 못 읽었으면 띄우지 않는다 — 막힌 티켓을 가릴 수 없다', () => {
+  const { deps } = fakeDeps({ wave: running(['map-x.1'], queueOf(['map-x.2'])) });
+  deps.frontier = () => null;
+  assert.throws(() => fillWave({ flags: {}, deps }), /bd/);
+});
+
+test('fill 은 그사이 닫힌 티켓을 대기열에서 빼고, 남이 잡은 티켓은 건너뛴다', () => {
+  const extra = { 'map-x.2': { status: 'closed' }, 'map-x.3': { assignee: 'wumpus' } };
+  const { deps, calls } = fakeDeps({ extra, wave: running(['map-x.1'], queueOf(['map-x.2', 'map-x.3', 'map-x.4'])) });
+  const out = fillWave({ flags: {}, deps });
+  assert.deepEqual(calls.find(([n]) => n === 'saveQueue')[1].tickets, ['map-x.3', 'map-x.4']);
+  assert.deepEqual(out.started.map((s) => s.ticket), ['map-x.4']);
+  assert.match(out.waiting[0].reason, /wumpus/);
+});
+
+test('🚨 워커가 뜬 뒤 마커에 못 적으면 그 dispatch 를 실패 보고에 남긴다', () => {
+  const { deps } = fakeDeps();
+  deps.beginWave = () => {
+    throw new Error('마커 잠김');
+  };
+  const { failed } = startWave({ ticketIds: ['map-x.1'], flags: {}, deps });
+  assert.equal(failed.dispatchId, 'ctx_1');
+  assert.equal(failed.worktreeId, 'repo::C:/base/wave-map-x-1');
+});
+
+test('기동에 실패한 티켓은 대기열에 남는다', () => {
+  const out = startWave({ ticketIds: ['map-x.1', 'map-x.2'], flags: {}, deps: fakeDeps({ startFails: [1] }).deps });
+  assert.deepEqual(out.queue, ['map-x.1', 'map-x.2']);
+});
+
+test('drop 은 승인한 계획에서 티켓을 빼고, 대기열에 없는 티켓은 거부한다', () => {
+  const { deps, calls } = fakeDeps({ wave: running(['map-x.1'], queueOf(['map-x.2', 'map-x.3'])) });
+  assert.deepEqual(dropFromQueue({ ticketIds: ['map-x.2'], deps }).queue, ['map-x.3']);
+  assert.deepEqual(calls, [['saveQueue', queueOf(['map-x.3'])]]);
+  assert.throws(() => dropFromQueue({ ticketIds: ['map-x.1'], deps }), /map-x\.1/);
 });

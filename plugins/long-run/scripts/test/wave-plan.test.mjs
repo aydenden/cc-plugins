@@ -116,3 +116,14 @@ test('🚨 code mode 는 claude 에만 있다 — 다른 에이전트로 code-mo
 test('🚨 닫힌 티켓은 계획에 넣지 않는다 — 끝난 일을 워커에게 다시 시킨다', () => {
   assert.throws(() => planWave({ epic: 'map-x', tickets: [{ ...ticket, status: 'closed' }], baseBranch: 'main', agent: 'claude' }), /닫힌/);
 });
+
+test('질문 티켓은 워커에게 맡기지 않는다', () => {
+  assert.throws(() => planWave({ epic: 'map-x', tickets: [{ ...ticket, labels: ['human'] }], baseBranch: 'main', agent: 'claude' }), /질문/);
+});
+
+test('🚨 예상 파일이 있으면 spec 에 싣고, 목록 밖의 기존 파일은 고치기 전에 묻게 한다', () => {
+  const spec = specOf({ ticket: { ...ticket, metadata: { files: 'src/a.mjs,docs/' } }, baseBranch: 'main' });
+  assert.match(spec, /src\/a\.mjs,docs\//);
+  assert.match(spec, /다른 워커[\s\S]*orchestration ask/);
+  assert.doesNotMatch(specOf({ ticket, baseBranch: 'main' }), /예상 파일/);
+});

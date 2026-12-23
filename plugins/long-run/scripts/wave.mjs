@@ -2,20 +2,27 @@
 /**
  * 병렬 웨이브 — 진입점. 실제 bd·git·orca·가드를 꽂기만 하고 순서는 `lib/wave-start.mjs` 가 정한다.
  *
- *   node wave.mjs start <티켓>... [--run <runId>] [--base-branch <ref>] [--agent <id>] [--model <id>] [--dry-run]
+ *   node wave.mjs start <티켓>... [--width <동시 실행 수>] [--run <runId>] [--base-branch <ref>] [--agent <id>] [--model <id>] [--dry-run]
+ *   node wave.mjs fill [--dry-run]
+ *   node wave.mjs drop <티켓>...
  *   node wave.mjs settle <티켓> [--apply] [--park] [--message <병합 메시지> | --message-file <경로>]
  *
  * start: 티켓마다 base 안에 하위 worktree(`wave-<티켓>`)를 orca 로 만들어 워커를 띄우고, 티켓을 그
- * worktree 이름으로 claim 하고, 이 worktree 의 가드 마커에 웨이브를 적는다. `long-run:code-mode` 라벨이 붙은 티켓의 워커는 Code Mode claude 로 뜬다. 웨이브 폭·티켓 목록은 부르기 전에 사용자 승인을 받는다 — `--dry-run` 이
- * 그 승인에 보일 계획(JSON)을 orca 를 부르지 않고 낸다.
+ * worktree 이름으로 claim 하고, 이 worktree 의 가드 마커에 웨이브를 적는다. `long-run:code-mode` 라벨이 붙은 티켓의 워커는 Code Mode claude 로 뜬다.
+ * 준 순서가 띄우는 순서다. `--width` 만큼만 뜨고 나머지는 대기열에 남는다. 이미 도는 웨이브가 있으면 그 대기열 뒤에 붙는다.
+ * 동시 실행 수·티켓 목록·순서는 부르기 전에 사용자 승인을 받는다 — `--dry-run` 이 그 승인에 보일 계획(JSON: 선행 티켓·
+ * 예상 파일·추천 순서·경고)을 orca 를 부르지 않고 낸다.
  *
- * settle: 워커 하나의 판정(merge·conflict·park·wait·refuse)을 낸다. 코디네이터는 판정이 merge 면 그 `worktreePath`
+ * fill: 빈자리를 대기열의 다음 티켓으로 채운다. 선행 티켓이 안 닫혔거나 도는 티켓과 파일이 겹치는 것은 건너뛰고
+ * 사유를 `waiting` 에 낸다. 정산한 티켓을 닫은 뒤에 부른다. drop: 대기열에서 뺀다.
+ *
+ * settle: 워커 하나의 판정(merge·update·conflict·park·wait·refuse)을 낸다. update 는 그사이 base 가 바뀐 것이다. 코디네이터는 판정이 merge 면 그 `worktreePath`
  * 에서 검증을 돌리고 `--apply` 로 다시 부른다(검증에서 떨어뜨리면 `--apply --park`). merge 는 base 병합 →
  * release → worktree rm → 남은 브랜치 삭제 → wave-settle, park 는 release → wave-settle(worktree·브랜치는
  * 남긴다). 합치지 못하면 base 를 되돌리고 `cause`·`files`·`git`(원문)·`next`(다음 행동)를 낸다. 우편함 ack 와
  * bd close(결과의 `close` 명령)·주차 질문은 코디네이터가 한다.
  *
- * 종료코드: 0 정상 / 1 실패·거부·충돌(start 에서 워커 일부만 떴으면 결과 JSON 의 `started`·`failed` 를, settle 이
+ * 종료코드: 0 정상(fill 이 띄울 것이 없는 것도) / 1 실패·거부·충돌·base 갱신 필요(start 에서 워커 일부만 떴으면 결과 JSON 의 `started`·`failed` 를, settle 이
  * 병합 뒤 정리에 실패했으면 `cleanupFailed` 를 본다 — 그 티켓은 이미 웨이브에서 빠졌다) / 2 사용법
  */
 import { execFileSync } from 'node:child_process';
@@ -26,11 +33,12 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs, waitTuiIdle } from './lib/cli.mjs';
 import { createOrcaAdapter } from './lib/orca-adapter.mjs';
 import { gitMerger } from './lib/git-merge.mjs';
-import { bdEnvFor } from './lib/read-map.mjs';
+import { normalizeBdOutput, shapeMessage } from './lib/bd-shape.mjs';
+import { bdEnvFor, readMap } from './lib/read-map.mjs';
 import { assigneeOf } from './lib/ticket.mjs';
 import { excludeAddition } from './lib/wave-plan.mjs';
 import { settleTicket } from './lib/wave-settle.mjs';
-import { startWave } from './lib/wave-start.mjs';
+import { dropFromQueue, fillWave, startWave } from './lib/wave-start.mjs';
 
 const GUARD = path.join(path.dirname(fileURLToPath(import.meta.url)), 'frontier-guard.mjs');
 
@@ -43,6 +51,13 @@ function bd(args) {
   return execFileSync('bd', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env });
 }
 
+/** bd 의 JSON 을 내부 꼴로. `bd show` 와 `bd list` 의 의존 꼴이 달라 맞추지 않으면 «선행 없음» 으로 읽힌다. */
+function bdRows(args) {
+  const { rows, gaps } = normalizeBdOutput(args, JSON.parse(bd([...args, '--json'])));
+  if (gaps) throw new Error(shapeMessage({ version: null, gaps, schema: null }));
+  return rows;
+}
+
 const basePath = () => run('git', ['rev-parse', '--show-toplevel']).trim();
 
 /** 워커 worktree 에서 base 를 가리킬 이름. detached 면 커밋이다. */
@@ -52,7 +67,7 @@ function baseRef() {
 }
 
 function readTicket(id) {
-  const ticket = [JSON.parse(bd(['show', id, '--json']))].flat()[0];
+  const [ticket] = bdRows(['show', id]);
   if (!ticket?.id) throw new Error(`bd 에 ${id} 가 없다`);
   return ticket;
 }
@@ -66,6 +81,8 @@ function excludeWorktree(name) {
   mkdirSync(path.dirname(file), { recursive: true });
   appendFileSync(file, addition);
 }
+
+const waveState = () => JSON.parse(guard('wave', '--json') || 'null');
 
 /** `--message`·`--message-file`. 파일은 정산을 시작하기 전에 확인한다. */
 function mergeMessage() {
@@ -88,7 +105,7 @@ function settle(ticketId) {
     park: !!flags.park,
     message,
     deps: {
-      waveEntry: (id) => JSON.parse(guard('wave', '--json') || 'null')?.tickets?.find((t) => t.id === id) ?? null,
+      waveEntry: (id) => waveState()?.tickets.find((t) => t.id === id) ?? null,
       basePath,
       baseRef,
       readTicket,
@@ -96,6 +113,8 @@ function settle(ticketId) {
       orca,
       porcelain: () => run('git', ['status', '--porcelain', '--untracked-files=no']),
       ahead: (branch) => Number(run('git', ['rev-list', '--count', `HEAD..${branch}`]).trim()),
+      behind: (branch) => Number(run('git', ['rev-list', '--count', `${branch}..HEAD`]).trim()),
+      queued: () => waveState()?.queue?.tickets.length ?? 0,
       trialMerge: merger.trial,
       merge: merger.commit,
       branchExists: (branch) => run('git', ['branch', '--list', branch]).trim() !== '',
@@ -117,36 +136,45 @@ if (sub === 'settle') {
   try {
     const out = settle(ticketIds[0]);
     console.log(JSON.stringify(out, null, 2));
-    process.exit(['refuse', 'conflict'].includes(out.action) || out.cleanupFailed?.length ? 1 : 0);
+    process.exit(['refuse', 'conflict', 'update'].includes(out.action) || out.cleanupFailed?.length ? 1 : 0);
   } catch (error) {
     console.error(`[wave] ${error.message}`);
     process.exit(1);
   }
 }
 
-if (sub !== 'start') {
-  console.error('usage: node wave.mjs <start <티켓>... [--run <runId>] [--base-branch <ref>] [--agent <id>] [--model <id>] [--dry-run] | settle <티켓> [--apply] [--park] [--message <m> | --message-file <경로>]>');
+if (!['start', 'fill', 'drop'].includes(sub) || (sub === 'fill') !== (ticketIds.length === 0)) {
+  console.error('usage: node wave.mjs <start <티켓>... [--width <동시 실행 수>] [--run <runId>] [--base-branch <ref>] [--agent <id>] [--model <id>] [--dry-run] | fill [--dry-run] | drop <티켓>... | settle <티켓> [--apply] [--park] [--message <m> | --message-file <경로>]>');
   process.exit(2);
 }
 
+const epic = () => guard('epic') || null;
+const saveQueue = (queue) => guard('wave-queue', JSON.stringify(queue));
+
 try {
-  const out = startWave({
-    ticketIds,
-    flags,
-    deps: {
-      readTicket,
-      ownName: () => assigneeOf(basePath()),
-      claimTicket: (args) => bd(args),
-      gitHead: () => run('git', ['rev-parse', '--abbrev-ref', 'HEAD']),
-      epic: () => guard('epic') || null,
-      pendingWaveRun: () => guard('wave') || null,
-      ...createOrcaAdapter(),
-      waitTuiIdle: (handle) => waitTuiIdle(handle, 180_000),
-      excludeWorktree,
-      beginWave: (runId, tickets) =>
-        guard('wave-begin', runId, ...tickets.map((t) => [t.id, t.dispatchId, t.worktreeId].filter(Boolean).join('='))),
-    },
-  });
+  if (sub === 'drop') {
+    console.log(JSON.stringify(dropFromQueue({ ticketIds, deps: { wave: waveState, saveQueue } }), null, 2));
+    process.exit(0);
+  }
+  const map = epic();
+  const { frontier } = map ? await readMap(map, async (args) => bdRows(args)) : { frontier: null };
+  const deps = {
+    readTicket,
+    ownName: () => assigneeOf(basePath()),
+    claimTicket: (args) => bd(args),
+    gitHead: () => run('git', ['rev-parse', '--abbrev-ref', 'HEAD']),
+    epic: () => map,
+    wave: waveState,
+    frontier: () => frontier,
+    context: () => JSON.parse(guard('context')),
+    saveQueue,
+    ...createOrcaAdapter(),
+    waitTuiIdle: (handle) => waitTuiIdle(handle, 180_000),
+    excludeWorktree,
+    beginWave: (runId, tickets) =>
+      guard('wave-begin', runId, ...tickets.map((t) => [t.id, t.dispatchId, t.worktreeId].filter(Boolean).join('='))),
+  };
+  const out = sub === 'fill' ? fillWave({ flags, deps }) : startWave({ ticketIds, flags, deps });
   console.log(JSON.stringify(out, null, 2));
   process.exit(out.dryRun || out.ok ? 0 : 1);
 } catch (error) {
