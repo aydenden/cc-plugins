@@ -32,6 +32,10 @@ worktree 에서는 주인 세션 하나만 판정된다.
 - **맵을 미는 세션이 갑자기 안 막힌다 — 주인이 아니다.** `status --session <id>` 의 `owner` 와
   `marker.session.id` 를 본다 — 다른 세션이 claim 해 주인이 넘어갔거나, 인계 뒤 claim 을 건너뛴 것이다. 그
   세션에서 `claim` 을 다시 하면 된다. 상태줄에는 `다른 세션이 주인` 으로 나온다
+- **`bd close` 가 `assignee is "X", actor is "Y"` 로, 또는 claim 이 `already claimed by X` 로 거부된다.** 담당자는 그 일을 잡은
+  worktree 이름이다. 닫을 때는 `--actor X` 를 준다(`--force` 로 넘기지 않는다). 이어받을 때는 X 에서 돌고 있는 세션이 없는 것을
+  확인하고 `bd update {id} --claim --assignee {이 worktree} --actor X` 로 옮긴다 — worktree 를 옮긴 인계와, 담당자가 사람
+  계정인 옛 티켓이 이 경우다
 - **선언을 못 찾는다 — cwd 가 git 저장소 밖이다.** 키가 cwd 로 떨어져, 그 상태로 폴더를 옮겨 다니면 가드가
   **아무것도 안 하는 쪽**으로 고장난다(막는 쪽이 아니다). `status` 의 `markerPath` 로 확인한다
 - **훅을 고쳤는데 그대로다.** 훅은 세션이 뜰 때 읽힌다. `hooks/hooks.json` 을 고쳤으면 새 세션부터 적용된다

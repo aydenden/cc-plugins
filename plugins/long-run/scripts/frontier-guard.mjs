@@ -21,6 +21,7 @@
  *   node frontier-guard.mjs pause [--session <id>]          사람이 Stop 되밀기를 잠시 끈다(세션의 pause 는 게이트가 막는다)
  *   node frontier-guard.mjs resume [--session <id>]         다시 켠다. 재claim 도 푼다
  *   node frontier-guard.mjs clear                           선언 해제(맵을 놓을 때. 인계할 때는 지우지 않는다)
+ *   node frontier-guard.mjs times [맵]                      티켓별 예상·실제 시간과 중앙값(JSON) — 다음 예상의 기준
  *   node frontier-guard.mjs epic                            이 worktree 에 선언된 맵 id 한 줄(없으면 빈 출력)
  *   node frontier-guard.mjs wave [--json]                   정산 안 된 웨이브의 Run id 한 줄, --json 이면 웨이브 전체(없으면 빈 출력)
  *   node frontier-guard.mjs move <경로>                     선언을 다른 worktree 로 옮긴다(주인은 비운다)
@@ -96,6 +97,7 @@ import { normalizeBdOutput, schemaGaps, shapeMessage, versionOf } from './lib/bd
 import { contextFileName, readingOf, resolveContext, transcriptCandidates } from './lib/context-reading.mjs';
 import { BD_TIMEOUT_MS, bdEnvFor, bdReadLine, readMap } from './lib/read-map.mjs';
 import { repoKeyOf, repoRootOf, stateRoot } from './lib/state-root.mjs';
+import { assigneeOf, claimCommand, closeCommand, timingReport } from './lib/ticket.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -440,10 +442,18 @@ if (command === 'claim') {
     ...delegationCarriedBy(existing, argument),
   });
   console.log(`[frontier-guard] ${argument} 를 미는 세션으로 선언했다. 맵이 닫힐 때까지 이 세션의 멈춤만 막는다 — 같은 worktree 의 다른 세션은 판정되지 않는다.`);
+  const assignee = assigneeOf(repoRootOf());
+  console.log(`[frontier-guard] 티켓 담당자는 이 worktree 이름(${assignee})이다 — 잡기 ${claimCommand('<id>', assignee)} / 닫기 ${closeCommand('<id>', assignee)}`);
   if (!ticketLimit) console.log('[frontier-guard] 이 맵은 닫은 티켓 수로 인계를 되밀지 않는다 — 컨텍스트 축만 본다.');
   if (shape.gaps === null) console.log(`[frontier-guard] bd ${shape.version ?? '(버전 모름)'} 의 schema 를 못 읽어 출력 꼴을 미리 대조하지 못했다(bd schema 는 1.3.0~). 읽을 때마다 행 단위로 본다.`);
   console.log(`[frontier-guard] 마커: ${MARKER}`);
   console.log(claimTokenLine(token));
+} else if (command === 'times') {
+  const epic = argument ?? readJson(MARKER)?.epic;
+  if (!epic) refuse('usage: times [맵] — 이 worktree 에 선언된 맵이 없다.');
+  const rows = await bdRunner(process.cwd())(['list', '--parent', epic, '--all', '--limit', '0']);
+  const work = rows.filter((r) => !r.labels?.includes(QUESTION_LABEL));
+  console.log(JSON.stringify({ epic, ...timingReport(work, new Date().toISOString()) }, null, 2));
 } else if (command === 'epic') {
   // 인계가 새 세션에게 claim 을 시키려고 읽는다. 선언이 없으면 빈 출력이다.
   const marker = readJson(MARKER);
@@ -715,6 +725,6 @@ if (command === 'claim') {
   }
   process.exit(0);
 } else {
-  console.error('usage: node frontier-guard.mjs <claim <epic> [--no-ticket-limit|--ticket-limit]|wave-begin <runId> <티켓>=<dispatch>[=<worktreeId>]...|wave-settle <티켓>|answer <질문> --quote <원문>|delegate --quote <원문>|delegate --off|delegate-answer <질문> --choice <고른 것> --cite <헌장 원문> --why <이유>|delegation-report [맵]|hand-over|wait <요지>|pause|resume|clear|epic|wave|move <경로>|status [--session <id>] [트랜스크립트]|judge|--hook|--gate|--receipt|--refresh>');
+  console.error('usage: node frontier-guard.mjs <claim <epic> [--no-ticket-limit|--ticket-limit]|wave-begin <runId> <티켓>=<dispatch>[=<worktreeId>]...|wave-settle <티켓>|answer <질문> --quote <원문>|delegate --quote <원문>|delegate --off|delegate-answer <질문> --choice <고른 것> --cite <헌장 원문> --why <이유>|delegation-report [맵]|hand-over|wait <요지>|pause|resume|clear|times [맵]|epic|wave|move <경로>|status [--session <id>] [트랜스크립트]|judge|--hook|--gate|--receipt|--refresh>');
   process.exit(1);
 }

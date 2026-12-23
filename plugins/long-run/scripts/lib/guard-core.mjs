@@ -32,6 +32,8 @@
  * 멈췄으면 승인 요청이나 보고로 보고 놓아준다. 가드는 여전히 못 멈추게 하는 장치가 아니다.
  */
 
+import { assigneeOf, claimCommand } from './ticket.mjs';
+
 /** 컨텍스트가 이만큼 차면 이어가지 말고 넘긴다. 맵 운영 규약의 «50% 에서 session-handoff». */
 export const HANDOFF_RATIO = 0.5;
 
@@ -720,7 +722,7 @@ export function decide({
     ratio,
     reason:
       `${marker.epic} 의 프론티어가 ${pushable.length}건 남았다(${pushable.join(', ')}). ${parked}` +
-      `**곧장 다음 티켓을 \`bd update <id> --claim\` 하고 이어간다 — «다음으로 갈까요?» 라고 묻지 않는다.** ` +
+      `**곧장 다음 티켓을 \`${claimCommand('<id>', assigneeOf(marker.worktree))}\` 하고 이어간다 — «다음으로 갈까요?» 라고 묻지 않는다.** ` +
       `${gauge}. ${counted}. 멈춰도 되는 자리는 넷뿐이다: ` +
       `${STOP_PLACES(`${Math.round(handoffRatio * 100)}%`, handoffClosed)}. ` +
       `그 넷이 아니면 보고는 작업 사이가 아니라 세션 끝에 한 번 한다.`,

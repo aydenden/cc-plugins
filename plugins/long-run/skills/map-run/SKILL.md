@@ -98,8 +98,12 @@ bd create -t epic -p 1 --labels long-run:map --title "{한 줄 목적지}" --des
 선행 wayfinder 맵이 이미 그 크기를 재 놓았으면 측정 티켓을 또 만들지 않는다.
 
 ```bash
-bd create -t task -p 1 --parent {맵id} --title "{측정할 것}"
+bd create -t task -p 1 --parent {맵id} --estimate {예상 분} --title "{측정할 것}"
 ```
+
+**예상 시간은 실측에서 잡는다.** `frontier-guard.mjs times [맵id]` 가 티켓별 예상·실제와 중앙값을 낸다(기록이 있는 앞선 맵의
+id 를 줘도 된다). 근거가 없으면 비워 두고, 첫 티켓들이 닫힌 뒤 `bd update {id} --estimate {분}` 으로 채운다. 실제 시간은 claim 과
+close 사이라 답·인계를 기다린 시간도 들어 있다.
 
 **티켓으로 만들 것과 안개에 둘 것을 가른다.** 기준은 「지금 답할 수 있나」가 아니라 **「지금 질문을
 정확히 말할 수 있나」** 다 — 말할 수 있으면 막혀 있어도 티켓이고, 못 하면 헌장의 「아직 규정 못 한 것」에
@@ -136,8 +140,12 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/frontier-guard.mjs" status
 
 ### 4. 민다
 
-`bd ready --parent {맵id} --exclude-label human --exclude-type epic` → `bd update {id} --claim` → 작업 → `bd close {id} --reason "{관측}"` → **곧장 다음 티켓.**
+`bd ready --parent {맵id} --exclude-label human --exclude-type epic` → `bd update {id} --claim --actor {worktree}` → 작업 → `bd close {id} --actor {worktree} --reason "{관측}"` → **곧장 다음 티켓.**
 사이에서 멈추지 않는다. 멈춰도 되는 자리 넷은 헌장에 있다.
+
+**담당자는 worktree 이름이다.** `{worktree}` 는 3단계의 `claim` 이 출력한 이름이다. 🚨 닫을 때의 `--actor` 가 담당자와 다르면 bd 가
+닫기를 거부한다. 시작·완료 시각은 bd 가 claim 과 close 때 적는다. 티켓을 놓을 때는 담당자까지 비운다 —
+`bd update {id} --status open --assignee ""`. 다른 이름이 잡은 티켓을 이어받는 법은 `troubleshooting.md` 에 있다.
 
 **승인을 물을 때는 표지를 먼저 남긴다.** 바깥 쓰기 승인처럼 사람의 답이 있어야 다음으로 갈 수 있으면, 묻는 응답을
 내기 전에 아래 명령을 부른다. 가드는 멈춤의 이유를 문장에서 읽지 못한다. 표지가 없으면 질문 직후에 되밀어 사람이
