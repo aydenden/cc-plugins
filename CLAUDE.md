@@ -25,8 +25,9 @@ and the rest drift silently — the README once sat at v0.6.0 against a v0.28.0 
 skills. Ask before adding the first subagent.
 
 **4. A description is written in four places.** `plugin.json`, `marketplace.json`,
-the plugin's `README.md` carry the full description; the root `README.md` card and its
-table row carry a short summary of it. When a feature goes, check all four — discarded
+the plugin's `README.md` carry the same short description — what it does and what it
+needs, since detail belongs in the README body; the root `README.md` card and its table
+row carry a one-line summary of it. When a feature goes, check all four — discarded
 features have survived in descriptions more than once (Orama, hermes, OpenCode).
 
 ## Source of truth

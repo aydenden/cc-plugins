@@ -1,6 +1,6 @@
 {
   "name": "long-run",
-  "version": "0.18.0",
+  "version": "0.18.1",
   "description": "여러 세션에 걸치는 작업을 끝까지 민다. 목표를 bd epic(맵)으로 세우고, 맵이 열린 채 멈추려는 세션을 되밀고, 답 없는 질문을 건너뛰지 못하게 막고, 컨텍스트가 차면 새 orca 탭으로 넘긴다. 티켓이 여럿이면 승인받은 순서대로 worktree 워커를 띄워 검증하고 병합한다. 전제는 bd·orca.",
   "author": {
     "name": "aydenden"

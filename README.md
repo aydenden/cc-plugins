@@ -85,7 +85,7 @@ wf는 세션 안에 끼어들지 않는다. wf가 설계해 만든 플러그인�
 
 - 볼트의 규칙은 플러그인이 아니라 볼트 루트의 `SCHEMA.md`가 갖는다
 
-### [long-run](./plugins/long-run) · v0.18.0
+### [long-run](./plugins/long-run) · v0.18.1
 **여러 세션에 걸치는 작업을 끝까지 민다.** 목표를 맵([bd](https://github.com/steveyegge/beads)의 epic)으로 세우고, 맵이 열린 채 멈추려는 세션을 되밀고, 사람의 답을 기다리는 질문을 건너뛰지 못하게 막는다.
 
 ![long-run이 상태줄에 띄운 맵 상태](./docs/images/long-run.png)
