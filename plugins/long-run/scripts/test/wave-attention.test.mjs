@@ -30,6 +30,11 @@ test('🚨 답장이 없는 질문만 티켓·기다린 분·답하는 명령과
   assert.match(only.next, /reply --run run_1 --id q_open/);
 });
 
+test('🚨 사용자에게 물어 둔 질문은 사용자의 답이 온 뒤에 답하게 한다 — 답할 때까지 매번 다시 나온다', () => {
+  const [only] = read([question('ctx_1', 'q_open')]);
+  assert.match(only.next, /사용자에게 물어 둔 질문이면 그 답이 온 뒤에/);
+});
+
 test('같은 워커에게 보낸 다른 메시지는 답이 아니고, 끝난 워커의 질문은 내지 않는다', () => {
   const chatter = row({ type: 'status', from_handle: 'run:run_1', to_handle: 'dispatch:ctx_1' });
   assert.equal(read([question('ctx_1', 'q'), chatter]).length, 1);

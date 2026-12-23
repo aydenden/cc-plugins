@@ -68,7 +68,7 @@ export function attentionOf(messages, { runId, tickets, now }) {
     if (message.type === 'question') {
       const answered = rows.some((m) => m.id !== message.id && m.thread_id === message.id);
       if (answered || ended.has(dispatchId)) return [];
-      return [report(message, { kind: 'question', next: `본문은 \`orca orchestration inbox --run ${runId} --full\` 에 있다. \`orca orchestration reply --run ${runId} --id ${message.id} --body "<답>"\` 로 답한다.` })];
+      return [report(message, { kind: 'question', next: `본문은 \`orca orchestration inbox --run ${runId} --full\` 에 있다. \`orca orchestration reply --run ${runId} --id ${message.id} --body "<답>"\` 로 답한다. 사용자에게 물어 둔 질문이면 그 답이 온 뒤에 한다.` })];
     }
     if (message.type !== 'escalation' || rows.slice(at + 1).some((m) => dispatchOf(m) === dispatchId)) return [];
     const handedOff = rows.slice(0, at).some((m) => m.from_handle === message.from_handle && String(m.subject).startsWith(HANDED_OFF));
