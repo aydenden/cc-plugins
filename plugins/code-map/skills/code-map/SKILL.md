@@ -84,7 +84,7 @@ node "$CM" focus --symbol chargeCard                        # 선언 파일 + �
 node "$CM" path --from src/web/app.ts --to src/db/pool.ts   # 엣지 방향을 따라 가장 짧은 사슬(없으면 반대 방향)
 node "$CM" hubs --top 10                                    # 가장 많이 의존받는(in)·의존하는(out) 파일, 기본 JSON
 ```
-path 와 focus --file 은 import 간선과 함께 **통합 링크**(호출 ↔ 라우트, RPC·이벤트, 같은 테이블, 프론트 상태 키)를 건너간다. 그림에서 확인된 링크는 굵은 선(`==>`), 규약으로 추정한 링크는 점선(`-.->`)이고 라벨은 `종류 키`다. 라벨 끝 `?` 는 받는 쪽 후보가 둘 이상이라는 뜻이니 답에 그렇게 적는다. 질문이 한 종류의 연결에 있으면 `--kinds` 로 좁힌다. URL 이 환경 변수로 만들어져 링크가 비면 `extract --env NAME=value` 로 값을 준다. `graph.json` 의 `unresolved` 는 짝을 못 찾은 지점, `coverage` 의 gaps 는 문법이 못 읽어 지점을 놓쳤을 수 있는 파일이다 — "링크 없음"을 "연결 없음"으로 답하기 전에 둘을 본다.
+path 와 focus --file 은 import 간선과 함께 **통합 링크**(호출 ↔ 라우트, RPC·이벤트, 같은 테이블, 프론트 상태 키)를 건너간다. 그림에서 확인된 링크는 굵은 선(`==>`), 규약으로 추정한 링크는 점선(`-.->`)이고 라벨은 `종류 키`다. 라벨 끝 `?` 는 받는 쪽 후보가 둘 이상이라는 뜻이니 답에 그렇게 적는다. 질문이 한 종류의 연결에 있으면 `--kinds` 로 좁힌다. URL 이 환경 변수로 만들어져 링크가 비면 `extract --env NAME=value` 로 값을 준다. `graph.json` 의 `unresolved` 는 짝을 못 찾은 지점, `coverage` 의 gaps 는 문법이 못 읽어 지점을 놓쳤을 수 있는 파일이다 — "링크 없음"을 "연결 없음"으로 답하기 전에 둘을 본다. 잇지 않는 경우는 `references/integration-links.md`.
 **그래프 필터** — 그래프를 읽는 명령은 같은 필터(dependency-cruiser 옵션 이름)를 받는다. 무엇이 있고 어느 명령이 받는지는 `CM --help` 가 정한다. 큰 저장소는 그리기 전에 필터로 좁힌다.
 ```bash
 node "$CM" hubs --prefix src/ --exclude '\.(spec|test)\.'    # 테스트를 빼고 src/ 안에서만 센다

@@ -7,38 +7,38 @@
     {
       "name": "llm-wiki",
       "source": "./plugins/llm-wiki",
-      "description": "Obsidian 볼트 기반 LLM Wiki — 볼트 SCHEMA.md(SSoT)를 따르는 ingest/query/lint 연산으로 지식을 복리 축적한다. 런타임 의존성 0, 검색은 CC 내장 Grep 전수검색(index.md 미등록 페이지까지 대상).",
+      "description": "조사한 내용을 Obsidian 볼트에 쌓아 두고 다음 작업에서 다시 찾습니다. 볼트 규칙은 볼트 루트의 SCHEMA.md가 정하고, 설치할 패키지가 없습니다.",
       "version": "0.35.0"
     },
     {
       "name": "long-run",
       "source": "./plugins/long-run",
-      "description": "여러 세션에 걸치는 작업을 끝까지 민다. 목표를 bd epic(맵)으로 세우고, 맵이 열린 채 멈추려는 세션을 되밀고, 답 없는 질문을 건너뛰지 못하게 막고, 컨텍스트가 차면 새 orca 탭으로 넘긴다. 티켓이 여럿이면 승인받은 순서대로 worktree 워커를 띄워 검증하고 병합한다. 전제는 bd·orca.",
+      "description": "여러 세션에 걸치는 작업을 끝까지 밉니다. 목표를 bd 맵으로 세우고, 맵이 열린 채 멈추려는 세션을 되밀고, 사람의 답이 필요한 질문은 건너뛰지 못하게 막습니다. 컨텍스트가 차면 새 orca 탭으로 넘기고, 티켓이 여럿이면 승인받아 워커로 나눠 돌립니다.",
       "version": "0.18.1"
     },
     {
       "name": "memory-guard",
       "source": "./plugins/memory-guard",
-      "description": "CC auto memory 비대·stale 방지 — MEMORY.md 인덱스를 키우는 write를 압축 권고 발동선(하드캡×0.8) 아래의 예산(기본 18.75KB/150줄/항목 175B, 바이트·줄·항목 상한을 절대값으로 지정 가능) 기준으로 차단(정리·동일 크기 방향은 통과)하고, 메모리 쓰기 직후 PostToolUse 로 인덱스 구조를 경고(차단 아님)하며, 하루 1회 SessionStart 점검으로 깨진 링크·고아 토픽·노후·토픽 파일의 리콜 한도(4KB) 초과·description 누락을 결정적으로 검출해 메인 세션에 리포트(자동 삭제 없음, 분할보다 병합 우선 안내). 인덱스 포맷을 가정하지 않으며 프로젝트 관례는 .memory-guard.json으로 받는다. 메모리 경로(autoMemoryDirectory 포함) 자동 인식.",
+      "description": "메모리 인덱스(MEMORY.md)가 잘릴 만큼 커지는 쓰기를 막습니다. 메모리를 쓴 직후에는 구조를 경고하고 하루 한 번 낡은 항목을 점검합니다.",
       "version": "0.6.1"
     },
     {
       "name": "statusline",
       "source": "./plugins/statusline",
-      "description": "mod 로 그리는 상태줄 — 외부 도구 없이 프롬프트 아래에 모델·git·컨텍스트·사용량을 띄운다. 줄과 항목 단위로 켜고 끄며 JSON 설정(~/.claude/statusline/settings.json)이나 /sl 명령으로 배치를 바꾼다. ccstatusline 의 위젯 86종과 그 설정 가져오기를 지원한다. 런타임 의존성 0.",
+      "description": "프롬프트 아래에 모델·git·컨텍스트·사용량을 띄우는 상태줄입니다. 줄과 항목은 /sl 명령이나 JSON 설정으로 바꾸고, ccstatusline 설정과 위젯 86종을 그대로 가져옵니다.",
       "version": "0.2.0"
     },
     {
       "name": "wf",
       "source": "./plugins/wf",
-      "description": "워크플로우 생성기 — 작업 흐름을 설명하면 그에 맞는 워크플로우 플러그인을 설계한다. 단계 분해·이음매 판정, 필요한 스킬 조사와 협의, 정의 단계의 검토 축과 구현 전 프리뷰, 단계별 증거 검사를 설계하고 plugin-dev:create-plugin에 인계한다. 생성된 플러그인은 hook 둘로 검사를 건다 — 문서를 쓴 직후 인용·부정, bd close 직전 커버리지·프리뷰·불변식. 검사 런타임은 node 만 요구한다. 세션 이관과 여러 세션에 걸친 실행은 long-run 플러그인에 위임한다(필수 의존). 회고로 축이 자라 워크플로우가 시간이 지나며 좋아진다.",
+      "description": "작업 흐름을 설명하면 그에 맞는 워크플로우 플러그인을 설계합니다. 이렇게 만든 플러그인은 정의 문서에 빠진 항목이 있으면 bd close를 막습니다.",
       "version": "0.10.2"
     },
     {
       "name": "code-map",
       "source": "./plugins/code-map",
-      "description": "코드 분석 스킬 하나 — tree-sitter 로 결정적으로 뽑은 import·선언·참조 그래프 위에 Claude 가 의미 단위 그룹을 붙이고, 질문에 맞는 렌즈 하나(구조도·변경 겹쳐 보기·영향 범위·상태 흐름 검사)를 Mermaid 로 그린다. 모든 렌즈가 같은 그래프 필터(경로·언어·제외·초점·폴더 접기)를 거치고, 재수출 전용 barrel 파일은 정의 파일까지 건너뛸 수 있다. 파일 사이의 통합 지점(HTTP 호출↔라우트, RPC·이벤트, ORM 테이블, 프론트 상태 키)은 import 와 따로 링크로 잇고, path·focus 가 그 링크를 건너가며 확인된 것과 추정한 것을 선 모양으로 가른다(환경 변수로 만든 URL 은 --env 로 값을 준다). 한 파일에서 시작한 흐름의 통합 지점으로 상태 모델 뼈대(영역·이벤트, 규칙은 비움)를 만든다. 결과는 text·json 으로도 내고, 어느 명령·커밋·그래프에서 나왔는지 출처 머리줄을 단다. 상태 흐름은 XState v5 머신(sendTo 로 메시지를 주고받는 여러 머신도 — 배달·유실은 따로 일어나는 단계, 순서 보장·유실은 옵션)을 Java 없이 node BFS 로 끝까지 돌려 규칙별 최단 반례(상태 라벨마다 하나)를 statechart 와 머신·병렬 영역별 레인의 sequenceDiagram 으로 내고, 병렬 영역 하나만 투영해 그리며, 교착의 원인(전이 없음·가드가 막음·오지 않는 메시지를 기다림)과 공허한 통과를 가려 말하고, 기록한 이벤트 열을 재생하거나 기대 판정 파일과 비교해 모델을 회귀 테스트로 쓴다. C# 은 파일이 타입 자리에 쓴 이름과 .csproj 참조 범위로 using 을 좁히고, partial 부분은 멤버 참조로 잇는다. 내용이 그대로인 파일은 다시 파싱하지 않는다. PR 변경은 git 또는 gh(REST, 최대 3000파일)로 읽는다. 캐시는 ~/.claude/code-map/cache 에 두고 기본 2G(CODE_MAP_CACHE_MAX)를 넘으면 오래 안 쓴 저장소부터 지운다. 의존 패키지 3개(web-tree-sitter·tree-sitter-wasm·xstate)는 플러그인 설치 때 자동으로 깔리고, 문법이 없으면 정규식 추출로 내려간다.",
-      "version": "0.6.0"
+      "description": "코드를 Mermaid 그림 한 장으로 보여 줍니다. 저장소 구조, 변경 범위, 영향 범위, 상태 흐름 가운데 질문에 맞는 그림 하나를 그립니다. 그림 속 연결선은 스크립트가 tree-sitter로 코드에서 직접 뽑고, Claude는 파일을 어떤 상자로 묶고 무엇이라 부를지만 정합니다. 상태 흐름은 XState v5 머신을 Java 없이 node로 끝까지 돌려 규칙을 어기는 가장 짧은 경로를 찾습니다.",
+      "version": "0.6.1"
     }
   ]
 }
