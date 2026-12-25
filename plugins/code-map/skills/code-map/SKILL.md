@@ -73,9 +73,11 @@ extract 가 알려 준 경로에 `model.json` 이 없으면 쓴다. 스키마와
 node "$CM" changes --range main...HEAD     # 로컬 clone: 한도 없음, 이것을 먼저
 node "$CM" changes --pr 123                # gh: REST pulls/N/files, 최대 3000파일
 node "$CM" changes --working               # 커밋 전 작업 트리
-node "$CM" map --changes --open-changes    # 바뀐 그룹만 열고 +추가 −삭제 표시
+node "$CM" map --changes --open-changes    # 바뀐 그룹만 열고 +추가 −삭제, 생긴·사라진 화살표 표시
 ```
 `gh pr view --json files` 는 쓰지 않는다. GraphQL 이 100개에서 잘라 버리기 때문이다(`references/change-sources.md`). 변경이 많으면 출력의 `total`·`folders` 수로 먼저 답하고, 목록이 잘렸다는 `more` 가 보이면 필요할 때만 `--all` 을 준다. 맵 밖(exclude·unplaced)에 떨어진 변경 파일은 stderr 에 따로 나오니, 빠뜨리지 말고 답에 적는다.
+
+changes 는 변경 전후의 그래프도 비교한다. 출력의 `deps` 가 파일 사이에 생긴 의존(`+`)과 사라진 의존(`-`)이고, `map --changes` 는 이것을 상자 사이 화살표로 접어 `new`·`gone` 으로 그린다. 변경을 설명할 때는 stderr 의 `dependencies …` 줄과 그 아래 화살표별 import 를 근거로 쓴다. 상자 사이가 0건이어도 파일 사이에는 있을 수 있으니 두 수를 섞어 말하지 않는다. `dependencies not compared:` 가 나오면 "의존 변화 없음"이라고 답하지 않고 적힌 명령을 먼저 처리한다. `git fetch` 는 사용자 저장소에 쓰는 일이니 묻고 한다. `drawn from …` 이 나오면 표시 없는 화살표는 다른 커밋의 것이라고 답에 적는다.
 
 **focus**
 ```bash

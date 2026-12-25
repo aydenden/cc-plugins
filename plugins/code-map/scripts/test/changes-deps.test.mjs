@@ -43,7 +43,15 @@ function setup(t, files) {
       .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0];
     return { ...r, out: ok ? JSON.parse(r.stdout) : null, saved: saved ? JSON.parse(fs.readFileSync(saved, 'utf8')) : null };
   };
-  return { tmp, repo, first, cacheRoot, changes };
+  /** `map --changes` over one group per top folder. */
+  const map = (argv = [], groups = ['web', 'pay', 'db']) => {
+    const model = path.join(tmp, 'model.json');
+    fs.writeFileSync(model, JSON.stringify({
+      name: 'glorp', groups: groups.map((id) => ({ id, name: id.toUpperCase(), paths: [`${id}/**`] })), outside: [{ id: 'stripe', name: 'Stripe', packages: ['stripe'] }],
+    }));
+    return spawnSync(process.execPath, [CLI, 'map', '--changes', '--model', model, ...argv, '--repo', repo], { encoding: 'utf8', env: { ...process.env, CODE_MAP_CACHE_DIR: cacheRoot } });
+  };
+  return { tmp, repo, first, cacheRoot, changes, map };
 }
 
 const short = (sha) => sha.slice(0, 7);
@@ -195,4 +203,90 @@ test('comparing leaves the fact cache and the repository as they were', (t) => {
   assert.equal(before[0].length, 1);
   assert.equal(changes(['--range', 'HEAD~1..HEAD']).out.deps.born, 1);
   assert.deepEqual(state(), before);
+});
+
+// --- map --changes ---
+
+test('map --changes draws the arrows a range added and dropped, in each format, and lists the imports behind them', (t) => {
+  const { repo, first, changes, map } = setup(t, { 'web/a.ts': "import '../pay/p';\n", 'pay/p.ts': '', 'db/d.ts': "import '../pay/p';\n" });
+  write(repo, { 'web/a.ts': "import '../db/d';\nimport 'stripe';\n" });
+  const head = commit(repo);
+  changes(['--range', 'HEAD~1..HEAD']);
+
+  const chart = map();
+  assert.equal(chart.status, 0, chart.stderr);
+  assert.match(chart.stdout, /g_web ==>\|new\| g_db/);
+  assert.match(chart.stdout, /g_web ==>\|new\| x_stripe/);
+  assert.match(chart.stdout, /g_web -\.->\|gone\| g_pay/);
+  assert.match(chart.stdout, /g_db --> g_pay/);
+  assert.match(chart.stderr, new RegExp(`^dependencies ${short(first)}\\.\\.${short(head)}: 2 new, 1 gone between boxes \\(2 new, 1 gone between files\\)$`, 'm'));
+  assert.match(chart.stderr, /^ {2}\+ WEB -> DB: web\/a\.ts -> db\/d\.ts$/m);
+  assert.match(chart.stderr, /^ {2}- WEB -> PAY: web\/a\.ts -> pay\/p\.ts$/m);
+
+  assert.match(map(['--format', 'text']).stdout, /^WEB -> PAY {2}\(gone\)$/m);
+  const { edges } = JSON.parse(map(['--format', 'json']).stdout);
+  assert.deepEqual(edges.find((e) => e.to === 'stripe'), { from: 'web', to: 'stripe', change: 'born', imports: ['web/a.ts -> npm stripe'] });
+  assert.deepEqual(edges.find((e) => e.from === 'db'), { from: 'db', to: 'pay' });
+});
+
+test('🚨 a commit that only moves files, even to another box, marks no arrow, committed or not', (t) => {
+  const { repo, changes, map } = setup(t, { 'web/a.ts': `import 'stripe';\n${BODY}`, 'web/b.ts': `import './a';\n${BODY}// b\n`, 'pay/p.ts': '' });
+  fs.mkdirSync(path.join(repo, 'db'));
+  for (const f of ['a.ts', 'b.ts']) fs.renameSync(path.join(repo, 'web', f), path.join(repo, 'db', f));
+  const quiet = () => {
+    const r = map();
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stderr, /: 0 new, 0 gone between boxes \(0 new, 0 gone between files\)$/m);
+    assert.doesNotMatch(r.stdout, /\|new\||\|gone\|/);
+  };
+  changes(['--working']);
+  quiet();
+  commit(repo);
+  changes(['--range', 'HEAD~1..HEAD']);
+  quiet();
+});
+
+test('--reaches picks what to draw and never makes a difference of its own', (t) => {
+  // a.ts reaches the database only since this change, so its old import of pay enters the picture with it
+  const { repo, changes, map } = setup(t, { 'web/a.ts': "import '../pay/p';\n", 'pay/p.ts': '', 'db/d.ts': '' });
+  write(repo, { 'web/a.ts': "import '../pay/p';\nimport '../db/d';\n", 'pay/p.ts': "import '../db/d';\n" });
+  changes(['--working']);
+  const r = map(['--reaches', '^db/']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /g_web ==>\|new\| g_db/);
+  assert.match(r.stdout, /g_web --> g_pay/);
+  // the filter leaves out what does not reach the pattern, and its differences with it
+  assert.match(map(['--reaches', '^web/']).stderr, /: 0 new, 0 gone between boxes/);
+});
+
+test('map says when it draws another commit than the changes end at', (t) => {
+  const { repo, changes, map } = setup(t, { 'web/a.ts': '', 'db/d.ts': '' });
+  git(repo, 'checkout', '-q', '-b', 'topic');
+  write(repo, { 'web/a.ts': "import '../db/d';\n" });
+  const topic = commit(repo);
+  changes(['--range', 'main...topic']);
+  assert.doesNotMatch(map().stderr, /drawn from/);
+  git(repo, 'checkout', '-q', 'main');
+  const r = map();
+  assert.match(r.stderr, new RegExp(`drawn from .*${short(git(repo, 'rev-parse', 'main'))}.*${short(topic)}`));
+  // the arrow the branch adds is shown though the tree drawn does not hold it
+  assert.match(r.stdout, /g_web ==>\|new\| g_db/);
+});
+
+test('changes without a comparison still draw: one that could not be made says why, one from an older version says to run it again', (t) => {
+  const { repo, first, cacheRoot, changes, map } = setup(t, { 'web/a.ts': '', 'db/d.ts': '' });
+  write(repo, { 'web/a.ts': "import '../db/d';\n" });
+  changes(['--range', first]);
+  const cannot = map();
+  assert.equal(cannot.status, 0, cannot.stderr);
+  assert.match(cannot.stderr, /^dependencies not compared: --range .*HEAD$/m);
+  assert.match(cannot.stdout, /g_web\["WEB \(1\)<br\/>\+1 −0"\]/);
+
+  const file = path.join(cacheRoot, fs.readdirSync(cacheRoot).find((d) => fs.existsSync(path.join(cacheRoot, d, 'changes.json'))), 'changes.json');
+  const { deps, ...old } = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.ok(deps);
+  fs.writeFileSync(file, JSON.stringify(old));
+  const r = map();
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /^dependencies not compared: .*run `changes` again/m);
 });

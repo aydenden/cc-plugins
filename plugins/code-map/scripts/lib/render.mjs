@@ -28,9 +28,15 @@ const CHANGE_CLASSES = [
   'classDef quiet fill:#f1f3f5,stroke:#adb5bd,color:#868e96',
 ];
 
+// what a change did to an arrow, told by its shape and word as well as its colour
+const CHANGED_ARROWS = {
+  born: { arrow: '==>|new|', style: 'stroke:#2f9e44,stroke-width:3px' },
+  gone: { arrow: '-.->|gone|', style: 'stroke:#e03131,stroke-width:2px' },
+};
+
 /**
  * Structure map as a Mermaid flowchart.
- * @param {ReturnType<import('./model.mjs').buildView>} view
+ * @param {ReturnType<import('./model.mjs').buildView>} view an edge with a `change` (compare.mjs overlayDeps) is drawn apart
  * @param {{changes?: ReturnType<import('./model.mjs').foldChanges>, summaries?: boolean, direction?: string}} [opts]
  * @returns {string}
  */
@@ -71,7 +77,7 @@ export function renderStructure(view, { changes, summaries = false, direction = 
       for (const n of visible) {
         if (n.startsWith('file:') && view.byId.has(g.id)) {
           const f = n.slice(5);
-          const chain = view.owner.get(f) ?? [];
+          const chain = view.chainOf(f) ?? [];
           if (chain[chain.length - 1] === g.id && chain.every((id) => opened.has(id))) emitNode(n, `${pad}  `);
         }
       }
@@ -88,8 +94,13 @@ export function renderStructure(view, { changes, summaries = false, direction = 
   for (const o of model.outside ?? []) if (visible.has(o.id)) lines.push(`  ${idOf(o.id)}{{"${label(o.name)}"}}`);
 
   for (const e of view.edges) {
-    const arrow = e.label ? `-->|${label(e.label)}|` : '-->';
+    const arrow = CHANGED_ARROWS[e.change]?.arrow ?? (e.label ? `-->|${label(e.label)}|` : '-->');
     lines.push(`  ${idOf(e.from)} ${arrow} ${idOf(e.to)}`);
+  }
+  for (const [change, { style }] of Object.entries(CHANGED_ARROWS)) {
+    // Mermaid knows an arrow by its position among those written above
+    const at = view.edges.flatMap((e, i) => (e.change === change ? [i] : []));
+    if (at.length) lines.push(`  linkStyle ${at.join(',')} ${style}`);
   }
   if (classes.length || [...visible].some((n) => byId.get(n)?.group.quiet)) {
     lines.push(...CHANGE_CLASSES.map((c) => `  ${c}`), ...classes.map((c) => `  ${c}`));

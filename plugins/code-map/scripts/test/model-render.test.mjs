@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { overlayDeps } from '../lib/compare.mjs';
 import { assignFiles, buildView, foldChanges, globRe, groupsWithChanges, validateModel, viewWarnings } from '../lib/model.mjs';
 import { renderStates, renderStructure } from '../lib/render.mjs';
 
@@ -129,6 +130,24 @@ test('structure renders a flowchart with the system box, actors, outside service
   assert.match(text, /g_web\["Website \(1\)<br\/>\+5 −0"\]/);
   assert.match(text, /class g_web added/);
   assert.match(text, /class g_shared quiet/);
+});
+
+test('🚨 an arrow that came or went is named on the arrow, and its colour lands on that arrow', () => {
+  const v = buildView(model, graph, { open: ['server'] });
+  const text = renderStructure(overlayDeps(v, {
+    born: [{ from: 'api', to: 'rules', deps: [] }],
+    gone: [{ from: 'web', to: 'stripe', deps: [] }, { from: 'file:server/old.ts', to: 'rules', deps: [] }],
+  }));
+  assert.match(text, /g_api ==>\|new\| g_rules/);
+  assert.match(text, /g_web -\.->\|gone\| x_stripe/);
+  // Mermaid numbers arrows in the order they are written, and linkStyle names them by number
+  const arrows = text.split('\n').filter((l) => /(-->|==>|-\.->)/.test(l));
+  const styled = (color) => new RegExp(`linkStyle ([\\d,]+) stroke:${color}`).exec(text)[1].split(',').map((i) => arrows[i].trim());
+  assert.deepEqual(styled('#2f9e44'), ['g_api ==>|new| g_rules']);
+  assert.deepEqual(styled('#e03131'), ['g_web -.->|gone| x_stripe', 'f_server_old_ts -.->|gone| g_rules']);
+  // a file only the base had is a box like any other, not a bare id
+  assert.match(text, /f_server_old_ts\["old\.ts"\]/);
+  assert.doesNotMatch(renderStructure(v), /linkStyle/);
 });
 
 test('opened groups render as subgraphs; quotes in names are escaped', () => {

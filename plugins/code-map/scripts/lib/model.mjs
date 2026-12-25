@@ -99,6 +99,8 @@ export function assignFiles(model, files) {
  * @param {object} model
  * @param {{files: string[], edges: Array<{from: string, to: string}>, externals: Record<string, string[]>}} graph
  * @param {{open?: string[]}} [opts]
+ * @returns the view; `boxesOf` gives the two boxes a dependency joins, for a file of this graph or
+ *   of an earlier one, and `chainOf` the groups that own such a file
  */
 export function buildView(model, graph, { open = [] } = {}) {
   const opened = new Set(open);
@@ -110,7 +112,12 @@ export function buildView(model, graph, { open = [] } = {}) {
   const quietIds = new Set(all.filter((e) => e.group.quiet).map((e) => e.group.id));
   const visibleOfChain = (chain) => chain.find((id) => !opened.has(id)) ?? null;
   // a deleted file is not in the graph any more but still belongs to a group for change overlays
-  const chainOf = (file) => owner.get(file) ?? assignFiles(model, [file]).owner.get(file);
+  const absent = new Map();
+  const chainOf = (file) => {
+    if (owner.has(file)) return owner.get(file);
+    if (!absent.has(file)) absent.set(file, assignFiles(model, [file]).owner.get(file));
+    return absent.get(file);
+  };
   const nodeOf = (file) => {
     const chain = chainOf(file);
     if (!chain) return null;
@@ -120,27 +127,46 @@ export function buildView(model, graph, { open = [] } = {}) {
     const e = byId.get(id);
     return e ? visibleOfChain(e.chain.map((g) => g.id)) ?? id : id;
   };
-  const isQuiet = (file) => owner.get(file)?.some((id) => quietIds.has(id));
+  const isQuiet = (file) => chainOf(file)?.some((id) => quietIds.has(id));
+  const outsideOf = (pkg) => (model.outside ?? []).find((o) => matchesAny(o.packages, pkg));
+  /**
+   * @param {import('./compare.mjs').Dep} dep
+   * @param {(file: string) => string} [now] today's name of a file, for a dependency of an earlier graph
+   * @returns {{from: string, to: string}|null} null when the map draws no arrow for it
+   */
+  const boxesOf = (dep, now = (f) => f) => {
+    // a file drawn as itself is the same box under its new name; a group's box stays where the file was
+    const boxOf = (file) => {
+      const box = nodeOf(file);
+      const renamed = box?.startsWith('file:') ? nodeOf(now(file)) : null;
+      return renamed?.startsWith('file:') ? renamed : box;
+    };
+    if (isQuiet(dep.from) || (!dep.external && isQuiet(dep.to))) return null;
+    const from = boxOf(dep.from);
+    const to = dep.external ? outsideOf(dep.to)?.id : boxOf(dep.to);
+    return from && to && from !== to ? { from, to } : null;
+  };
 
   const counts = new Map();
   const nodes = new Set();
   for (const f of owner.keys()) nodes.add(nodeOf(f));
   const bump = (from, to, label) => {
-    if (!from || !to || from === to) return;
+    if (from === to) return;
     const k = `${from}\0${to}\0${label ?? ''}`;
     counts.set(k, { from, to, label, n: (counts.get(k)?.n ?? 0) + 1 });
   };
-  for (const { from, to } of graph.edges) {
-    if (isQuiet(from) || isQuiet(to)) continue;
-    bump(nodeOf(from), nodeOf(to));
-  }
+  const bumpDep = (dep) => {
+    const boxes = boxesOf(dep);
+    if (boxes) bump(boxes.from, boxes.to);
+  };
+  for (const { from, to } of graph.edges) bumpDep({ from, to });
 
   const unmatchedExternals = {};
   for (const [pkg, users] of Object.entries(graph.externals ?? {})) {
-    const out = (model.outside ?? []).find((o) => matchesAny(o.packages, pkg));
+    const out = outsideOf(pkg);
     if (!out) { unmatchedExternals[pkg] = users.length; continue; }
     nodes.add(out.id);
-    for (const u of users) if (!isQuiet(u)) bump(nodeOf(u), out.id);
+    for (const from of users) bumpDep({ from, to: pkg, external: true });
   }
   for (const l of model.links ?? []) {
     const from = nodeOfId(l.from);
@@ -160,7 +186,7 @@ export function buildView(model, graph, { open = [] } = {}) {
     const n = nodeOf(f);
     fileCount.set(n, (fileCount.get(n) ?? 0) + 1);
   }
-  return { model, byId, opened, owner, nodes: [...nodes], edges: merged, unplaced, excluded, unmatchedExternals, fileCount, nodeOf };
+  return { model, byId, opened, owner, nodes: [...nodes], edges: merged, unplaced, excluded, unmatchedExternals, fileCount, nodeOf, chainOf, boxesOf };
 }
 
 /** Arrows above which a map is too busy to read and viewWarnings says so. */

@@ -106,3 +106,14 @@ test('a ranked list keeps its counts in text', () => {
 test('an unknown format is refused by name', () => {
   assert.throws(() => emit(files, { format: 'svg', provenance }), /format "svg".*mermaid \| text \| json/);
 });
+
+test('an arrow that came or went says so in text, and carries the imports behind it in JSON', () => {
+  const result = {
+    nodes: [{ id: 'web', label: 'Web' }, { id: 'db', label: 'DB' }],
+    edges: [{ from: 'web', to: 'db', change: 'born', imports: ['web/a.ts -> db/d.ts'] }, { from: 'db', to: 'web', change: 'gone', imports: ['db/d.ts -> npm web'] }],
+  };
+  const text = emit(result, { format: 'text' }).text;
+  assert.match(text, /^Web -> DB {2}\(new\)$/m);
+  assert.match(text, /^DB -> Web {2}\(gone\)$/m);
+  assert.deepEqual(JSON.parse(emit(result, { format: 'json' }).text).edges, result.edges);
+});

@@ -11,7 +11,7 @@ ${CLAUDE_CONFIG_DIR:-~/.claude}/code-map/cache   기본
   graph.json              사실 층 — HEAD 가 같고 트리가 깨끗하고 추출기 표식(salt)이 같으면 재사용
   facts.json              파일별 사실 — 파일의 git blob id 가 같으면 다시 파싱하지 않는다
   model.json              의미 층 — 네가 쓴 그룹
-  changes.json            마지막 changes 결과
+  changes.json            마지막 changes 결과 — 변경 파일과 변경 전후의 그래프
   map.mmd                 마지막 map 그림
   states/<이름>/chart.mmd, report.txt   check --out DIR 을 주면 그 폴더에 대신 쓴다
 ```

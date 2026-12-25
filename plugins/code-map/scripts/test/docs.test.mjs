@@ -13,7 +13,7 @@ const DOCS = [
   ...fs.readdirSync(path.join(PLUGIN, 'skills/code-map/references')).filter((f) => f.endsWith('.md')).map((f) => `skills/code-map/references/${f}`),
 ];
 // flags of the other tools the docs show (git, gh, npm, node); none of them is a code-map option
-const FOREIGN = new Set(['--ignore-scripts', '--json', '--name-status', '--numstat', '--others', '--exclude-standard', '--paginate', '--test']);
+const FOREIGN = new Set(['--ignore-scripts', '--json', '--name-status', '--numstat', '--others', '--exclude-standard', '--paginate', '--test', '--unshallow']);
 
 const help = (argv) => spawnSync(process.execPath, [CLI, ...argv], { encoding: 'utf8' }).stdout;
 const commands = [...help(['--help']).matchAll(/^ {2}([a-z]+) {2,}/gm)].map((m) => m[1]);

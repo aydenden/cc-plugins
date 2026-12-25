@@ -19,7 +19,7 @@ import { evict, openRepoCache, readJson, touch, writeAtomic } from './lib/cache.
 import { chartOf, compareExpect, DEFAULT_MAX_STATES, DEFAULT_PER_RULE, explore, pathTo, projectOnto, replay, replayReport, report, sequenceOf } from './lib/check.mjs';
 import { fromChannels } from './lib/channels.mjs';
 import { CHANGES_LISTED, ghChanges, gitChanges, summarize, worktreeFiles } from './lib/changes.mjs';
-import { compareDeps, DEPS_LISTED, summarizeDeps } from './lib/compare.mjs';
+import { changeNotes, compareBoxes, compareDeps, depLine, depsOf, DEPS_LISTED, overlayDeps, summarizeDeps } from './lib/compare.mjs';
 import { emit, provenanceLine } from './lib/emit.mjs';
 import { blobOid, mergeFacts, planFacts } from './lib/fact-cache.mjs';
 import { extractInParallel, openPool, threadsFor } from './lib/fact-pool.mjs';
@@ -76,7 +76,7 @@ const HELP = {
     does: 'the structure map of the groups in model.json',
     options: [
       ['--open a,b', 'open these groups to show what is inside'],
-      ['--changes', 'overlay the last `changes` result'],
+      ['--changes', 'overlay the last `changes` result: changed boxes, and the arrows the change added (new) and dropped (gone)'],
       ['--open-changes', 'overlay it and open every group it touches'],
       ['--summaries', 'add each group summary to its box'],
       ['--max-edges N', `warn above N arrows (default ${DEFAULT_MAX_EDGES})`],
@@ -598,14 +598,18 @@ async function cmdMap(args) {
   if (args['open-changes']) open = [...new Set([...open, ...groupsWithChanges(model, graph.files, changes.files.map((c) => c.path))])];
   const view = buildView(model, graph, { open });
   const folded = changes ? foldChanges(view, changes.files) : undefined;
-  const mermaid = renderStructure(view, { changes: folded, summaries: Boolean(args.summaries) });
+  const compared = changes?.deps?.base ? changedArrows(changes, view, args) : null;
+  const drawn = compared ? overlayDeps(view, compared.boxes) : view;
+  const mermaid = renderStructure(drawn, { changes: folded, summaries: Boolean(args.summaries) });
   const nameOf = (n) => view.byId.get(n)?.group.name ?? [...(model.actors ?? []), ...(model.outside ?? [])].find((x) => x.id === n)?.name ?? n;
   const node = (n) => (n.startsWith('file:') ? { id: n.slice(5) } : { id: n, label: nameOf(n), count: view.fileCount.get(n) ?? 0 });
   const result = {
     title: model.name ?? 'System',
     mermaid,
-    nodes: view.nodes.map(node),
-    edges: view.edges.map((e) => ({ from: node(e.from).id, to: node(e.to).id, ...(e.label ? { label: e.label } : {}) })),
+    nodes: drawn.nodes.map(node),
+    edges: drawn.edges.map((e) => ({
+      from: node(e.from).id, to: node(e.to).id, ...(e.label ? { label: e.label } : {}), ...(e.change && { change: e.change, imports: e.deps.map(depLine) }),
+    })),
   };
   const { text } = output(result, args, provenanceOf(args, graph.stamp, graph.builtAt));
   if (typeof args.format !== 'string' || args.format === 'mermaid') writeAtomic(path.join(cache.dir, 'map.mmd'), text);
@@ -624,7 +628,39 @@ async function cmdMap(args) {
   if (unmatched.length) notes.push(`outside packages not in the model: ${unmatched.map(([k, n]) => `${k}(${n})`).join(', ')}`);
   if (folded?.outside.length) notes.push(`changed files off the map (excluded or unplaced): ${folded.outside.slice(0, 20).join(', ')}${folded.outside.length > 20 ? ' …' : ''}`);
   if (changes) notes.push(`changes from ${changes.source}: ${changes.files.length} file(s)`);
+  if (compared) {
+    const { base, head } = changes.deps;
+    const short = (commit) => commit?.slice(0, 7) ?? 'working tree';
+    notes.push(...changeNotes(compared.boxes, compared.deps, { ends: `${short(base.commit)}..${short(head.commit)}`, nameOf: (n) => (n.startsWith('file:') ? n.slice(5) : nameOf(n)) }));
+    // changes to the working tree are drawn from the tree they were recorded on: edits on their base
+    const { head: at, dirty } = graph.stamp;
+    if (head.commit ? at !== head.commit || dirty : at !== base.commit) {
+      notes.push(`the map is drawn from ${short(at)}${dirty ? ' with edits' : ''}, but the changes end at ${head.commit ? short(head.commit) : `the working tree on ${short(base.commit)}`} — unmarked arrows and file counts are the former's`);
+    }
+  } else if (changes) {
+    notes.push(`dependencies not compared: ${changes.deps?.unavailable ?? 'an older code-map recorded these changes — run `changes` again'}`);
+  }
   return { text, notes };
+}
+
+/**
+ * The arrows a recorded change added to and dropped from the map being drawn.
+ * Differences are counted on the whole graphs: --focus and --reaches pick files by walking the
+ * edges, so filtering first would turn a file that enters the walk into differences of its own.
+ * They only choose which of the counted differences to show.
+ * @returns {{boxes: ReturnType<typeof compareBoxes>, deps: ReturnType<typeof compareDeps>}}
+ */
+function changedArrows({ deps: { base, head, born, gone }, files }, view, args) {
+  const renames = renamesOf(files);
+  const folding = { 'fold-barrels': args['fold-barrels'] };
+  const all = args['fold-barrels'] ? compareDeps(filtered(base.graph, folding), filtered(head.graph, folding), renames) : { born, gone };
+  const keptIn = (graph) => {
+    const kept = new Set(depsOf(filtered(graph, args)).map(depLine));
+    return (d) => kept.has(depLine(d));
+  };
+  const deps = { born: all.born.filter(keptIn(head.graph)), gone: all.gone.filter(keptIn(base.graph)) };
+  const picture = (graph) => filtered(graph, { ...args, focus: undefined, reaches: undefined });
+  return { deps, boxes: compareBoxes({ base: picture(base.graph), head: picture(head.graph) }, deps, view.boxesOf, renames) };
 }
 
 async function cmdChanges(args) {
@@ -723,6 +759,9 @@ function prEnds(root, n) {
   return base ? { base, head } : { unavailable: noMergeBase(root, from, head) };
 }
 
+/** @returns {Map<string, string>} old path → new path */
+const renamesOf = (files) => new Map(files.filter((f) => f.status === 'R').map((f) => [f.from, f.path]));
+
 /**
  * Both ends' graphs and what differs between them, as changes.json keeps them: map needs the whole
  * graphs, since only the groups and filters it is given decide which boxes an import joins.
@@ -736,14 +775,13 @@ async function dependencyChanges(root, cache, graph, ends, files) {
   const head = ends.head ? await commitGraph(root, ends.head, { cached, salt, env }) : { graph: workingGraph(root, graph, cached), cache: cached };
   // the base differs from the head in few files, so the head's facts serve most of it
   const base = await commitGraph(root, ends.base, { cached: head.cache, salt, env });
-  const renames = new Map(files.filter((f) => f.status === 'R').map((f) => [f.from, f.path]));
   const kept = ({ files: paths, edges, externals, barrels }) => ({
     files: paths, edges: edges.map(({ from, to, kind, via }) => ({ from, to, kind, ...(via && { via }) })), externals, barrels,
   });
   return {
     base: { commit: ends.base, graph: kept(base.graph) },
     head: { commit: ends.head, graph: kept(head.graph) },
-    ...compareDeps(base.graph, head.graph, renames),
+    ...compareDeps(base.graph, head.graph, renamesOf(files)),
   };
 }
 
