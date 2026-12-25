@@ -9,59 +9,56 @@
 
 /** @typedef {{path: string, status: 'A'|'M'|'D'|'R', add: number, del: number, from?: string}} Change */
 
+/** Fields of a `-z` listing: each ends with a NUL, and paths in it are never quoted. */
+const fieldsOf = (z) => z.split('\0').slice(0, -1);
+
 /**
- * `git diff --name-status -M` lines → status by path.
- * @param {string} text
+ * `git diff --name-status -M -z` output → status by path.
+ * @param {string} statusZ
  * @returns {Map<string, {status: string, from?: string}>}
  */
-export function parseNameStatus(text) {
+export function parseNameStatus(statusZ) {
   const out = new Map();
-  for (const line of text.split('\n')) {
-    if (!line.trim()) continue;
-    const [code, a, b] = line.split('\t');
-    const s = code[0];
-    if (s === 'R' || s === 'C') out.set(b, { status: s === 'R' ? 'R' : 'A', from: s === 'R' ? a : undefined });
-    else out.set(a, { status: s === 'T' ? 'M' : s });
+  const fields = fieldsOf(statusZ);
+  for (let i = 0; i < fields.length; i += 2) {
+    const s = fields[i][0];
+    if (s === 'R' || s === 'C') {
+      out.set(fields[i + 2], s === 'R' ? { status: 'R', from: fields[i + 1] } : { status: 'A' });
+      i++;
+    } else out.set(fields[i + 1], { status: s === 'T' ? 'M' : s });
   }
   return out;
 }
 
-/** Expand git's rename shorthand `dir/{old => new}/f` or `old => new` to the new path. */
-function renamedTo(p) {
-  const brace = /^(.*)\{(.*) => (.*)\}(.*)$/.exec(p);
-  if (brace) return `${brace[1]}${brace[3]}${brace[4]}`.replace(/\/\//g, '/');
-  const plain = /^(.*) => (.*)$/.exec(p);
-  return plain ? plain[2] : p;
-}
-
 /**
- * `git diff --numstat -M` lines → line counts by path. Binary files show "-" and count as 0.
- * @param {string} text
+ * `git diff --numstat -M -z` output → line counts by path. Binary files show "-" and count as 0.
+ * @param {string} numstatZ
  * @returns {Map<string, {add: number, del: number}>}
  */
-export function parseNumstat(text) {
+export function parseNumstat(numstatZ) {
   const out = new Map();
-  for (const line of text.split('\n')) {
-    if (!line.trim()) continue;
-    const [add, del, ...rest] = line.split('\t');
-    out.set(renamedTo(rest.join('\t')), { add: add === '-' ? 0 : Number(add), del: del === '-' ? 0 : Number(del) });
+  const fields = fieldsOf(numstatZ);
+  for (let i = 0; i < fields.length; i++) {
+    const [add, del, ...rest] = fields[i].split('\t');
+    let path = rest.join('\t');
+    // a rename leaves the path empty and gives the old and new one as the next two fields
+    if (!path) { path = fields[i + 2]; i += 2; }
+    out.set(path, { add: add === '-' ? 0 : Number(add), del: del === '-' ? 0 : Number(del) });
   }
   return out;
 }
 
 /**
- * Join name-status and numstat output into changes, plus untracked files as additions.
- * @param {string} nameStatus
- * @param {string} numstat
- * @param {string[]} [untracked]
+ * Join name-status and numstat output, both from `-z`, into changes.
+ * @param {string} statusZ
+ * @param {string} numstatZ
  * @returns {Change[]}
  */
-export function gitChanges(nameStatus, numstat, untracked = []) {
-  const status = parseNameStatus(nameStatus);
-  const counts = parseNumstat(numstat);
-  const changes = [...status].map(([path, s]) => ({ path, status: s.status, ...(counts.get(path) ?? { add: 0, del: 0 }), ...(s.from ? { from: s.from } : {}) }));
-  for (const p of untracked) if (!status.has(p)) changes.push({ path: p, status: 'A', add: 0, del: 0 });
-  return changes.sort((a, b) => a.path.localeCompare(b.path));
+export function gitChanges(statusZ, numstatZ) {
+  const counts = parseNumstat(numstatZ);
+  return [...parseNameStatus(statusZ)]
+    .map(([path, s]) => ({ path, status: s.status, ...(counts.get(path) ?? { add: 0, del: 0 }), ...(s.from ? { from: s.from } : {}) }))
+    .sort((a, b) => a.path.localeCompare(b.path));
 }
 
 /**

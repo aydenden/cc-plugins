@@ -23,28 +23,35 @@ test('a summary of no changes is all zeros and no folders', () => {
   assert.deepEqual(summarize([]), { total: { files: 0, add: 0, del: 0 }, folders: [] });
 });
 
-test('name-status: adds, modifies, deletes and renames', () => {
-  const m = parseNameStatus('A\tsrc/new.ts\nM\tsrc/a.ts\nD\tsrc/old.ts\nR087\tsrc/x.ts\tsrc/y.ts\nT\tsrc/link\n');
-  assert.deepEqual(m.get('src/new.ts'), { status: 'A' });
-  assert.deepEqual(m.get('src/old.ts'), { status: 'D' });
-  assert.deepEqual(m.get('src/y.ts'), { status: 'R', from: 'src/x.ts' });
-  assert.deepEqual(m.get('src/link'), { status: 'M' });
+// `git diff -z` ends every field with a NUL and never quotes a path
+const z = (...fields) => fields.map((f) => `${f}\0`).join('');
+
+test('name-status: adds, modifies, deletes, type changes, renames and copies', () => {
+  const m = parseNameStatus(z('A', 'src/new.ts', 'D', 'src/old.ts', 'R087', 'src/x.ts', 'src/y.ts', 'T', 'src/link', 'C100', 'src/a.ts', 'src/copy.ts'));
+  assert.deepEqual([...m], [
+    ['src/new.ts', { status: 'A' }],
+    ['src/old.ts', { status: 'D' }],
+    ['src/y.ts', { status: 'R', from: 'src/x.ts' }],
+    ['src/link', { status: 'M' }],
+    ['src/copy.ts', { status: 'A' }],
+  ]);
 });
 
-test('numstat: counts, binary files as zero, and both rename shorthands', () => {
-  const m = parseNumstat('3\t1\tsrc/a.ts\n-\t-\timg.png\n2\t2\tsrc/{x.ts => y.ts}\n1\t0\told.md => new.md\n');
-  assert.deepEqual(m.get('src/a.ts'), { add: 3, del: 1 });
-  assert.deepEqual(m.get('img.png'), { add: 0, del: 0 });
-  assert.deepEqual(m.get('src/y.ts'), { add: 2, del: 2 });
-  assert.deepEqual(m.get('new.md'), { add: 1, del: 0 });
+test('numstat: counts, binary files as zero, and a rename under its new path', () => {
+  const m = parseNumstat(z('3\t1\tsrc/a.ts', '-\t-\timg.png', '2\t2\t', 'src/x.ts', 'src/y.ts', '1\t0\tlast.md'));
+  assert.deepEqual([...m], [
+    ['src/a.ts', { add: 3, del: 1 }],
+    ['img.png', { add: 0, del: 0 }],
+    ['src/y.ts', { add: 2, del: 2 }],
+    ['last.md', { add: 1, del: 0 }],
+  ]);
 });
 
-test('git changes join both outputs and add untracked files', () => {
-  const c = gitChanges('M\tsrc/a.ts\nR090\tsrc/x.ts\tsrc/y.ts', '3\t1\tsrc/a.ts\n2\t2\tsrc/{x.ts => y.ts}', ['notes/todo.md', 'src/a.ts']);
+test('git changes join both outputs, keeping paths as they are on disk', () => {
+  const c = gitChanges(z('M', 'src/한글.ts', 'R090', 'src/x.ts', 'src/a => b.ts'), z('3\t1\tsrc/한글.ts', '2\t2\t', 'src/x.ts', 'src/a => b.ts'));
   assert.deepEqual(c, [
-    { path: 'notes/todo.md', status: 'A', add: 0, del: 0 },
-    { path: 'src/a.ts', status: 'M', add: 3, del: 1 },
-    { path: 'src/y.ts', status: 'R', add: 2, del: 2, from: 'src/x.ts' },
+    { path: 'src/a => b.ts', status: 'R', add: 2, del: 2, from: 'src/x.ts' },
+    { path: 'src/한글.ts', status: 'M', add: 3, del: 1 },
   ]);
 });
 

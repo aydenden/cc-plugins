@@ -553,6 +553,31 @@ test('changes prints counts by status and folder, lists 50 files unless --all, a
   assert.equal(all.more, undefined);
 });
 
+test('changes --working sees an unstaged move as a rename, whatever the name, and leaves the repo as it was', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const body = Array.from({ length: 8 }, (_, i) => `export const v${i} = ${i};\n`).join('');
+  const { repo } = committedRepo(tmp, { 'src/a.ts': body, 'src/한글.ts': `${body}// k\n`, 'src/gone.ts': 'let g;\n' });
+  fs.renameSync(path.join(repo, 'src/a.ts'), path.join(repo, 'src/b.ts'));
+  fs.renameSync(path.join(repo, 'src/한글.ts'), path.join(repo, 'src/새 이름.ts'));
+  fs.rmSync(path.join(repo, 'src/gone.ts'));
+  writeTree(repo, { 'src/새로.ts': 'one\ntwo\n' });
+  // a repository inside this one is listed as a folder, and git refuses to add it without a commit
+  fs.mkdirSync(path.join(repo, 'inner'));
+  git(path.join(repo, 'inner'), 'init', '-q');
+  const state = () => [
+    spawnSync('git', ['ls-files', '-s'], { cwd: repo, encoding: 'utf8' }).stdout,
+    fs.readdirSync(path.join(repo, '.git/objects'), { recursive: true }).sort(),
+  ];
+  const before = state();
+
+  const r = cm(['changes', '--working', '--repo', repo], path.join(tmp, 'cache'));
+  assert.equal(r.status, 0, r.stderr);
+  const out = JSON.parse(r.stdout);
+  assert.deepEqual([...out.list].sort(), ['A src/새로.ts +2 −0', 'D src/gone.ts +0 −1', 'R src/b.ts +0 −0', 'R src/새 이름.ts +0 −0']);
+  assert.deepEqual(state(), before);
+});
+
 test('check --out puts the chart and report where asked, the report opening with the provenance', (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));

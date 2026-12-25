@@ -4,8 +4,8 @@
 
 | 옵션 | 내부 명령 | 한도 |
 |---|---|---|
-| `--range BASE...HEAD` | `git diff --name-status -M` + `git diff --numstat -M` | 없음(로컬 clone) |
-| `--working` | 같은 명령 `HEAD` 대비 + `git ls-files --others --exclude-standard`(새 파일 줄 수는 직접 셈) | 없음 |
+| `--range BASE...HEAD` | `git diff --name-status -M -z` + `git diff --numstat -M -z` | 없음(로컬 clone) |
+| `--working` | 같은 명령 `HEAD` 대비. 새 파일은 인덱스 사본에 `git add -N` 으로 이름만 올려 함께 비교하므로, 스테이징하지 않은 이름 변경도 `R` 로 나온다. 저장소의 인덱스와 객체는 건드리지 않는다 | 없음 |
 | `--pr N` | `gh api --paginate repos/{owner}/{repo}/pulls/N/files` | **최대 3000파일**, 페이지당 100 |
 
 쓰지 않는 것:

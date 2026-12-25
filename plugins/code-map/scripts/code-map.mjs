@@ -248,9 +248,9 @@ function requireFile(view, file) {
 
 // --- process helpers ---
 
-function run(cmd, argv, cwd, { allowFail = false } = {}) {
+function run(cmd, argv, cwd, { allowFail = false, input, env } = {}) {
   // windowsHide: without it every git call flashes a console window when the host has none
-  const r = spawnSync(cmd, argv, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, windowsHide: true });
+  const r = spawnSync(cmd, argv, { cwd, input, env: env && { ...process.env, ...env }, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, windowsHide: true });
   if (r.error) throw new Error(`${cmd} could not start: ${r.error.message}`);
   if (r.status !== 0 && !allowFail) throw new Error(`${cmd} ${argv.join(' ')} failed (${r.status}): ${r.stderr.trim()}`);
   return r.status === 0 ? r.stdout : null;
@@ -633,17 +633,11 @@ async function cmdChanges(args) {
     if (files.length >= 3000) process.stderr.write('warning: GitHub returns at most 3000 files for a pull request; the list may be cut\n');
   } else if (args.range) {
     if (!git) throw new UsageError('--range needs a git repository');
-    files = gitChanges(run('git', ['diff', '--name-status', '-M', args.range], root), run('git', ['diff', '--numstat', '-M', args.range], root));
+    files = diffFiles(root, args.range);
     source = `git ${args.range}`;
   } else if (args.working) {
     if (!git) throw new UsageError('--working needs a git repository');
-    const untracked = run('git', ['ls-files', '--others', '--exclude-standard'], root).split('\n').filter(Boolean);
-    files = gitChanges(run('git', ['diff', '--name-status', '-M', 'HEAD'], root), run('git', ['diff', '--numstat', '-M', 'HEAD'], root), untracked);
-    // git diff cannot count lines of a file it does not track; count them here so new files weigh in
-    for (const f of files) {
-      const abs = path.join(root, f.path);
-      if (untracked.includes(f.path) && fs.statSync(abs).size <= MAX_FILE_BYTES) f.add = lineCount(fs.readFileSync(abs, 'utf8'));
-    }
+    files = workingChanges(root, cache);
     source = 'working tree vs HEAD';
   } else {
     throw new UsageError('changes needs --pr N, --range BASE..HEAD or --working');
@@ -660,8 +654,34 @@ async function cmdChanges(args) {
   };
 }
 
-/** Lines as git counts them: a final newline ends the last line rather than starting another. */
-const lineCount = (text) => (text === '' ? 0 : text.split('\n').length - (text.endsWith('\n') ? 1 : 0));
+/** What `git diff` lists against a range or commit, renames paired. */
+const diffFiles = (root, against, env) => {
+  const diff = (listing) => run('git', ['diff', listing, '-M', '-z', against], root, { env });
+  return gitChanges(diff('--name-status'), diff('--numstat'));
+};
+
+/**
+ * The working tree against HEAD, new files included. git pairs a rename only with a file its index
+ * names, so new files are named in a copy of the index; the repo's own index and objects stay as
+ * they are.
+ */
+function workingChanges(root, cache) {
+  const pathOf = (name) => path.resolve(root, run('git', ['rev-parse', '--git-path', name], root).trim());
+  const added = run('git', ['ls-files', '--others', '--exclude-standard', '-z'], root)
+    // a repository nested in this one is listed as a folder, and is not this repo's change
+    .split('\0').filter((f) => f && !f.endsWith('/'));
+  if (!added.length) return diffFiles(root, 'HEAD');
+  fs.mkdirSync(cache.dir, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(cache.dir, 'index-'));
+  try {
+    const env = { GIT_INDEX_FILE: path.join(dir, 'index'), GIT_OBJECT_DIRECTORY: dir, GIT_ALTERNATE_OBJECT_DIRECTORIES: pathOf('objects') };
+    fs.copyFileSync(pathOf('index'), env.GIT_INDEX_FILE);
+    run('git', ['add', '--intent-to-add', '--pathspec-from-file=-', '--pathspec-file-nul'], root, { env, input: added.join('\0') });
+    return diffFiles(root, 'HEAD', env);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
 
 /**
  * The model group that owns each file. Group names are a help, not a need: without --model a
