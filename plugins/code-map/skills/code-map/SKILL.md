@@ -1,6 +1,6 @@
 ---
 name: code-map
-description: 코드 분석 — 저장소를 tree-sitter 로 결정적으로 뽑은 import 그래프 위에 의미 단위 그룹을 붙이고, 질문에 맞는 렌즈 하나로 Mermaid 그림을 낸다. 렌즈는 구조도(C4 식 축척, 그룹을 열어 들어감), 변경 겹쳐 보기(PR·커밋 범위·작업 트리, git 또는 gh), 영향 범위(파일 의존자·심볼 선언과 사용처·두 파일 사이 경로·허브), 상태 흐름 검사(XState 머신을 Java 없이 node BFS 로, 메시지를 주고받는 여러 머신도, 불변식·최단 반례·statechart·sequenceDiagram). "이 저장소 구조 보여줘", "아키텍처 그려줘", "이 PR 이 어디를 건드려?", "이 파일 바꾸면 어디가 영향받아?", "이 함수 누가 써?", "결제 흐름에 막다른 상태 있어?", "상태 머신 검사해줘", "statechart 그려줘", "/code-map" 에 사용한다.
+description: 코드 분석 — 저장소를 tree-sitter 로 결정적으로 뽑은 import 그래프 위에 의미 단위 그룹을 붙이고, 질문에 맞는 렌즈 하나로 Mermaid 그림을 낸다. 렌즈는 구조도(C4 식 축척, 그룹을 열어 들어감), 변경 겹쳐 보기(PR·커밋 범위·작업 트리, git 또는 gh), 영향 범위(파일 의존자·심볼 선언과 사용처·두 파일 사이 경로·허브), 순환 의존(파일·그룹 사이 순환과 끊을 후보), 상태 흐름 검사(XState 머신을 Java 없이 node BFS 로, 메시지를 주고받는 여러 머신도, 불변식·최단 반례·statechart·sequenceDiagram). "이 저장소 구조 보여줘", "아키텍처 그려줘", "이 PR 이 어디를 건드려?", "이 파일 바꾸면 어디가 영향받아?", "이 함수 누가 써?", "순환 의존 있어?", "어디를 끊어야 해?", "결제 흐름에 막다른 상태 있어?", "상태 머신 검사해줘", "statechart 그려줘", "/code-map" 에 사용한다.
 argument-hint: "[경로] [--pr N | --range A..B | --working | --focus 파일·심볼 | --states 대상]"
 ---
 
@@ -30,6 +30,7 @@ CLI 는 `${CLAUDE_PLUGIN_ROOT}/scripts/code-map.mjs` 하나다. 아래에서는 
 | 이 파일·함수를 바꾸면 어디가 흔들리나 | focus | `CM focus --file P` / `--symbol N` |
 | A 는 어떻게 B 에 닿나, 어디가 중심인가 | focus | `CM path --from A --to B` / `CM hubs [--top N]` |
 | 화면의 호출이 어느 라우트·테이블·상태로 가나 | focus | `CM path --from 화면 --to 테이블파일` / `CM focus --file 서버파일` (`--kinds http,state`) |
+| 순환 의존이 있나, 어디를 끊나 | cycles | `CM cycles` / `CM cycles --groups` |
 | 흐름이 규칙을 깨는 경로가 있나 | states | `CM check flow.model.mjs` (모듈을 건너면 `CM skeleton --from 파일` 로 뼈대부터, 메시지로만 아는 구성요소는 `machines`) |
 
 **한 번에 렌즈 하나만 쓴다.** 그림은 "어디를 봐야 하나"를 줄일 때 값을 한다. 여러 그림을 한꺼번에 붙이거나 그래프를 통째로 넘기면 독자와 에이전트 모두 더 헤맨다. 근거는 볼트의 `code-graph-context-effect-on-coding-agents`에 있다.
@@ -95,6 +96,15 @@ hubs 상위에 barrel 이 있으면 stderr 가 알려 준다 — barrel 은 모�
 
 큰 저장소에서 결과를 다른 스크립트로 거르려면 보조 스크립트를 짜기 전에 `--format json` 부터 쓴다.
 `--symbol` 은 선언과 참조(문자열·주석 밖)를 이름으로 맞춘다. 그래서 이름이 같은 다른 심볼도 잡히고 별칭을 통한 호출은 놓친다. 선언 파일에 엣지로 닿지 않는 사용처는 그림의 화살표에 "no import — same name?" 이 붙는다. 문법이 없어 정규식으로 읽은 파일은 단어 일치라 제목에 "(some files by text match)" 가 붙는다. 그런 결과는 답에 "근사"라고 적는다. `detect` 에서 codegraph 가 보이면 호출 수준 답은 `codegraph callers|impact <심볼> --json` 으로 받는다. 첫 사용이면 `codegraph init` 이 필요하다.
+
+**cycles**
+```bash
+node "$CM" cycles --exclude '(^|/)(playground|__tests__)/'   # 파일 사이 순환, 큰 것부터
+node "$CM" cycles --groups [--open server]                   # model.json 의 상자 사이 순환
+```
+파일 사이에 순환이 없어도 상자 사이에는 있을 수 있다. 서로 다른 파일을 거쳐 오가면 그렇다. 그래서 "순환 없음"은 출력에 적힌 단위와 수(`no cycles among 412 files`)로 답하고, 구조를 묻는 질문이면 `--groups` 로 본다. model.json 이 없으면 `--collapse 2` 로 폴더끼리 본다. 순환이 많은데 테스트나 예제 폴더에 몰려 있으면 `--exclude` 로 빼고 다시 돌린다.
+
+끊을 후보는 순환마다 최대 5개다. 답에는 후보 수와 `still in a cycle after that` 의 수도 옮긴다. 후보는 의존 수로 어림한 것이라 권하기 전에 그 import 를 코드에서 읽고, 옮길 수 있는 것인지 본다. 타입으로만 쓰는 import 는 구별하지 못하니 실행 순서 문제라고 단정하지 않는다. 순환이 있어도 종료 코드는 0 이다.
 
 **states**: `references/states-model.md` 를 읽고 모델을 XState v5 머신 설정으로 쓴다.
 

@@ -20,6 +20,7 @@ import { chartOf, compareExpect, DEFAULT_MAX_STATES, DEFAULT_PER_RULE, explore, 
 import { fromChannels } from './lib/channels.mjs';
 import { CHANGES_LISTED, ghChanges, gitChanges, summarize, worktreeFiles } from './lib/changes.mjs';
 import { changeNotes, compareBoxes, compareDeps, depLine, depsOf, DEPS_LISTED, overlayDeps, summarizeDeps } from './lib/compare.mjs';
+import { boxEdges, CUTS_SHOWN, findCycles } from './lib/cycles.mjs';
 import { emit, provenanceLine } from './lib/emit.mjs';
 import { blobOid, mergeFacts, planFacts } from './lib/fact-cache.mjs';
 import { extractInParallel, openPool, threadsFor } from './lib/fact-pool.mjs';
@@ -38,6 +39,8 @@ import { DEFAULT_SKELETON_DEPTH, skeletonOf } from './lib/skeleton.mjs';
 
 const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', 'build', 'target', 'vendor', '.venv', 'venv', '__pycache__', '.next', 'out', 'coverage']);
 const MAX_FILE_BYTES = 1024 * 1024;
+/** Cycles `cycles` lists when no count is given. */
+const DEFAULT_CYCLES = 10;
 const TOOLS = ['git', 'gh', 'rg', 'codegraph', 'depcruise', 'fizz'];
 
 class UsageError extends Error {}
@@ -116,6 +119,16 @@ const HELP = {
     ],
   },
   hubs: { does: 'files with the most incoming and outgoing edges', options: [['--top N', `how many of each (default ${DEFAULT_TOP})`], ...FILTER_OPTIONS, COLLAPSE_OPTION, ...OUTPUT_OPTIONS, ...GRAPH_SOURCE] },
+  cycles: {
+    does: `files that depend on each other in a circle, and up to ${CUTS_SHOWN} dependencies to cut to end each circle`,
+    options: [
+      ['--groups', 'cycles between the groups in model.json instead of files'],
+      ['--open a,b', 'with --groups: open these groups, as map does'],
+      ['--model FILE', 'with --groups: a model.json other than the cached one'],
+      ['--top N', `how many cycles to list, largest first (default ${DEFAULT_CYCLES})`],
+      ...FILTER_OPTIONS, COLLAPSE_OPTION, ...OUTPUT_OPTIONS, ...GRAPH_SOURCE,
+    ],
+  },
   check: {
     does: 'explore a state model (MODEL.mjs: one machine, or machines that message each other) for broken rules; exits 1 when one breaks',
     options: [
@@ -214,7 +227,7 @@ function kindsArg(args) {
  */
 function filtered(graph, args, { withCollapse = false, joinLinks = false } = {}) {
   for (const name of ['exclude', 'focus', 'reaches', ...(withCollapse ? ['collapse'] : [])]) checkPattern(args, name);
-  if (!withCollapse && args.collapse !== undefined) throw new UsageError(`--collapse works in focus --file and hubs only`);
+  if (!withCollapse && args.collapse !== undefined) throw new UsageError(`--collapse works in focus --file, hubs and cycles only`);
   if (!joinLinks && args.kinds !== undefined) throw new UsageError(`--kinds works in focus --file and path only`);
   return query(graph, {
     joinLinks,
@@ -1011,6 +1024,48 @@ async function cmdHubs(args) {
   return { text, notes };
 }
 
+async function cmdCycles(args) {
+  if (!args.groups) for (const name of ['open', 'model']) if (args[name] !== undefined) throw new UsageError(`--${name} needs --groups`);
+  if (args.groups && args.collapse !== undefined) throw new UsageError('--groups and --collapse both say what a node is; give one');
+  const top = intArg(args.top, 'top') ?? DEFAULT_CYCLES;
+  const { cache, graph: extracted } = await extract(args.repo ?? process.cwd(), envArg(args));
+  const graph = filtered(extracted, args, { withCollapse: true });
+  if (!graph.files.length) throw new UsageError('the filters leave no files to look at');
+  const { unit, among, edges, nodes, notes } = args.groups
+    ? groupGraph(graph, loadModel(cache, args).model, listArg(args.open))
+    : { unit: args.collapse === undefined ? 'files' : 'folders', among: graph.files.length, edges: graph.edges.map((e) => ({ from: e.from, to: e.to, n: e.count ?? 1 })), nodes: [], notes: [] };
+  const found = findCycles(edges);
+  const inside = new Set(found.flatMap((c) => c.nodes));
+  const cycles = { unit, among, total: found.length, involved: inside.size, shown: found.slice(0, top) };
+  const { text, dropped } = output({ title: `Dependency cycles between ${unit}`, nodes, cycles }, args, provenanceOf(args, extracted.stamp, extracted.builtAt), { defaultFormat: 'text' });
+  if (dropped) notes.push(`${dropped} listed cycle(s) not drawn, to keep the chart readable — --format text lists them`);
+  const asFiles = unit === 'folders' ? graph.files.filter((f) => langOf(f)).length : 0;
+  if (asFiles) notes.push(`${asFiles} of the ${among} are files --collapse left as they are`);
+  if (args.focus !== undefined) notes.push('--focus drops the edges between its outermost neighbours: a cycle through them is not seen');
+  // a box or a folder hides its files, so any script file among them may be behind the cycle
+  if (found.length && (unit === 'files' ? [...inside] : extracted.files).some((f) => langOf(f) === 'js')) {
+    notes.push('imports used only for types count too: a cycle made of them ties the design together but does no harm at run time');
+  }
+  const barrels = Object.keys(graph.barrels ?? {}).filter((f) => inside.has(f));
+  if (barrels.length) notes.push(`barrel (re-exports only) in a cycle: ${barrels.slice(0, 5).join(', ')}${barrels.length > 5 ? ' …' : ''} — --fold-barrels looks past it`);
+  return { text, notes };
+}
+
+/** What `cycles --groups` looks at: the boxes map would draw and the imports between them. */
+function groupGraph(graph, model, open = []) {
+  const view = buildView(model, graph, { open });
+  const quiet = [...view.byId.values()].filter((e) => e.group.quiet).map((e) => e.group.name);
+  const isQuiet = (box) => view.byId.get(box)?.chain.some((g) => g.quiet);
+  const boxes = [...view.fileCount.keys()].filter((b) => !isQuiet(b));
+  const notes = [];
+  if (quiet.length) notes.push(`quiet groups are left out, as on the map: ${quiet.join(', ')}`);
+  if (view.unplaced.length) notes.push(`${view.unplaced.length} file(s) unplaced — a cycle through them is not seen`);
+  return {
+    unit: 'boxes', among: boxes.length, edges: boxEdges(graph.edges, view.boxesOf), notes,
+    nodes: boxes.map((b) => ({ id: b, label: b.startsWith('file:') ? b.slice(5) : view.byId.get(b).group.name })),
+  };
+}
+
 async function cmdCheck(args) {
   const file = args._[1];
   if (!file) throw new UsageError('check needs a model file: check path/to/flow.model.mjs');
@@ -1160,6 +1215,7 @@ async function main(argv) {
     case 'focus': print(await cmdFocus(args)); return 0;
     case 'path': print(await cmdPath(args)); return 0;
     case 'hubs': print(await cmdHubs(args)); return 0;
+    case 'cycles': print(await cmdCycles(args)); return 0;
     case 'skeleton': print(await cmdSkeleton(args)); return 0;
     case 'check': { const out = await cmdCheck(args); print(out); return out.broken ? 1 : 0; }
     case 'cache': print(cmdCache()); return 0;

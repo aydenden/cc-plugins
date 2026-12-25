@@ -26,7 +26,7 @@
 | [llm-wiki](./plugins/llm-wiki) | 조사한 내용을 [Obsidian](https://obsidian.md) 노트 폴더(볼트)에 쌓고 다시 찾습니다 | 조사한 것을 다음 작업에서 다시 쓰고 싶을 때 | Obsidian 볼트와 루트의 `SCHEMA.md` |
 | [long-run](./plugins/long-run) | 며칠 걸리는 작업을 세션이 바뀌어도, 여러 워커로 나눠서도 끝까지 밉니다 | 세션이 «다음으로 갈까요?»에서 자꾸 멈출 때 | [bd](https://github.com/steveyegge/beads)(CLI 이슈 트래커), [orca](https://www.onorca.dev/)(Claude 세션을 worktree·터미널 탭으로 띄우는 도구) |
 | [wf](./plugins/wf) | 작업 흐름을 설명하면 그에 맞는 워크플로우 플러그인을 설계합니다 | 같은 진행 방식을 매번 처음부터 설명할 때 | `bd`, 플러그인 [long-run](./plugins/long-run)·[plugin-dev](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/plugin-dev)·[beads](https://github.com/steveyegge/beads) |
-| [code-map](./plugins/code-map) | 저장소 구조, 변경 범위, 영향 범위, 상태 흐름을 Mermaid 그림 한 장으로 보여 줍니다 | 처음 보는 코드, 큰 PR, 상태 버그를 그림으로 보고 싶을 때 | 없음 · **바로 사용** |
+| [code-map](./plugins/code-map) | 저장소 구조, 변경 범위, 영향 범위, 순환 의존, 상태 흐름을 Mermaid 그림 한 장으로 보여 줍니다 | 처음 보는 코드, 큰 PR, 상태 버그를 그림으로 보고 싶을 때 | 없음 · **바로 사용** |
 
 설치한 뒤 처음 할 일과 설정은 표에 링크한 각 플러그인의 README에 있습니다.
 

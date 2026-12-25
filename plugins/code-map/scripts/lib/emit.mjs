@@ -4,7 +4,7 @@
  * which command made it, from which commit, off which graph and when. Pure: result in, string out.
  */
 
-import { renderFocus, withComment } from './render.mjs';
+import { renderCycles, renderFocus, withComment } from './render.mjs';
 
 export const FORMATS = ['mermaid', 'text', 'json'];
 
@@ -27,6 +27,16 @@ export const FORMATS = ['mermaid', 'text', 'json'];
  *   conf is an integration link, drawn apart from imports; one with a change came or went, and imports lists what is behind it
  * @property {string} [mermaid] the chart when it was drawn elsewhere; otherwise nodes are drawn boxed by group
  * @property {number} [maxFiles] files a drawn chart may hold before it leaves the rest off
+ * @property {CycleReport} [cycles] cycles instead of a graph; nodes then only give labels
+ */
+
+/**
+ * @typedef {object} CycleReport
+ * @property {'files'|'boxes'|'folders'} unit what a node is
+ * @property {number} among nodes looked at
+ * @property {number} total cycles found
+ * @property {number} involved nodes in any of them
+ * @property {import('./cycles.mjs').Cycle[]} shown the first of them
  */
 
 /**
@@ -53,11 +63,12 @@ function sharedDir(paths) {
  * Write a result in one format.
  * @param {Result} result
  * @param {{format?: string, provenance?: Provenance}} [opts]
- * @returns {{text: string, dropped: number}} dropped: files a chart left off for size
+ * @returns {{text: string, dropped: number}} dropped: files, or cycles, a chart left off for size
  */
 export function emit(result, { format = 'mermaid', provenance } = {}) {
   if (!FORMATS.includes(format)) throw new RangeError(`format "${format}" is not one of mermaid | text | json`);
   const line = provenance ? provenanceLine(provenance) : null;
+  if (result.cycles) return emitCycles(result, { format, provenance, line });
   const { title, nodes = [], edges = [] } = result;
   if (format === 'json') {
     return { text: JSON.stringify({ provenance: provenance && { ...provenance, line }, title, nodes, edges }, null, 2), dropped: 0 };
@@ -106,4 +117,55 @@ function textOf({ title, nodes = [], edges = [] }, { line, prefix, short }) {
     }
   }
   return out.join('\n');
+}
+
+// --- cycles ---
+
+const ONE = { files: 'file', boxes: 'box', folders: 'folder', cycles: 'cycle', imports: 'import' };
+const count = (n, unit) => `${n} ${n === 1 ? ONE[unit] : unit}`;
+
+const IMPORTS_SHOWN = 3;
+const BACK_SHOWN = 8;
+
+function emitCycles({ title, nodes = [], cycles }, { format, provenance, line }) {
+  const { unit, among, total, involved, shown } = cycles;
+  if (format === 'json') {
+    const names = nodes.length && { names: Object.fromEntries(nodes.map((n) => [n.id, n.label])) };
+    return { text: JSON.stringify({ provenance: provenance && { ...provenance, line }, title, unit, among, total, involved, ...names, cycles: shown }, null, 2), dropped: 0 };
+  }
+  const named = new Map(nodes.map((n) => [n.id, n.label]));
+  const prefix = sharedDir(shown.flatMap((c) => c.nodes).filter((n) => !named.has(n)));
+  const short = (id) => named.get(id) ?? id.slice(prefix.length);
+  const none = `no cycles among ${count(among, unit)}`;
+  if (format === 'mermaid') {
+    const { text, dropped } = renderCycles(shown, { none, labelOf: short });
+    return { text: line ? withComment(text, line) : text, dropped };
+  }
+  const out = line ? [`# ${line}`] : [];
+  if (!total) return { text: [...out, none].join('\n'), dropped: 0 };
+  out.push(`${count(total, 'cycles')} among ${count(among, unit)} (${count(involved, unit)} in them)`);
+  if (prefix) out.push(`paths under ${prefix}`);
+  out.push('');
+  shown.forEach((c, i) => out.push(...cycleLines(c, i + 1, unit, short)));
+  if (total > shown.length) out.push(`${count(total - shown.length, 'cycles').replace(' ', ' more ')}: --top ${total} lists them all`);
+  return { text: out.join('\n'), dropped: 0 };
+}
+
+function cycleLines({ nodes, candidates, cuts, left, rough }, at, unit, short) {
+  const cutting = left
+    ? `cut ${cuts.length} of ${candidates} candidates, ${count(left, unit)} still in a cycle after that`
+    : `cut ${cuts.length} and it is gone`;
+  const lines = [`${at}. ${count(nodes.length, unit)}: ${cutting}`];
+  if (rough) lines.push('   too large to try each candidate: these are the lightest');
+  for (const { from, to, n, back, imports } of cuts) {
+    lines.push(`   ${short(from)} -> ${short(to)}${unit === 'files' ? '' : `  (${count(n, 'imports')})`}`);
+    if (imports) {
+      const more = imports.length - IMPORTS_SHOWN;
+      lines.push(`     ${imports.slice(0, IMPORTS_SHOWN).map((d) => `${d.from} -> ${d.to}`).join(', ')}${more > 0 ? ` (+${more} more)` : ''}`);
+    }
+    const way = back.map(short);
+    const steps = way.length > BACK_SHOWN ? [...way.slice(0, 3), `… ${way.length - 5} more …`, ...way.slice(-2)] : way;
+    lines.push(`     back: ${steps.join(' -> ')}`);
+  }
+  return lines;
 }

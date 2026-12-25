@@ -142,6 +142,45 @@ export function renderFocus(focus, groupName, { title, maxFiles = 40, labelOf = 
   return { text: lines.join('\n'), dropped: focus.nodes.length - kept.length };
 }
 
+/**
+ * Cycles as a flowchart, a frame for each: only the loops that pass through an edge to cut, since
+ * a large cycle drawn whole cannot be read.
+ * @param {import('./cycles.mjs').Cycle[]} cycles
+ * @param {{none: string, labelOf?: (id: string) => string, maxNodes?: number}} opts none: what the
+ *   chart says when there is no cycle
+ * @returns {{text: string, dropped: number}} dropped: cycles left off for size
+ */
+export function renderCycles(cycles, { none, labelOf = (id) => id, maxNodes = 40 }) {
+  const lines = ['flowchart LR'];
+  if (!cycles.length) return { text: [...lines, `  none["${label(none)}"]`].join('\n'), dropped: 0 };
+  const arrows = [];
+  const marked = [];
+  let boxes = 0;
+  let drawn = 0;
+  for (const cycle of cycles) {
+    const ids = new Map();
+    const edges = new Map();
+    for (const { from, to, back } of cycle.cuts) {
+      const added = back.filter((n) => !ids.has(n)).length;
+      if (arrows.length + edges.size && boxes + ids.size + added > maxNodes) break;
+      for (const n of back) if (!ids.has(n)) ids.set(n, `c${drawn}_${ids.size}`);
+      back.slice(1).forEach((n, i) => { const key = `${back[i]}\0${n}`; if (!edges.has(key)) edges.set(key, false); });
+      edges.set(`${from}\0${to}`, true);
+    }
+    if (!edges.size) break;
+    lines.push(`  subgraph cyc${drawn}["${drawn + 1}"]`, ...[...ids].map(([n, id]) => `    ${id}["${label(labelOf(n))}"]`), '  end');
+    for (const [key, isCut] of edges) {
+      const [from, to] = key.split('\0');
+      if (isCut) marked.push(arrows.length);
+      arrows.push(`  ${ids.get(from)} ${isCut ? '-.->|cut|' : '-->'} ${ids.get(to)}`);
+    }
+    boxes += ids.size;
+    drawn++;
+  }
+  lines.push(...arrows, `  linkStyle ${marked.join(',')} ${CHANGED_ARROWS.gone.style}`);
+  return { text: lines.join('\n'), dropped: cycles.length - drawn };
+}
+
 const STATE_CLASSES = [
   'classDef breaks fill:#ffecee,stroke:#e72e3b,stroke-width:2.5px,color:#cd2834',
   'classDef mayBreak fill:#fff3e6,stroke:#e8730c,stroke-width:2.5px,color:#b85a06',
