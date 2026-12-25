@@ -8,13 +8,13 @@
       "name": "llm-wiki",
       "source": "./plugins/llm-wiki",
       "description": "조사한 내용을 Obsidian 볼트에 쌓아 두고 다음 작업에서 다시 찾습니다. 볼트 규칙은 볼트 루트의 SCHEMA.md가 정하고, 설치할 패키지가 없습니다.",
-      "version": "0.35.0"
+      "version": "0.35.1"
     },
     {
       "name": "long-run",
       "source": "./plugins/long-run",
       "description": "여러 세션에 걸치는 작업을 끝까지 밉니다. 목표를 bd 맵으로 세우고, 맵이 열린 채 멈추려는 세션을 되밀고, 사람의 답이 필요한 질문은 건너뛰지 못하게 막습니다. 컨텍스트가 차면 새 orca 탭으로 넘기고, 티켓이 여럿이면 승인받아 워커로 나눠 돌립니다.",
-      "version": "0.18.1"
+      "version": "0.19.0"
     },
     {
       "name": "memory-guard",
@@ -38,7 +38,7 @@
       "name": "code-map",
       "source": "./plugins/code-map",
       "description": "코드를 Mermaid 그림 한 장으로 보여 줍니다. 저장소 구조, 변경 범위, 영향 범위, 상태 흐름 가운데 질문에 맞는 그림 하나를 그립니다. 그림 속 연결선은 스크립트가 tree-sitter로 코드에서 직접 뽑고, Claude는 파일을 어떤 상자로 묶고 무엇이라 부를지만 정합니다. 상태 흐름은 XState v5 머신을 Java 없이 node로 끝까지 돌려 규칙을 어기는 가장 짧은 경로를 찾습니다.",
-      "version": "0.6.1"
+      "version": "0.6.2"
     }
   ]
 }

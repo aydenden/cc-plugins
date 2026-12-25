@@ -1,6 +1,6 @@
 {
   "name": "llm-wiki",
-  "version": "0.35.0",
+  "version": "0.35.1",
   "description": "조사한 내용을 Obsidian 볼트에 쌓아 두고 다음 작업에서 다시 찾습니다. 볼트 규칙은 볼트 루트의 SCHEMA.md가 정하고, 설치할 패키지가 없습니다.",
   "author": {
     "name": "aydenden"
