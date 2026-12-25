@@ -19,12 +19,14 @@ import { evict, openRepoCache, readJson, touch, writeAtomic } from './lib/cache.
 import { chartOf, compareExpect, DEFAULT_MAX_STATES, DEFAULT_PER_RULE, explore, pathTo, projectOnto, replay, replayReport, report, sequenceOf } from './lib/check.mjs';
 import { fromChannels } from './lib/channels.mjs';
 import { CHANGES_LISTED, ghChanges, gitChanges, summarize, worktreeFiles } from './lib/changes.mjs';
+import { compareDeps, DEPS_LISTED, summarizeDeps } from './lib/compare.mjs';
 import { emit, provenanceLine } from './lib/emit.mjs';
 import { blobOid, mergeFacts, planFacts } from './lib/fact-cache.mjs';
 import { extractInParallel, openPool, threadsFor } from './lib/fact-pool.mjs';
 import { extractFacts } from './lib/facts.mjs';
 import { DEFAULT_FOCUS_DEPTH, DEFAULT_TOP, fileFocus, hubs, pathBetween, symbolFocus, textSymbolFocus } from './lib/focus.mjs';
 import { buildGraph, isManifest, langOf, makeContext } from './lib/graph.mjs';
+import { parseBatch, parseTree, rangeEnds } from './lib/git-tree.mjs';
 import { LINK_KINDS } from './lib/link.mjs';
 import { fromMachine, loadXstate } from './lib/machine.mjs';
 import { openGrammars } from './lib/grammars.mjs';
@@ -83,12 +85,12 @@ const HELP = {
     ],
   },
   changes: {
-    does: 'record changed files for map --changes; prints counts by status and folder',
+    does: 'record changed files and the dependencies the change adds and drops, for map --changes; prints counts by status and folder',
     options: [
       ['--pr N', 'a GitHub pull request (needs gh)'],
       ['--range A..B', 'a git range on a local clone'],
       ['--working', 'the working tree against HEAD'],
-      ['--all', `list every file, not the first ${CHANGES_LISTED}`],
+      ['--all', `list every file, not the first ${CHANGES_LISTED}, and every dependency, not the first ${DEPS_LISTED} added and dropped`],
       ...GRAPH_SOURCE,
     ],
   },
@@ -258,9 +260,10 @@ function run(cmd, argv, cwd, { allowFail = false, input, env } = {}) {
 
 /**
  * Start a command and collect its output, so independent git calls can run at the same time.
- * @returns {Promise<{status: number|null, stdout: string, stderr: string}>}
+ * @param {{input?: string, raw?: boolean}} [opts] raw: give stdout as a Buffer, not text
+ * @returns {Promise<{status: number|null, stdout: string|Buffer, stderr: string}>}
  */
-function runAsync(cmd, argv, cwd) {
+function runAsync(cmd, argv, cwd, { input, raw = false } = {}) {
   return new Promise((resolve, reject) => {
     const p = spawn(cmd, argv, { cwd, windowsHide: true });
     const out = [];
@@ -268,7 +271,12 @@ function runAsync(cmd, argv, cwd) {
     p.stdout.on('data', (b) => out.push(b));
     p.stderr.on('data', (b) => err.push(b));
     p.on('error', (e) => reject(new Error(`${cmd} could not start: ${e.message}`)));
-    p.on('close', (status) => resolve({ status, stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8') }));
+    p.on('close', (status) => resolve({ status, stdout: raw ? Buffer.concat(out) : Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8') }));
+    if (input !== undefined) {
+      // a command that fails before reading its input breaks the pipe; its status and stderr say why
+      p.stdin.on('error', (e) => { if (e.code !== 'EPIPE' && e.code !== 'EOF') reject(e); });
+      p.stdin.end(input);
+    }
   });
 }
 
@@ -623,6 +631,7 @@ async function cmdChanges(args) {
   const { root, git, cache, graph } = await extract(args.repo ?? process.cwd(), envArg(args));
   let files;
   let source;
+  let ends;
   if (args.pr) {
     const n = intArg(args.pr, 'pr');
     if (!onPath('gh')) throw new UsageError('--pr needs the gh CLI; use --range BASE..HEAD on a local clone instead');
@@ -631,19 +640,23 @@ async function cmdChanges(args) {
     files = ghChanges(tsv);
     source = `PR #${n} (gh)`;
     if (files.length >= 3000) process.stderr.write('warning: GitHub returns at most 3000 files for a pull request; the list may be cut\n');
+    ends = prEnds(root, n);
   } else if (args.range) {
     if (!git) throw new UsageError('--range needs a git repository');
+    ends = rangeCommits(root, args.range);
     files = diffFiles(root, args.range);
     source = `git ${args.range}`;
   } else if (args.working) {
     if (!git) throw new UsageError('--working needs a git repository');
     files = workingChanges(root, cache);
+    ends = { base: commitOf(root, 'HEAD'), head: null };
     source = 'working tree vs HEAD';
   } else {
     throw new UsageError('changes needs --pr N, --range BASE..HEAD or --working');
   }
   const line = provenanceLine(provenanceOf(args, graph.stamp, graph.builtAt));
-  writeAtomic(path.join(cache.dir, 'changes.json'), JSON.stringify({ provenance: line, source, files }, null, 2));
+  const deps = ends.unavailable ? ends : await dependencyChanges(root, cache, graph, ends, files);
+  writeAtomic(path.join(cache.dir, 'changes.json'), JSON.stringify({ provenance: line, source, files, deps }));
   const shown = args.all ? files : files.slice(0, CHANGES_LISTED);
   return {
     provenance: line,
@@ -651,7 +664,136 @@ async function cmdChanges(args) {
     ...summarize(files),
     list: shown.map((f) => `${f.status} ${f.path} +${f.add} −${f.del}`),
     ...(shown.length < files.length ? { more: `${files.length - shown.length} more — pass --all to list every file` } : {}),
+    deps: ends.unavailable ? deps : { base: ends.base.slice(0, 7), head: ends.head?.slice(0, 7) ?? 'working tree', ...summarizeDeps(deps, { all: Boolean(args.all) }) },
   };
+}
+
+// --- the two ends of a change ---
+
+/**
+ * @typedef {{base: string, head: string|null}|{unavailable: string}} Ends the commits a change is
+ *   between, head null for the working tree; or why they cannot be compared and what to do
+ */
+
+const commitOf = (root, ref) => run('git', ['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`], root).trim();
+
+/** @returns {string|null} null when the two commits share no history this clone holds */
+function mergeBaseOf(root, a, b) {
+  const argv = ['merge-base', a, b];
+  const r = spawnSync('git', argv, { cwd: root, encoding: 'utf8', windowsHide: true });
+  if (r.error) throw new Error(`git could not start: ${r.error.message}`);
+  // 1 is git's answer "there is none"; anything else is a failure
+  return r.status === 1 ? null : succeeded('git', argv)(r).trim();
+}
+
+/** Why two commits have no merge base, and what to do when the clone is what lacks it. */
+function noMergeBase(root, a, b) {
+  const shallow = run('git', ['rev-parse', '--is-shallow-repository'], root).trim() === 'true';
+  return `${a} and ${b} have no common ancestor${shallow ? ' in this shallow clone — run `git fetch --unshallow`, then `changes` again' : ''}`;
+}
+
+/**
+ * The commits `git diff <range>` compares.
+ * @returns {Ends}
+ */
+function rangeCommits(root, range) {
+  const ends = rangeEnds(range);
+  if (!ends) return { unavailable: `--range ${range} names one commit, so there are no two ends to compare — use --range ${range}...HEAD` };
+  const [from, head] = [commitOf(root, ends.from), commitOf(root, ends.to)];
+  const base = ends.mergeBase ? mergeBaseOf(root, from, head) : from;
+  // without one the file list has no left end either
+  if (!base) throw new Error(noMergeBase(root, ends.from, ends.to));
+  return { base, head };
+}
+
+/**
+ * The commits a pull request is between. Nothing is fetched: a missing commit is named with the
+ * command that brings it.
+ * @returns {Ends}
+ */
+function prEnds(root, n) {
+  const [from, head] = run('gh', ['api', `repos/{owner}/{repo}/pulls/${n}`, '--jq', '[.base.sha, .head.sha] | @tsv'], root).trim().split('\t');
+  const here = (sha) => run('git', ['cat-file', '-e', `${sha}^{commit}`], root, { allowFail: true }) !== null;
+  if (!here(from) || !here(head)) {
+    const remotes = run('git', ['remote'], root).split('\n').filter(Boolean);
+    const remote = remotes.includes('origin') || !remotes.length ? 'origin' : remotes[0];
+    return { unavailable: `the commits of PR #${n} are not in this clone — run \`git fetch ${remote} ${from} ${head}\`, then \`changes\` again` };
+  }
+  const base = mergeBaseOf(root, from, head);
+  return base ? { base, head } : { unavailable: noMergeBase(root, from, head) };
+}
+
+/**
+ * Both ends' graphs and what differs between them, as changes.json keeps them: map needs the whole
+ * graphs, since only the groups and filters it is given decide which boxes an import joins.
+ * @param {object} graph the extracted working tree
+ * @param {{base: string, head: string|null}} ends
+ * @param {import('./lib/changes.mjs').Change[]} files
+ */
+async function dependencyChanges(root, cache, graph, ends, files) {
+  const { salt, env } = graph;
+  const cached = readJson(path.join(cache.dir, 'facts.json'));
+  const head = ends.head ? await commitGraph(root, ends.head, { cached, salt, env }) : { graph: workingGraph(root, graph, cached), cache: cached };
+  // the base differs from the head in few files, so the head's facts serve most of it
+  const base = await commitGraph(root, ends.base, { cached: head.cache, salt, env });
+  const renames = new Map(files.filter((f) => f.status === 'R').map((f) => [f.from, f.path]));
+  const kept = ({ files: paths, edges, externals, barrels }) => ({
+    files: paths, edges: edges.map(({ from, to, kind, via }) => ({ from, to, kind, ...(via && { via }) })), externals, barrels,
+  });
+  return {
+    base: { commit: ends.base, graph: kept(base.graph) },
+    head: { commit: ends.head, graph: kept(head.graph) },
+    ...compareDeps(base.graph, head.graph, renames),
+  };
+}
+
+const BLOBS_PER_CALL = 1000;
+
+/** Blobs by id, read from git's objects in the order asked. */
+async function readBlobs(root, oids) {
+  const argv = ['cat-file', '--batch'];
+  const blobs = [];
+  for (let i = 0; i < oids.length; i += BLOBS_PER_CALL) {
+    const input = oids.slice(i, i + BLOBS_PER_CALL).map((oid) => `${oid}\n`).join('');
+    blobs.push(...parseBatch(succeeded('git', argv)(await runAsync('git', argv, root, { input, raw: true }))));
+  }
+  return blobs;
+}
+
+/**
+ * The graph of a commit, read from git's objects, so nothing is checked out.
+ * @param {{cached: import('./lib/fact-cache.mjs').FactCache|null, salt: string, env: Record<string, string>}} opts
+ * @returns {Promise<{graph: object, cache: import('./lib/fact-cache.mjs').FactCache}>} cache: the
+ *   commit's facts, for reading the other end; it is not stored
+ */
+async function commitGraph(root, commit, { cached, salt, env }) {
+  const { files, oids } = parseTree(run('git', ['ls-tree', '-r', '-z', commit], root));
+  const keyed = files.filter((f) => oids.has(f) && langOf(f)).map((f) => ({ path: f, oid: oids.get(f) }));
+  const { reused, toParse } = planFacts(keyed, cached, salt);
+  const blobs = await readBlobs(root, toParse.map((f) => oids.get(f)));
+  const sources = toParse.map((f, i) => ({ path: f, bytes: blobs[i] })).filter((s) => s.bytes.length <= MAX_FILE_BYTES)
+    .map((s) => ({ path: s.path, text: s.bytes.toString('utf8') }));
+  const { facts: parsed } = await extractInParallel(sources, { forGraph: true });
+  const { cache, ...facts } = mergeFacts(keyed, reused, parsed, salt);
+  const manifests = files.filter((f) => oids.has(f) && isManifest(f));
+  const texts = await readBlobs(root, manifests.map((f) => oids.get(f)));
+  const ctx = makeContext(files, Object.fromEntries(manifests.map((f, i) => [f, texts[i].toString('utf8')])));
+  return { graph: buildGraph(facts, ctx, { env }), cache };
+}
+
+/**
+ * The working tree's graph as a commit of it would give. Extract reads through symbolic links and
+ * lists submodules as files; a commit holds a link's path but not its content, and no file for a
+ * submodule, so where the tree has either the graph is built again without them.
+ */
+function workingGraph(root, graph, cached) {
+  const stats = new Map(graph.allFiles.map((f) => [f, fs.lstatSync(path.join(root, f))]));
+  const regular = (f) => stats.get(f).isFile();
+  if (graph.allFiles.every(regular)) return graph;
+  const files = graph.allFiles.filter((f) => !stats.get(f).isDirectory());
+  const facts = graph.files.filter(regular).map((f) => cached.entries[f].fact);
+  const manifests = Object.fromEntries(files.filter((f) => regular(f) && isManifest(f)).map((f) => [f, fs.readFileSync(path.join(root, f), 'utf8')]));
+  return buildGraph({ facts, extractors: graph.extractors }, makeContext(files, manifests), { env: graph.env });
 }
 
 /** What `git diff` lists against a range or commit, renames paired. */
