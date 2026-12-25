@@ -61,11 +61,11 @@ export function openChildrenOf(rows) {
 }
 
 /**
- * 맵의 프론티어·열림·제목·잡힌 자식, 그리고 닫은 수를 셀 자식 행 전부.
+ * 맵의 프론티어·열림·제목·잡힌 자식, 그리고 닫힌 것까지 든 자식 행 전부.
  *
  * 셋을 동시에 부른다 — Stop 훅 예산(20초) 안에서 차례로 부르면 느린 bd 하나가 나머지를 시한 밖으로
  * 민다. 맵이 있는지는 `bd show` 가 가른다 — `bd list --parent` 는 없는 맵에도 빈 배열을 낸다.
- * 🚨 `--limit 0` 이 없으면 bd 가 50건에서 자른다 — 잘린 목록은 틀린 프론티어이고 틀린 닫은 수다.
+ * 🚨 `--limit 0` 이 없으면 bd 가 50건에서 자른다 — 잘린 목록은 틀린 프론티어다.
  *
  * @param {string} epic 맵 id
  * @param {(args: string[]) => Promise<unknown>} run bd 인자를 받아 JSON 을 돌려준다. 실패는 reject

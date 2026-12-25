@@ -95,7 +95,7 @@ test('bd 조회는 하나가 끝나기를 기다리지 않고 한꺼번에 뜬�
   await reading;
 });
 
-test('상태별 목록은 한 번 받아 가른다 — 닫힌 자식은 프론티어가 아니라 닫은 수의 재료다', async () => {
+test('상태별 목록은 한 번 받아 가른다 — 닫힌 자식은 프론티어에 들지 않고 자식 행에만 남는다', async () => {
   const runner = gatedRunner();
   const reading = readMap(EPIC, runner.run);
   await settleAll(runner);
@@ -120,7 +120,7 @@ test('조회 하나라도 실패하면 프론티어는 «모름» 이다 — 빈
   }
 });
 
-test('목록이 오면 맵 조회가 실패해도 닫은 수의 재료는 남는다', async () => {
+test('목록이 오면 맵 조회가 실패해도 자식 행은 남는다', async () => {
   const runner = gatedRunner((args) => (args[0] === 'show' ? new Error('bd timeout') : ROWS[args[0]]));
   const reading = readMap(EPIC, runner.run);
   await settleAll(runner);

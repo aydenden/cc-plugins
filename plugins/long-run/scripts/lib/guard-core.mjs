@@ -5,12 +5,11 @@
  * 간다» 라고 적어 두었어도, 티켓 하나를 닫은 자리에서 «다음으로 갈까요?» 로 멈추는 일이 반복됐다.
  * 그래서 Stop hook 이 그 자리를 막는다.
  *
- * ## 판정의 축은 넷이다
+ * ## 판정의 축은 다섯이다
  *
  * | 축 | 근거 |
  * |---|---|
  * | 이 세션이 미는 맵이 있는가 | 마커 파일(`claim` 이 쓴다). 없으면 가드는 아무것도 안 한다 |
- * | 이 세션이 몇 건을 닫았나 | 이 세션이 claim 한 시각(`countingSince`) 이후 `closed_at` 된 자식. **인계의 1차 축이다** |
  * | 컨텍스트가 얼마나 찼는가 | 세션이 잰 값(mod 가 CLI 에 실어 세션별로 남긴다), 없으면 트랜스크립트의 마지막 `usage` — 고르는 일은 `context-reading.mjs`. 못 재면 «계측 불가» |
  * | 프론티어에 지금 밀 수 있는 것이 있는가 | 열린 자식(`bd list --parent`)을 `bd ready` 와 `human` 라벨로 가른 것. 못 읽으면 «모름» |
  * | 맵이 닫혔는가 | `bd show <epic>` 의 status — 프론티어가 빈 것만으로는 선언을 지우지 않는다 |
@@ -23,8 +22,7 @@
  *
  * 🚨 **컨텍스트는 «못 잰» 칸을 따로 갖는다**(`measured`). 트랜스크립트를 못 읽으면 점유가 0 으로
  * 떨어지는데, 그것을 «여유» 로 말하면 세션이 그 문장을 «계속해도 된다» 로 읽는다 — 창의 76% 를
- * 쓰고도 열 티켓을 닫은 선례가 있다. 그래서 인계의 1차 축은 **닫은 티켓 수**다: bd 는 계측기가 죽어도
- * 답할 수 있고, 창이 20만이든 100만이든 «티켓 하나 = 세션의 40~50%» 라는 산수가 그대로 선다.
+ * 쓰고도 열 티켓을 닫은 선례가 있다. 못 쟀을 때는 인계를 지시하지 않고 «계측 불가» 라고만 말한다.
  *
  * 🚨 **되민 뒤 진전이 없을 때만 통과시킨다**(`stalledSincePush`). `stop_hook_active` 는 되민 뒤 도구를
  * 여러 번 쓰고 다시 멈출 때도 참이라(실측), 그 값만 보고 통과시키면 한 턴에 한 번밖에 못 민다 — 일을
@@ -42,41 +40,6 @@ export const HANDOFF_RATIO = 0.5;
  * 도는 중에 인계하게 된다. 도는 웨이브를 채울 때는 `HANDOFF_RATIO` 다.
  */
 export const WAVE_START_RATIO = 0.35;
-
-/**
- * 이 세션이 이만큼 닫았으면 넘긴다. 운영 규약 «티켓 하나 = 세션의 40~50%» 의 산수 그대로 — 둘이면 한 세션이다.
- * 계측기와 달리 이 축은 bd 가 답하므로 창 크기가 바뀌어도, 트랜스크립트를 못 읽어도 선다.
- */
-export const HANDOFF_CLOSED_TICKETS = 2;
-
-/**
- * 그 맵의 티켓 수 문턱. `claim --no-ticket-limit` 으로 선언한 맵(`ticketLimit: false`)은 `null` — 축이 없다.
- *
- * 코디네이터가 웨이브마다 워커의 티켓을 여러 건 닫는 맵에서는 «티켓 하나 = 세션의 40~50%» 산수가
- * 성립하지 않는다(코디네이터는 판정만 한다). 그 맵에서는 컨텍스트 축 하나만 남는다.
- *
- * @param {{ticketLimit?: boolean} | null} marker
- * @returns {number | null}
- */
-export function handoffClosedOf(marker) {
-  return marker?.ticketLimit === false ? null : HANDOFF_CLOSED_TICKETS;
-}
-
-/**
- * 새로 쓰는 마커의 티켓 수 축. 같은 맵의 마커가 축을 껐으면 물려받는다 — 인계받은 세션은 프롬프트의
- * `claim <맵>` 을 그대로 부르므로, 옵션을 다시 붙이라고 기대하면 2건 되밂이 조용히 살아난다.
- * 다시 켤 때만 `--ticket-limit` 을 준다.
- *
- * @param {{epic?: string, ticketLimit?: boolean} | null} existing 지금 이 worktree 의 마커
- * @param {string} epic claim 하는 맵
- * @param {string[]} flags claim 뒤의 인자
- * @returns {boolean} 축이 켜져 있으면 `true`
- */
-export function ticketLimitOf(existing, epic, flags) {
-  if (flags.includes('--ticket-limit')) return true;
-  if (flags.includes('--no-ticket-limit')) return false;
-  return !(existing?.epic === epic && existing.ticketLimit === false);
-}
 
 /** 인계를 지시할 때 부를 스킬. 문구를 여기 한 곳에 둬서 스킬 이름이 바뀔 때 갈라지지 않게 한다. */
 export const HANDOFF_SKILL = '/long-run:session-handoff';
@@ -111,17 +74,15 @@ const EXTERNAL_WRITES = '이슈 트래커·문서·push·외부 시스템';
  * 「묻지 않는다」로 되밀면 되돌리기 비싼 선택을 에이전트가 혼자 확정한다. 그래서 질문은 티켓으로
  * 주차하고, 무엇이 그 답을 기다리는지는 문장이 아니라 `bd dep` 으로 적는다 — 가드가 읽을 수 있는
  * 것은 데이터뿐이다. 갈림길과 국소 선택을 가르는 기준은 헌장이 소유한다.
- *
- * `handoffClosed` 가 `null` 인 맵(`handoffClosedOf`)은 인계 자리를 컨텍스트로만 말한다 — 헌장이 대조하는 것은 기본 문구다.
  */
-export const STOP_PLACE_LIST = (pct, handoffClosed = HANDOFF_CLOSED_TICKETS) => [
+export const STOP_PLACE_LIST = (pct) => [
   `맵을 닫았다`,
-  `${handoffClosed == null ? '' : `이 세션이 티켓 ${handoffClosed}건을 닫았다 또는 `}컨텍스트 ${pct} 초과(그때는 \`${HANDOFF_SKILL}\`)`,
+  `컨텍스트 ${pct} 초과(그때는 \`${HANDOFF_SKILL}\`)`,
   `승인이 필요한 바깥 쓰기(${EXTERNAL_WRITES}) — 묻기 전에 \`frontier-guard.mjs wait "<요지>"\``,
   `주차한 질문에 막혀 밀 수 있는 티켓이 없을 때`,
 ];
 
-const STOP_PLACES = (pct, handoffClosed) => `${STOP_PLACE_LIST(pct, handoffClosed).join(' · ')}. ${PARKING_RULE}`;
+const STOP_PLACES = (pct) => `${STOP_PLACE_LIST(pct).join(' · ')}. ${PARKING_RULE}`;
 
 /** 갈림길에서 하는 일. 헌장의 같은 문단과 낱말까지 맞춘다. */
 export const PARKING_RULE =
@@ -262,17 +223,12 @@ export const waitingDigest = (frontier) => [...frontier.questions, ...frontier.b
  * | `claimHash: null` | 다른 worktree 로 옮겨져 새 claim 을 기다린다 — 아무도 주인이 아니다 |
  * | 둘 다 없음 | 토큰 이전의 마커다. 처음 멈추는 세션이 주인이 된다 — 진행 중인 맵을 끊지 않으려는 것이다 |
  *
- * 🚨 **기준 시각은 이 세션이 claim 한 시각이다**(`countingSince`). 증명된 claim 의 `claimedAt` 은 그
- * claim 이 쓴 값이라 이 세션의 것이다 — 첫 Stop 의 시각으로 세면 인계받은 세션이 첫 턴에 닫은 티켓이
- * 통째로 빠진다. 앞 세션의 시각(옮겨진 마커·토큰 이전의 마커)으로는 세지 않는다 — 새 세션이 앞 세션의
- * 몫까지 떠안는다.
- *
  * @param {{epic: string, session?: {id: string, since?: string}, claimHash?: string | null} | null} marker
  * @param {string | undefined} sessionId 훅 입력의 세션 id
  * @param {string} now 지금(ISO)
  * @param {(claimHash: string) => boolean} proves 이 세션이 그 claim 을 했는가. 주인이 빌 때만 부른다 —
  *   트랜스크립트를 통째로 읽는 일이라 턴마다 하지 않는다
- * @returns {{owner: boolean, since: string | null, changed: boolean}}
+ * @returns {{owner: boolean, since: string | null, changed: boolean}} `since` 는 주인으로 적힌 시각이다
  */
 export function ownership(marker, sessionId, now, proves) {
   const none = { owner: false, since: null, changed: false };
@@ -281,37 +237,7 @@ export function ownership(marker, sessionId, now, proves) {
     return marker.session.id === sessionId ? { owner: true, since: marker.session.since ?? null, changed: false } : none;
   }
   if (!('claimHash' in marker)) return { owner: true, since: now, changed: true };
-  return marker.claimHash && proves(marker.claimHash) ? { owner: true, since: countingSince(marker) ?? now, changed: true } : none;
-}
-
-/**
- * 닫은 티켓을 세는 기준 시각. 주인이 적혔으면 그 시각이고, 아직이면 이 마커를 쓴 claim 의 시각이다
- * — 주인은 첫 Stop 에서야 적히므로 그 전에 `status` 가 세지 못하던 자리다(`ownership` 의 🚨).
- * 옮겨진 마커(`claimHash: null`)와 토큰 이전의 마커는 `claimedAt` 이 앞 세션의 것이라 `null` 이다.
- *
- * @param {{session?: {since?: string}, claimHash?: string | null, claimedAt?: string} | null} marker
- * @returns {string | null}
- */
-export function countingSince(marker) {
-  if (marker?.session?.since) return marker.session.since;
-  if (!marker?.claimHash || Number.isNaN(Date.parse(marker.claimedAt))) return null;
-  return marker.claimedAt;
-}
-
-/**
- * 기준 시각 이후 닫힌 자식의 수. 셀 수 없으면 `null`(모름) — 0 으로 떨어뜨리면 「안 닫았다」가 돼
- * 되미는 축이 조용히 사라진다.
- *
- * @param {{status?: string, closed_at?: string}[] | null} rows 맵의 자식 행(`readMap` 의 `children`). 닫힌 것만 센다
- * @param {string | null} since 세는 기준 시각(ISO, `countingSince`)
- * @returns {number | null}
- */
-export function countClosedSince(rows, since) {
-  if (!Array.isArray(rows) || !since) return null;
-  // bd 의 closed_at 은 초 단위라 기준도 초로 내린다 — 같은 초 안에 닫은 티켓이 빠지지 않게.
-  const from = Math.floor(Date.parse(since) / 1000) * 1000;
-  if (Number.isNaN(from)) return null;
-  return rows.filter((r) => r?.status === 'closed' && Date.parse(r.closed_at) >= from).length;
+  return marker.claimHash && proves(marker.claimHash) ? { owner: true, since: now, changed: true } : none;
 }
 
 // --- 웨이브 ---
@@ -637,14 +563,12 @@ function fillHint(running, queue) {
  *   isStopEvent?: boolean,
  *   owner?: boolean,
  *   measured?: boolean,
- *   closedSinceSession?: number | null,
  *   handoffRatio?: number,
- *   handoffClosed?: number | null,
  *   background?: string[],
  *   toolUses?: number | null,
- * }} input `background` 는 돌고 있는 백그라운드 호출(`pendingBackground`), `toolUses` 는 트랜스크립트의 도구 호출 수다. `handoffClosed` 가 `null` 이면 티켓 수 축이 없는 맵이다(`handoffClosedOf`). `frontier` 가 null 이면 «모름» 이다 — bd 를 못 읽었다는 뜻이지 비었다는 뜻이 아니다.
+ * }} input `background` 는 돌고 있는 백그라운드 호출(`pendingBackground`), `toolUses` 는 트랜스크립트의 도구 호출 수다. `frontier` 가 null 이면 «모름» 이다 — bd 를 못 읽었다는 뜻이지 비었다는 뜻이 아니다.
  *   `owner` 를 주지 않으면 주인 자리에서 본 판정이다. `measured` 가 거짓이면 `contextTokens` 는
- *   «못 쟀다» 는 뜻이지 «비었다» 가 아니다. `closedSinceSession` 의 `null` 도 «모름» 이라 문턱을 넘은 것으로 읽지 않는다.
+ *   «못 쟀다» 는 뜻이지 «비었다» 가 아니다.
  * @returns {{block: boolean, reason?: string, clear?: boolean, ratio: number, waveConsidered?: string[]}} `waveConsidered` 는 병렬로 나눌지 보라고 한 묶음이다 — 마커에 남겨 다시 묻지 않는다
  */
 export function decide({
@@ -657,9 +581,7 @@ export function decide({
   isStopEvent = true,
   owner = true,
   measured = false,
-  closedSinceSession = null,
   handoffRatio = HANDOFF_RATIO,
-  handoffClosed = HANDOFF_CLOSED_TICKETS,
   background = [],
   toolUses = null,
 }) {
@@ -685,17 +607,13 @@ export function decide({
   // 웨이브는 마커가 말하므로 bd 를 못 읽어도 선다 — 워커가 도는 동안 코디네이터가 떠나면 보고를 받을 이가 없다.
   const inFlight = pendingWave(marker);
   const queued = queuedOf(marker);
-  // 코디네이터는 판정만 하므로 닫은 수가 컨텍스트를 말해 주지 않는다. 컨텍스트를 못 쟀을 때만 그 수로 물러선다.
-  const closedLimit = (inFlight.length || queued.length) && measured ? null : handoffClosed;
-  const closedDue = closedLimit != null && closedSinceSession != null && closedSinceSession >= closedLimit;
   if (inFlight.length) {
-    const due = contextDue({ measured, contextTokens, contextLimit }, handoffRatio);
-    if (!due && !closedDue) return { block: true, ratio, reason: waveReason(marker.epic, marker.wave, inFlight, marker.waveQueue) };
+    if (!contextDue({ measured, contextTokens, contextLimit }, handoffRatio)) return { block: true, ratio, reason: waveReason(marker.epic, marker.wave, inFlight, marker.waveQueue) };
     return {
       block: true,
       ratio,
       reason:
-        `${due ? `컨텍스트 ${pct} 다` : `컨텍스트를 못 쟀고 이 세션이 ${closedSinceSession}건을 닫았다`}. ${marker.epic} 의 웨이브(${marker.wave.runId})에 워커 ${inFlight.length}건이 돌고 대기열에 ${queued.length}건이 남았다. ` +
+        `컨텍스트 ${pct} 다. ${marker.epic} 의 웨이브(${marker.wave.runId})에 워커 ${inFlight.length}건이 돌고 대기열에 ${queued.length}건이 남았다. ` +
         `새 워커를 띄우지 않고 **도는 웨이브를 정산하지 않고 그대로 ${HANDOFF_SKILL} 로 넘긴다**(\`--bd ${marker.epic}\`) — 워커와 대기열은 새 세션이 이어받는다. ` +
         `이미 병합한 티켓이 안 닫혔으면 그것만 닫고 넘긴다. 🚨 마커는 지우지 않는다. 사용자에게 넘길지 묻지 않는다 — 그것이 규약이다.`,
     };
@@ -761,10 +679,6 @@ export function decide({
       `사용자에게 넘길지 묻지 않는다 — 그것이 규약이다.`,
   });
 
-  // 🚨 1차 축이다 — 계측기가 죽어도 서고, 창 크기가 바뀌어도 뜻이 안 변한다(머리말).
-  if (closedDue) {
-    return handoff(`이 세션이 ${closedSinceSession}건을 닫았다(문턱 ${handoffClosed}건 — 티켓 하나가 세션의 40~50% 다).`);
-  }
   if (contextDue({ measured, contextTokens, contextLimit }, handoffRatio)) {
     return handoff(`컨텍스트 ${pct} 다(${contextTokens.toLocaleString()} / ${contextLimit.toLocaleString()}).`);
   }
@@ -815,16 +729,7 @@ export function decide({
   // 못 잰 컨텍스트를 «여유» 로 말하지 않는다 — 그 문장이 세션에게 «계속해도 된다» 로 읽힌 자리다.
   const gauge = measured
     ? `컨텍스트는 ${pct} 라 아직 넘길 자리가 아니다`
-    : `🚨 컨텍스트는 **계측 불가**다(잰 값이 없다) — 그 값으로 판정하지 않는다`;
-  // 끈 맵에서 계측까지 죽으면 남은 축이 없다 — 0% 를 여유로 읽지 않도록 헌장의 대체 규칙을 가리킨다.
-  const counted =
-    handoffClosed == null
-      ? measured
-        ? `이 맵은 티켓 수 축을 껐다(닫은 ${closedSinceSession ?? '?'}건) — 컨텍스트만 본다`
-        : `그리고 이 맵은 티켓 수 축을 껐다 — 남은 축이 없으니 헌장의 대체 규칙(인계 시점)으로 스스로 판정한다`
-      : closedSinceSession == null
-        ? `그리고 닫은 티켓 수도 모른다(bd 가 답을 못 했다) — 이 세션이 claim 뒤 닫은 수를 스스로 세어 판정한다`
-        : `잣대는 이 세션이 닫은 티켓 수다: 지금 ${closedSinceSession}/${handoffClosed}건`;
+    : `🚨 컨텍스트는 **계측 불가**다(잰 값이 없다) — 여유가 있다는 뜻이 아니다. \`frontier-guard.mjs status\` 로 다시 잰다`;
   const waitingParts = [questions.length && `질문 ${questions.length}건`, blocked.length && `막힌 티켓 ${blocked.length}건`].filter(Boolean);
   const parked = waitingParts.length
     ? `${waitingParts.join('·')}은 답을 기다리므로 건드리지 않는다${marker.delegation && questions.length ? ` — 위임 중이므로 헌장으로 판정되는 질문은 \`delegate-answer\` 로 답한다` : ''}. `
@@ -835,8 +740,8 @@ export function decide({
     reason:
       `${marker.epic} 의 프론티어가 ${pushable.length}건 남았다(${pushable.join(', ')}). ${parked}` +
       `**곧장 다음 티켓을 \`${claimCommand('<id>', assigneeOf(marker.worktree))}\` 하고 이어간다 — «다음으로 갈까요?» 라고 묻지 않는다.** ` +
-      `${gauge}. ${counted}. 멈춰도 되는 자리는 넷뿐이다: ` +
-      `${STOP_PLACES(`${Math.round(handoffRatio * 100)}%`, handoffClosed)}. ` +
+      `${gauge}. 멈춰도 되는 자리는 넷뿐이다: ` +
+      `${STOP_PLACES(`${Math.round(handoffRatio * 100)}%`)}. ` +
       `그 넷이 아니면 보고는 작업 사이가 아니라 세션 끝에 한 번 한다.`,
   };
 }

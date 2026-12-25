@@ -32,7 +32,7 @@ description: "여러 세션에 걸쳐야 끝나는 목표 하나를 실행 맵(b
 | **맵 계획** — 맵이 아직 없다. 또는 닫힌 `/wayfinder` 맵을 물려받는다 | `plan.md` → 아래 «선언한다» |
 | **이어받기** — 맵이 있고 새 세션이 이어받았다 | 아래 «선언한다» 부터 |
 | **웨이브** — 서로 다른 파일을 건드리는 티켓이 둘 이상이다. 또는 도는 웨이브를 이어받았다 | `wave.md` |
-| **인계** — 이 세션이 티켓 2건을 닫았거나 컨텍스트가 50% 를 넘었다. 또는 가드가 인계를 지시했다 | `handoff.md` |
+| **인계** — 컨텍스트가 50% 를 넘었다. 또는 가드가 인계를 지시했다 | `handoff.md` |
 | 사람이 주차한 질문에 답했거나, 묻지 말고 진행하라고 맡겼다 | `question.md` |
 | 프론티어가 비어 가드가 닫기 전 검증을 지시했다 | `close.md` |
 | `status` 가 이상하거나, 가드가 안 되밀거나, `claim` 이 거부된다 | `troubleshooting.md` |
@@ -66,10 +66,6 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/frontier-guard.mjs" claim {맵id}
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/scripts/frontier-guard.mjs" status
 ```
-
-**웨이브를 매번 돌려 한 세션이 티켓을 여러 건 닫는 맵**은 `claim {맵id} --no-ticket-limit` 으로 선언한다. 코디네이터는 판정만 하므로
-「티켓 하나 = 세션의 40~50%」 산수가 성립하지 않는다. 티켓 수 축이 꺼지고 컨텍스트 축만 남는다. 같은 맵을 다시 `claim` 하면
-물려받고, `--ticket-limit` 으로만 다시 켠다. 🚨 계측까지 죽으면 남은 축이 없다 — 헌장에 대체 인계 규칙(예: 웨이브 N개마다)을 적어 둔다.
 
 ## 민다
 
@@ -125,7 +121,7 @@ bd create -t task --parent {맵id} --deps discovered-from:{현재id} --title "{�
 
 ## 넘기고, 끝낸다
 
-**이 세션이 티켓 2건을 닫았거나 컨텍스트 50% 를 넘기면** 가드가 인계를 지시한다. `handoff.md` 를 읽고 `long-run:session-handoff` 로 넘긴다.
+**컨텍스트가 50% 를 넘으면** 가드가 인계를 지시한다. `handoff.md` 를 읽고 `long-run:session-handoff` 로 넘긴다.
 넘길지 사용자에게 묻지 않는다 — 규약이다.
 
 **프론티어가 비면** `close.md` 를 읽고 따른다. 완료 조건은 새 컨텍스트의 서브에이전트 하나가 돌려 판정한다. 일한 세션이 자기 일을

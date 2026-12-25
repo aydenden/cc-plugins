@@ -9,7 +9,7 @@
  * `node:` import 를 두지 않는다. 이 파일은 hooks module 이 import 하므로 mod 의 실행 환경에서 돌아야 한다.
  */
 
-import { HANDOFF_RATIO, HANDOFF_SKILL, handoffClosedOf, pendingWave, waveStateOf } from './guard-core.mjs';
+import { HANDOFF_RATIO, HANDOFF_SKILL, pendingWave, waveStateOf } from './guard-core.mjs';
 
 /**
  * `frontier-guard.mjs status` 의 stdout 을 읽는다. 못 읽으면 null(«모름»)이고, 가드는 모를 때 통과시킨다.
@@ -75,7 +75,7 @@ function heading(status, withTicket) {
  * 상태줄 한 줄. 선언하지 않은 세션이면 undefined(상태줄을 지운다).
  *
  * 열린 티켓은 밀기·막힘·질문으로 빠짐없이 갈리므로 셋을 늘 그린다 — 멈춘 이유가 막힘인지 질문인지가
- * 한 줄에서 보여야 한다. 문턱이 있는 값(닫음·컨텍스트)은 `값/문턱` 으로 그린다.
+ * 한 줄에서 보여야 한다. 문턱이 있는 값(컨텍스트)은 `값/문턱` 으로 그린다.
  *
  * @param {ReturnType<typeof parseStatus>} status
  * @param {{context?: {tokens?: number, window: number, percent?: number}} | null} usage
@@ -97,17 +97,9 @@ export function statusLine(status, usage) {
   if (status.frontier?.unscoped?.length) parts.push(`범위 없는 질문 ${status.frontier.unscoped.length} — 맵 정지`);
   // 위임 중이라는 사실과 에이전트가 대신 고른 수를 늘 보인다 — 사람이 돌아와 무엇을 볼지 아는 자리다.
   if (status.marker.delegation) parts.push(`위임 답변 ${status.delegated ?? '?'}`);
-  const closed = status.closedSinceSession;
-  const limit = handoffClosedOf(status.marker);
-  // 축을 끈 맵은 문턱 없이 센 값만 그린다 — 없는 문턱을 그리면 «인계할 때» 가 거짓으로 뜬다.
-  const threshold = limit == null ? '' : `/${limit}`;
-  // 주인인데 못 셌으면 세션이 스스로 세야 한다 — 칸을 지우면 그 사실이 안 보인다.
-  if (typeof closed === 'number') parts.push(`닫음 ${closed}${threshold}`);
-  else if (status.owner === true && limit != null) parts.push(`닫음 ?${threshold}`);
   const percent = usage?.context?.percent;
   parts.push(`컨텍스트 ${typeof percent === 'number' ? `${percent}%` : '?'}/${HANDOFF_RATIO * 100}%`);
-  const due = (limit != null && typeof closed === 'number' && closed >= limit) || (typeof percent === 'number' && percent >= HANDOFF_RATIO * 100);
-  if (due) parts.push('인계할 때');
+  if (typeof percent === 'number' && percent >= HANDOFF_RATIO * 100) parts.push('인계할 때');
   return parts.join(' · ');
 }
 

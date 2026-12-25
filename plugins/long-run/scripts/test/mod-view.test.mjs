@@ -166,34 +166,17 @@ test('열린 티켓을 밀기·막힘·질문으로 나눠 그린다', () => {
   assert.equal(statusLine(parked, usageAt(420_000)), '🧭 [결제 모듈 이전] · 밀기 1 · 막힘 1 · 질문 1 · 컨텍스트 42%/50%');
 });
 
-// --- 잡은 티켓과 닫은 수 ---
+// --- 잡은 티켓과 인계 문턱 ---
 
-test('잡은 티켓과 이 세션이 닫은 수를 함께 그린다', () => {
-  const status = { ...claimed, owner: true, claimed: [{ id: 'map-abcd.9', title: '파서 작성' }], closedSinceSession: 1 };
-  assert.equal(statusLine(status, usageAt(420_000)), '🧭 [결제 모듈 이전][파서 작성] · 밀기 2 · 막힘 0 · 질문 0 · 닫음 1/2 · 컨텍스트 42%/50%');
+test('잡은 티켓을 맵 제목 뒤에 그린다', () => {
+  const status = { ...claimed, owner: true, claimed: [{ id: 'map-abcd.9', title: '파서 작성' }] };
+  assert.equal(statusLine(status, usageAt(420_000)), '🧭 [결제 모듈 이전][파서 작성] · 밀기 2 · 막힘 0 · 질문 0 · 컨텍스트 42%/50%');
 });
 
-// 인계의 1차 축은 닫은 수다 — 컨텍스트가 여유로 보여도 문턱을 넘었으면 그 사실을 붙인다.
-test('닫은 수가 문턱에 닿으면 컨텍스트가 여유여도 인계할 때다', () => {
-  const status = { ...claimed, owner: true, closedSinceSession: 2 };
-  assert.equal(statusLine(status, usageAt(100_000)), '🧭 [결제 모듈 이전] · 밀기 2 · 막힘 0 · 질문 0 · 닫음 2/2 · 컨텍스트 10%/50% · 인계할 때');
-});
-
-// 주인인데 bd 가 닫은 수를 못 셌으면 세션이 스스로 세야 한다 — 칸을 지우면 그 사실이 안 보인다.
-test('주인인데 닫은 수를 모르면 모른다고 그린다', () => {
+test('컨텍스트가 문턱에 닿으면 인계할 때다', () => {
   assert.equal(
-    statusLine({ ...claimed, owner: true, closedSinceSession: null }, usageAt(100_000)),
-    '🧭 [결제 모듈 이전] · 밀기 2 · 막힘 0 · 질문 0 · 닫음 ?/2 · 컨텍스트 10%/50%'
-  );
-});
-
-// 코디네이터 맵은 티켓 수 축을 껐다 — 문턱이 없는 값에 문턱을 그리면 «인계할 때» 가 거짓으로 뜬다.
-const coordinator = { ...claimed, marker: { epic: 'map-abcd', ticketLimit: false }, owner: true };
-
-test('티켓 수 축을 끈 맵은 닫은 수만 그리고 그 수로 인계할 때를 붙이지 않는다', () => {
-  assert.equal(
-    statusLine({ ...coordinator, closedSinceSession: 5 }, usageAt(100_000)),
-    '🧭 [결제 모듈 이전] · 밀기 2 · 막힘 0 · 질문 0 · 닫음 5 · 컨텍스트 10%/50%'
+    statusLine({ ...claimed, owner: true }, usageAt(500_000)),
+    '🧭 [결제 모듈 이전] · 밀기 2 · 막힘 0 · 질문 0 · 컨텍스트 50%/50% · 인계할 때'
   );
 });
 

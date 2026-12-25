@@ -2,10 +2,7 @@
 /**
  * 프론티어 가드 — 진입점. 실측(파일·프로세스·stdin)만 여기 있고 판정은 `lib/guard-core.mjs` 가 한다.
  *
- *   node frontier-guard.mjs claim <epic> [--no-ticket-limit|--ticket-limit]
- *                                                           이 세션이 그 맵을 민다고 선언(주인이 된다). `--no-ticket-limit`
- *                                                           은 닫은 티켓 수로 인계를 되밀지 않는다(코디네이터 맵) —
- *                                                           같은 맵을 다시 claim 하면 물려받고, `--ticket-limit` 으로만 다시 켠다
+ *   node frontier-guard.mjs claim <epic>                    이 세션이 그 맵을 민다고 선언(주인이 된다)
  *   node frontier-guard.mjs wave-begin <runId> <티켓>=<dispatch>[=<worktreeId>]...
  *                                                           워커에게 넘긴 티켓을 적는다(정산 전까지 기다리라고 되민다).
  *                                                           같은 Run 이면 도는 웨이브에 더하고 대기열에서 뺀다
@@ -71,14 +68,11 @@ import {
   awaitMarker,
   beginWave,
   clearAwaiting,
-  countClosedSince,
-  countingSince,
   countToolUses,
   decide,
   DELEGATED_LABEL,
   delegationCarriedBy,
   HANDOFF_RATIO,
-  handoffClosedOf,
   isDelegatedToMod,
   isWaiting,
   ownership,
@@ -93,7 +87,6 @@ import {
   settleWave,
   setWaveQueue,
   stalledSincePush,
-  ticketLimitOf,
   waveCarriedBy,
   waveStateOf,
   withAskHint,
@@ -247,8 +240,8 @@ async function judgeStop(input, reading) {
   const found = locateOwned(cwd, input.session_id, input.transcript_path);
   if (!found) return { block: false };
   recordReading(input.session_id, reading);
-  const { path, since } = found;
-  const { children, ...read } = await readMap(found.marker.epic, bdRunner(mapCwdOf(found.marker, cwd)));
+  const { path } = found;
+  const read = await readMap(found.marker.epic, bdRunner(mapCwdOf(found.marker, cwd)));
   // bd 를 읽는 동안(최대 시한까지) 사람이 일시정지할 수 있다 — 조회 전 마커로 판정하고 다시 쓰면 그 전환이 사라진다.
   const marker = readJson(path) ?? found.marker;
   const transcript = readText(input.transcript_path);
@@ -258,8 +251,6 @@ async function judgeStop(input, reading) {
     decide({
       marker,
       ...measure(input.transcript_path, input.session_id),
-      closedSinceSession: countClosedSince(children, since),
-      handoffClosed: handoffClosedOf(marker),
       background,
       toolUses,
       ...read,
@@ -477,20 +468,17 @@ if (command === 'claim') {
   // 트랜스크립트에 남아 다음 Stop 에서 이 세션이 주인이 된다(`ownership`).
   const token = newClaimToken();
   const existing = readJson(MARKER);
-  const ticketLimit = ticketLimitOf(existing, argument, process.argv.slice(4));
   writeMarker(MARKER, {
     epic: argument,
     worktree: repoRootOf(),
     claimedAt: new Date().toISOString(),
     claimHash: claimHashOf(token),
-    ...(ticketLimit ? {} : { ticketLimit: false }),
     ...waveCarriedBy(existing, argument),
     ...delegationCarriedBy(existing, argument),
   });
   console.log(`[frontier-guard] ${argument} 를 미는 세션으로 선언했다. 맵이 닫힐 때까지 이 세션의 멈춤만 막는다 — 같은 worktree 의 다른 세션은 판정되지 않는다.`);
   const assignee = assigneeOf(repoRootOf());
   console.log(`[frontier-guard] 티켓 담당자는 이 worktree 이름(${assignee})이다 — 잡기 ${claimCommand('<id>', assignee)} / 닫기 ${closeCommand('<id>', assignee)}`);
-  if (!ticketLimit) console.log('[frontier-guard] 이 맵은 닫은 티켓 수로 인계를 되밀지 않는다 — 컨텍스트 축만 본다.');
   if (shape.gaps === null) console.log(`[frontier-guard] bd ${shape.version ?? '(버전 모름)'} 의 schema 를 못 읽어 출력 꼴을 미리 대조하지 못했다(bd schema 는 1.3.0~). 읽을 때마다 행 단위로 본다.`);
   console.log(`[frontier-guard] 마커: ${MARKER}`);
   console.log(claimTokenLine(token));
@@ -699,7 +687,8 @@ if (command === 'claim') {
   const moved = sessionId ? locateOwned(process.cwd(), sessionId, transcript) : null;
   const markerPath = moved?.path ?? MARKER;
   const marker = moved?.marker ?? readJson(MARKER);
-  const { children, ...read } = marker?.epic ? await readMap(marker.epic, bdRunner(mapCwdOf(marker, process.cwd()))) : UNREAD_MAP;
+  // 자식 행은 출력하지 않는다 — 큰 맵에서 status 가 티켓 본문으로 덮인다.
+  const { children: _rows, ...read } = marker?.epic ? await readMap(marker.epic, bdRunner(mapCwdOf(marker, process.cwd()))) : UNREAD_MAP;
   if (marker?.epic) recordReading(sessionId, reading);
   // 잴 근거가 없으면 «안 쟀다» 다 — 0 을 여유로 읽히게 두지 않는다.
   const measured = measure(transcript, sessionId);
@@ -709,23 +698,19 @@ if (command === 'claim') {
     const own = ownership(marker, sessionId, new Date().toISOString(), (hash) => provesClaim(readText(transcript), hash));
     owner = own.owner ? true : marker?.session?.id ? false : null;
   }
-  const closedSinceSession = countClosedSince(children, countingSince(marker));
-  const handoffClosed = handoffClosedOf(marker);
   const verdict = decide({
     marker,
     ...measured,
     ...read,
     owner: owner !== false && owner !== null,
-    closedSinceSession,
-    handoffClosed,
     stalled: false,
   });
-  const handoff = { closedTickets: handoffClosed, ratio: HANDOFF_RATIO };
+  const handoff = { ratio: HANDOFF_RATIO };
   // `frontier` 가 null 일 때 bd 를 못 읽은 것인지, 읽었지만 꼴이 다른 것인지 여기서 가른다.
   const { schema, ...bdShape } = await bdShapeOf(mapCwdOf(marker ?? {}, process.cwd()));
   if (bdShape.gaps?.length) bdShape.message = shapeMessage({ ...bdShape, schema });
   console.log(
-    JSON.stringify({ markerPath, worktree: marker?.worktree ?? repoRootOf(), marker, owner, ...read, ...measured, closedSinceSession, handoff, bdShape, verdict }, null, 2)
+    JSON.stringify({ markerPath, worktree: marker?.worktree ?? repoRootOf(), marker, owner, ...read, ...measured, handoff, bdShape, verdict }, null, 2)
   );
 } else if (command === '--hook') {
   try {
@@ -786,6 +771,6 @@ if (command === 'claim') {
   }
   process.exit(0);
 } else {
-  console.error('usage: node frontier-guard.mjs <claim <epic> [--no-ticket-limit|--ticket-limit]|wave-begin <runId> <티켓>=<dispatch>[=<worktreeId>]...|wave-queue <JSON>|wave-settle <티켓>|context|answer <질문> --quote <원문>|delegate --quote <원문>|delegate --off|delegate-answer <질문> --choice <고른 것> --cite <헌장 원문> --why <이유>|delegation-report [맵]|hand-over|wait <요지>|pause|resume|clear|times [맵]|epic|wave|move <경로>|status [--session <id>] [트랜스크립트]|judge|--hook|--gate|--receipt|--refresh>');
+  console.error('usage: node frontier-guard.mjs <claim <epic>|wave-begin <runId> <티켓>=<dispatch>[=<worktreeId>]...|wave-queue <JSON>|wave-settle <티켓>|context|answer <질문> --quote <원문>|delegate --quote <원문>|delegate --off|delegate-answer <질문> --choice <고른 것> --cite <헌장 원문> --why <이유>|delegation-report [맵]|hand-over|wait <요지>|pause|resume|clear|times [맵]|epic|wave|move <경로>|status [--session <id>] [트랜스크립트]|judge|--hook|--gate|--receipt|--refresh>');
   process.exit(1);
 }

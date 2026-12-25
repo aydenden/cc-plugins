@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  HANDOFF_CLOSED_TICKETS,
   HANDOFF_RATIO,
   BACKGROUND_QUIET_TOOLS,
   MOD_FLAG,
@@ -13,13 +12,10 @@ import {
   clearAwaiting,
   contextLimitOf,
   contextTokensOf,
-  countClosedSince,
-  countingSince,
   countToolUses,
   decide,
   delegationCarriedBy,
   endsWithQuestion,
-  handoffClosedOf,
   isDelegatedToMod,
   ownership,
   parseWaveArgs,
@@ -33,7 +29,6 @@ import {
   setWaveQueue,
   stalledSincePush,
   STOP_PLACE_LIST,
-  ticketLimitOf,
   waveCarriedBy,
   waveStateOf,
   withAskHint,
@@ -133,9 +128,9 @@ test('일시정지 중에도 맵이 닫혔으면 선언을 지운다 — 재개�
 });
 
 test('일시정지는 마커의 다른 칸을 건드리지 않고, 재개하면 평소 판정으로 돌아간다', () => {
-  const paused = pauseMarker({ ...marker, ticketLimit: false }, '2026-01-01T00:00:00Z');
-  assert.deepEqual(paused, { ...marker, ticketLimit: false, paused: { since: '2026-01-01T00:00:00Z' } });
-  assert.deepEqual(resumeMarker(paused), { ...marker, ticketLimit: false });
+  const paused = pauseMarker({ ...marker, claimHash: 'h' }, '2026-01-01T00:00:00Z');
+  assert.deepEqual(paused, { ...marker, claimHash: 'h', paused: { since: '2026-01-01T00:00:00Z' } });
+  assert.deepEqual(resumeMarker(paused), { ...marker, claimHash: 'h' });
   assert.equal(decide({ ...base, marker: resumeMarker(paused) }).block, true);
 });
 
@@ -554,35 +549,8 @@ test('주인이 비었으면 claim 을 증명한 세션이 주인이 된다', ()
   assert.deepEqual(ownership(claimed, 's2', NOW, never), { owner: false, since: null, changed: false });
 });
 
-const CLAIMED_AT = '2026-10-21T08:30:00.000Z';
-const freshClaim = { epic: 'map-abcd', claimedAt: CLAIMED_AT, claimHash: 'h' };
-
-test('🚨 claim 을 증명한 세션은 claim 한 시각부터 센다 — 첫 멈춤 전에 닫은 티켓이 빠지지 않는다', () => {
-  assert.deepEqual(ownership(freshClaim, 's1', NOW, always), { owner: true, since: CLAIMED_AT, changed: true });
-});
-
-test('claim 시각이 없거나 깨졌으면 주인이 된 시각부터 센다', () => {
-  assert.equal(ownership({ epic: 'map-abcd', claimHash: 'h' }, 's1', NOW, always).since, NOW);
-  assert.equal(ownership({ ...freshClaim, claimedAt: '모름' }, 's1', NOW, always).since, NOW);
-});
-
-// --- 세는 기준: 주인이 적히기 전에도 status 가 센다 ---
-
-test('주인이 적혔으면 그 기준 시각이다', () => {
-  assert.equal(countingSince({ ...freshClaim, session: { id: 's1', since: NOW } }), NOW);
-});
-
-test('🚨 claim 직후 주인이 아직 안 적혔어도 claim 시각으로 센다 — 인계받은 세션 첫 턴 내내 «닫음 모름» 이던 자리다', () => {
-  assert.equal(countingSince(freshClaim), CLAIMED_AT);
-});
-
-test('인계로 옮겨진 마커의 claim 시각은 앞 세션의 것이라 기준이 못 된다', () => {
-  assert.equal(countingSince({ ...freshClaim, claimHash: null }), null);
-});
-
-test('마커가 없거나 토큰 이전의 마커면 기준이 없다', () => {
-  assert.equal(countingSince(null), null);
-  assert.equal(countingSince({ epic: 'map-abcd', claimedAt: CLAIMED_AT }), null);
+test('claim 을 증명한 세션은 그 자리에서 주인으로 적힌다', () => {
+  assert.deepEqual(ownership({ epic: 'map-abcd', claimHash: 'h' }, 's1', NOW, always), { owner: true, since: NOW, changed: true });
 });
 
 // 트랜스크립트를 통째로 읽는 일이라 주인이 정해진 뒤에는 턴마다 하지 않는다.
@@ -618,66 +586,7 @@ test('owner 를 주지 않으면 주인 자리에서 본 판정이다', () => {
   assert.equal(decide(base).block, true);
 });
 
-// --- 닫은 티켓 수 — 인계의 1차 축 ---
-//
-// 컨텍스트 비율은 계측기가 죽으면 0% 로 떨어지는데, 그것을 «여유» 로 말하면 세션이 «계속해도 된다» 로
-// 읽는다 — 창의 76% 를 쓰고도 열 티켓을 닫은 선례가 있다. bd 는 계측기가 죽어도 답하므로 닫은 수가 1차다.
-
 const HANDING_OFF = /session-handoff 로 넘긴다/;
-
-// `bd list --parent <epic> --all --json` 의 행 그대로다.
-test('기준 시각 이후 닫힌 자식만 센다 — 앞 세션이 닫은 것은 이 세션 몫이 아니다', () => {
-  const rows = [
-    { id: 'a', status: 'closed', closed_at: '2026-10-21T07:59:59Z' },
-    { id: 'b', status: 'closed', closed_at: '2026-10-21T08:00:00Z' },
-    { id: 'c', status: 'closed', closed_at: '2026-10-21T09:30:00Z' },
-  ];
-  assert.equal(countClosedSince(rows, '2026-10-21T08:00:00Z'), 2);
-});
-
-// bd 의 closed_at 은 초 단위다(실측 `2026-10-21T04:40:49Z`). 밀리초 기준과 그대로 비교하면 주인이 된
-// 같은 초 안에 닫은 티켓이 빠진다.
-test('🚨 기준 시각과 같은 초에 닫힌 티켓도 센다 — closed_at 은 초 단위다', () => {
-  assert.equal(countClosedSince([{ status: 'closed', closed_at: '2026-10-21T04:40:49Z' }], '2026-10-21T04:40:49.617Z'), 1);
-});
-
-// 0 으로 떨어뜨리면 「안 닫았다」가 돼 되미는 축이 조용히 사라진다.
-test('셀 수 없으면 0 이 아니라 null(모름)이다', () => {
-  assert.equal(countClosedSince(null, '2026-10-21T08:00:00Z'), null);
-  assert.equal(countClosedSince([], null), null);
-  assert.equal(countClosedSince([], '아무말'), null);
-});
-
-test('인계 문턱은 닫은 티켓 2건이다 — 티켓 하나가 세션의 40~50% 다', () => {
-  assert.equal(HANDOFF_CLOSED_TICKETS, 2);
-});
-
-test('🚨 이 세션이 두 건을 닫았으면 컨텍스트가 여유로 보여도 넘긴다', () => {
-  const verdict = decide({ ...base, closedSinceSession: 2 });
-  assert.equal(verdict.block, true);
-  assert.match(verdict.reason, HANDING_OFF);
-  assert.match(verdict.reason, /2건을 닫았다/);
-  assert.doesNotMatch(verdict.reason, /--claim/);
-});
-
-test('한 건만 닫았으면 다음 티켓으로 되밀고 지금 몇 건인지 말한다', () => {
-  const verdict = decide({ ...base, closedSinceSession: 1 });
-  assert.doesNotMatch(verdict.reason, HANDING_OFF);
-  assert.match(verdict.reason, /1\/2건/);
-});
-
-// 0 으로 떨어뜨리면 「안 닫았다」가 돼 되미는 축이 조용히 사라진다.
-test('닫은 수를 모르면 문턱을 넘은 것으로 읽지 않고, 스스로 세라고 한다', () => {
-  const verdict = decide({ ...base, closedSinceSession: null });
-  assert.doesNotMatch(verdict.reason, HANDING_OFF);
-  assert.match(verdict.reason, /닫은 티켓 수도 모른다/);
-});
-
-test('프론티어가 비었어도 두 건을 닫았으면 닫는 일은 다음 세션에 넘긴다', () => {
-  const verdict = decide({ ...base, frontier: frontierOf(), closedSinceSession: 2 });
-  assert.match(verdict.reason, HANDING_OFF);
-  assert.match(verdict.reason, /완료 조건/);
-});
 
 // --- 못 잰 컨텍스트 ---
 
@@ -688,9 +597,8 @@ test('🚨 컨텍스트를 못 쟀으면 «여유» 라고 말하지 않는다 �
   assert.doesNotMatch(verdict.reason, /아직 넘길 자리가 아니다/);
 });
 
-test('못 잰 값으로는 인계를 지시하지도 않는다 — 판정은 닫은 수가 한다', () => {
+test('못 잰 값으로는 인계를 지시하지도 않는다', () => {
   assert.doesNotMatch(decide({ ...base, contextTokens: 600_000, measured: false }).reason, HANDING_OFF);
-  assert.match(decide({ ...base, measured: false, closedSinceSession: 2 }).reason, HANDING_OFF);
 });
 
 test('measured 를 주지 않으면 못 잰 것이다', () => {
@@ -698,53 +606,20 @@ test('measured 를 주지 않으면 못 잰 것이다', () => {
   assert.match(decide(unmeasured).reason, /계측 불가/);
 });
 
-test('대기뿐이면 두 건을 닫았어도 인계가 아니라 질문 보고다 — 새 세션도 같은 자리에서 멈춘다', () => {
-  const verdict = decide({ ...base, frontier: frontierOf([], ['map-abcd.3']), closedSinceSession: 2 });
+test('대기뿐이면 문턱을 넘었어도 인계가 아니라 질문 보고다 — 새 세션도 같은 자리에서 멈춘다', () => {
+  const verdict = decide({ ...base, contextTokens: 600_000, frontier: frontierOf([], ['map-abcd.3']) });
   assert.match(verdict.reason, /모아 보고/);
   assert.doesNotMatch(verdict.reason, HANDING_OFF);
 });
 
-// --- 맵 단위로 끈 티켓 수 축: 코디네이터가 웨이브마다 여러 건을 닫는 맵 ---
-
-test('문턱은 마커가 정한다 — 옵션 없는 claim 은 2건, 끈 맵은 축이 없다', () => {
-  assert.equal(handoffClosedOf({ epic: 'map-abcd' }), HANDOFF_CLOSED_TICKETS);
-  assert.equal(handoffClosedOf({ epic: 'map-abcd', ticketLimit: false }), null);
-  assert.equal(handoffClosedOf(null), HANDOFF_CLOSED_TICKETS);
-});
-
-test('🚨 티켓 수 축을 끈 맵은 몇 건을 닫아도 그 축으로 넘기지 않는다', () => {
-  const verdict = decide({ ...base, closedSinceSession: 7, handoffClosed: null });
-  assert.doesNotMatch(verdict.reason, HANDING_OFF);
-  assert.match(verdict.reason, /하고 이어간다/);
-  assert.doesNotMatch(verdict.reason, /티켓 2건을 닫았다/);
-  assert.match(verdict.reason, /컨텍스트 50% 초과/);
-});
-
-test('끈 맵도 컨텍스트 50% 에서는 넘긴다 — 남는 축은 그것 하나다', () => {
-  const verdict = decide({ ...base, contextTokens: 600_000, closedSinceSession: 7, handoffClosed: null });
+test('프론티어가 비었어도 문턱을 넘었으면 닫는 일은 다음 세션에 넘긴다', () => {
+  const verdict = decide({ ...base, contextTokens: 600_000, frontier: frontierOf() });
   assert.match(verdict.reason, HANDING_OFF);
+  assert.match(verdict.reason, /완료 조건/);
 });
 
-test('🚨 같은 맵을 다시 claim 하면 끈 축을 물려받는다 — 인계받은 세션이 옵션을 빠뜨려도 2건 되밂이 살아나지 않는다', () => {
-  const off = { epic: 'map-abcd', ticketLimit: false };
-  assert.equal(ticketLimitOf(off, 'map-abcd', []), false);
-  assert.equal(ticketLimitOf(off, 'map-abcd', ['--ticket-limit']), true);
-  assert.equal(ticketLimitOf(off, 'map-other', []), true);
-  assert.equal(ticketLimitOf(null, 'map-abcd', ['--no-ticket-limit']), false);
-  assert.equal(ticketLimitOf({ epic: 'map-abcd' }, 'map-abcd', []), true);
-});
-
-test('🚨 끈 맵에서 계측까지 죽으면 남은 축이 없다고 말한다 — 헌장의 대체 규칙으로 스스로 판정한다', () => {
-  const verdict = decide({ ...base, measured: false, closedSinceSession: 7, handoffClosed: null });
-  assert.match(verdict.reason, /계측 불가/);
-  assert.match(verdict.reason, /티켓 수 축을 껐다/);
-  assert.match(verdict.reason, /헌장/);
-});
-
-test('끈 맵의 멈춰도 되는 자리는 컨텍스트 축만 말한다 — 기본 문구는 헌장과 같은 그대로다', () => {
-  assert.match(STOP_PLACE_LIST('50%')[1], /티켓 2건을 닫았다 또는 컨텍스트 50% 초과/);
-  assert.doesNotMatch(STOP_PLACE_LIST('50%', null)[1], /티켓/);
-  assert.match(STOP_PLACE_LIST('50%', null)[1], /컨텍스트 50% 초과/);
+test('인계 자리는 컨텍스트로만 말한다', () => {
+  assert.match(STOP_PLACE_LIST('50%')[1], /^컨텍스트 50% 초과/);
 });
 
 // --- 웨이브 ---
@@ -759,10 +634,10 @@ const waving = beginWave(marker, {
 });
 
 test('웨이브를 시작하면 마커에 run 과 티켓별 dispatch 가 실리고, 원래 마커 칸은 그대로다', () => {
-  const withOwner = { ...marker, session: { id: 's1', since: 'x' }, ticketLimit: false };
+  const withOwner = { ...marker, session: { id: 's1', since: 'x' }, claimHash: 'h' };
   const next = beginWave(withOwner, { runId: 'run_1', startedAt: 't', tickets: [{ id: 'a', dispatchId: 'd', branch: 'b' }] });
   assert.deepEqual(next.session, withOwner.session);
-  assert.equal(next.ticketLimit, false);
+  assert.equal(next.claimHash, 'h');
   assert.deepEqual(next.wave, { runId: 'run_1', startedAt: 't', tickets: [{ id: 'a', dispatchId: 'd', branch: 'b' }] });
   assert.equal(withOwner.wave, undefined);
 });
@@ -876,11 +751,10 @@ test('🚨 워커가 돌아도 컨텍스트가 문턱을 넘으면 새로 띄우
   }
 });
 
-test('웨이브 중에는 닫은 수가 아니라 컨텍스트로 인계하고, 컨텍스트를 못 쟀을 때만 닫은 수를 본다', () => {
-  const closed = { ...base, marker: queued, closedSinceSession: 5 };
-  assert.match(decide({ ...closed, measured: true, contextTokens: 100_000, contextLimit: 1_000_000 }).reason, /check --run/);
-  assert.match(decide({ ...closed, measured: false }).reason, /session-handoff/);
-  assert.match(decide({ ...closed, measured: false, handoffClosed: null }).reason, /check --run/);
+test('웨이브 중에 컨텍스트가 여유롭거나 못 쟀으면 인계하지 않고 보고를 기다리라고 한다', () => {
+  const waiting = { ...base, marker: queued, contextLimit: 1_000_000 };
+  assert.match(decide({ ...waiting, contextTokens: 100_000 }).reason, /check --run/);
+  assert.match(decide({ ...waiting, contextTokens: 600_000, measured: false }).reason, /check --run/);
 });
 
 test('워커 없이 대기열만 남으면 티켓을 직접 claim 하라고 하지 않고 채우라고 되민다', () => {
