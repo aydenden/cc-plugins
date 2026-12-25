@@ -7,10 +7,10 @@
     "unscored": 34
   },
   "nest": {
-    "precision": 99.95,
+    "precision": 100,
     "recall": 100,
     "edges": 6541,
-    "extraSpecs": 4,
+    "extraSpecs": 0,
     "unscored": 0
   },
   "trpc": {
@@ -21,17 +21,17 @@
     "unscored": 276
   },
   "vite": {
-    "precision": 99.01,
+    "precision": 99.17,
     "recall": 98.91,
     "edges": 1930,
-    "extraSpecs": 12,
+    "extraSpecs": 1,
     "unscored": 9
   },
   "zod": {
     "precision": 100,
     "recall": 100,
     "edges": 770,
-    "extraSpecs": 1,
+    "extraSpecs": 0,
     "unscored": 28
   }
 }

@@ -171,6 +171,23 @@ function literalTarget(args) {
   return first?.type === 'template_string' && !first.namedChildren.some((c) => c.type === 'template_substitution') ? first : null;
 }
 
+const TYPE_SLOT = /^type_(?!assertion$)|_type$|_type_query$|^(constraint|extends_type_clause|implements_clause)$/;
+
+/**
+ * Whether a JS `import('…')` stands for a type: `typeof import('a')`, `x: import('a').T`. The
+ * grammar gives it the same call node as a value, so the node holding it decides.
+ */
+function inTypeSlot(call) {
+  let n = call;
+  while (n.parent?.type === 'member_expression') n = n.parent;
+  const holder = n.parent;
+  if (!holder) return false;
+  if (/^(as|satisfies)_expression$/.test(holder.type)) return holder.namedChildren[0].id !== n.id;
+  // `f<typeof import('a')>()` is misread as comparisons; a value-level typeof of a promise says nothing
+  if (holder.type === 'unary_expression') return holder.children[0].type === 'typeof';
+  return TYPE_SLOT.test(holder.type);
+}
+
 // C#'s `using (var r = …) { }` disposes a resource: its body is a statement, where an import's
 // body (PHP's `use A\{B, C}`) is a group of import pieces
 const disposes = (n) => {
@@ -530,7 +547,7 @@ function visit(n, t, k, top, out, { pack, raw, sep, asPath, heads }) {
     const name = callee(n);
     const kind = !pack.importCalls || pack.importCalls.includes(name) ? own(CALL_IMPORTS, name) : undefined;
     if (kind && pack.importCalls) {
-      const target = literalTarget(n.childForFieldName('arguments'));
+      const target = name === 'import' && inTypeSlot(n) ? null : literalTarget(n.childForFieldName('arguments'));
       if (target) out.imports.push(...stringsIn(target, raw));
     } else if (kind) {
       const args = n.childForFieldName('arguments') ?? n;

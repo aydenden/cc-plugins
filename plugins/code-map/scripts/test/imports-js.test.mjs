@@ -57,6 +57,31 @@ table('import() and require() are read only when the argument names one file', [
   ["import('./x', { with: { type: 'json' } });", ['./x']],
 ]);
 
+table('import() written where a type stands is no dependency', [
+  ["type A = typeof import('./a');", []],
+  ["type A = import('./a').T;", []],
+  ["type A = Promise<import('./a').T> | import('./b').U;", []],
+  ["type A = X extends import('./a').T ? import('./b').U : never;", []],
+  ["let b: import('./b').B;", []],
+  ["interface I { hot?: import('./a').C }", []],
+  ["function f(x: import('./f').F): import('./g').G {}", []],
+  ["const x = y as import('./a').T;", []],
+  ["const x = y satisfies typeof import('./a');", []],
+  ["f<typeof import('./c')>('./c');", []],
+  ["await f<typeof import('./c')>();", []],
+]);
+
+table('import() written where a value stands stays a dependency, beside a type or not', [
+  ["const d = await import('./d');", ['./d']],
+  ["const t: typeof import('./a') = await import('./b');", ['./b']],
+  ["class K extends (await import('./k')).K {}", ['./k']],
+  ["const x = import('./a') as Promise<import('./b').T>;", ['./a']],
+  ["const x = <any>import('./a');", ['./a']],
+  ["import('./a').then(f);", ['./a']],
+  ["const h = (x: import('./a').T) => import('./b');", ['./b']],
+  ["class Q { p: import('./a').T = import('./b') }", ['./b']],
+]);
+
 test('a re-export with an import attribute is lost: the grammar cannot parse it', needsInstall, async () => {
   const file = 'src/reexport-attribute.js';
   const actual = await importsOf("export { default as s } from './a.js' with { type: 'json' };\n", file);
