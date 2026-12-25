@@ -22,6 +22,12 @@ test('--prefix keeps files under the prefixes and --exclude drops matches, with 
   assert.deepEqual(arrows(q), ['src/app/main.ts -> src/lib/util.ts']);
 });
 
+test('outside packages keep only the users the filters leave, and a package with none goes', () => {
+  const g = { ...graphOf([['web/a.ts', 'db/q.ts']]), externals: { stripe: ['web/a.ts'], pg: ['db/q.ts', 'web/a.ts'] } };
+  assert.deepEqual(query(g, { prefix: ['db/'] }).externals, { pg: ['db/q.ts'] });
+  assert.deepEqual(query(g, { reaches: 'db/' }).externals, g.externals);
+});
+
 test('with links joined, a call reaches the file serving it and --focus walks across that link; --kinds keeps only the kinds named', () => {
   const g = {
     ...graphOf([['web/page.ts', 'web/api.ts'], ['srv/app.ts', 'srv/db.ts']]),

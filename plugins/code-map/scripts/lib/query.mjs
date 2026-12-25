@@ -34,9 +34,10 @@ const DEPENDENCY_KINDS = new Set(['import', 'template', 'partial']);
 export const DEFAULT_NEIGHBOUR_DEPTH = 1;
 
 /**
- * The part of a graph the options ask for: its files, and the edges between them. Files are cut
+ * The part of a graph the options ask for: its files, the edges between them and the outside
+ * packages they use. Files are cut
  * by prefix, language and exclude first; focus and reaches then walk what is left.
- * @param {{files: string[], edges: Array<{from: string, to: string, kind: string}>}} graph
+ * @param {{files: string[], edges: Array<{from: string, to: string, kind: string}>, externals?: Record<string, string[]>}} graph
  * @param {QueryOptions} [opts]
  * @returns {{files: string[], edges: Array<{from: string, to: string, kind: string, count?: number}>, members?: Record<string, string[]>}}
  *   after --collapse, files are folders, an edge counts the file edges it stands for, and members
@@ -62,8 +63,14 @@ export function query(graph, { foldBarrels, prefix, lang, exclude, focus, depth 
     files = files.filter((f) => users.has(f));
     edges = between(edges, users);
   }
-  return collapse ? collapsed({ ...source, files, edges }, collapse, new Set(unfolded)) : { ...source, files, edges };
+  const kept = { ...source, files, edges, ...(source.externals && { externals: usedBy(source.externals, new Set(files)) }) };
+  return collapse ? collapsed(kept, collapse, new Set(unfolded)) : kept;
 }
+
+/** Outside packages with only the users that are kept; a package none of them uses goes. */
+const usedBy = (externals, kept) => Object.fromEntries(Object.entries(externals)
+  .map(([pkg, users]) => [pkg, users.filter((f) => kept.has(f))])
+  .filter(([, users]) => users.length));
 
 /** The graph with its links among the edges when asked, cut to the kinds asked for. */
 function withKinds(graph, joinLinks, kinds) {
