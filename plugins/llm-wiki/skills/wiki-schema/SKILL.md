@@ -47,7 +47,7 @@ WIKI="${WIKI_PATH:-$OBSIDIAN_VAULT_PATH}"
 
 frontmatter는 SCHEMA.md의 `raw/ Frontmatter` 절을 그대로 따른다(`source_url` / `ingested` / `sha256`). `sha256`은 **frontmatter 닫는 `---` 다음 줄부터의 본문**에 대해 계산한다 — 이 기준은 lint의 drift 검사와 동일해야 한다.
 
-**재ingest 감지**: 같은 `source_url`이 `raw/`에 이미 있으면 새 sha256과 비교해 — 동일하면 처리 생략을 보고하고, 다르면 drift로 표시한 뒤 갱신한다.
+**재ingest 감지**: 같은 `source_url`이 `raw/`에 이미 있으면 그중 `ingested`가 가장 최근인 파일의 sha256과 비교한다. 같으면 처리 생략을 보고한다. 다르면 원문이 바뀌었다고 보고하고, 기존 파일은 그대로 둔 채 이름에 날짜를 붙인 새 파일(`<기존 이름>-YYYY-MM-DD.md`)로 저장한다.
 
 일회성 대화 지식은 raw 저장을 생략하고 위키 페이지에 바로 합성하되 `sources:`에 `session:YYYY-MM-DD`를 기재한다.
 
