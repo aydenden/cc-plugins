@@ -18,6 +18,7 @@ const DEF_SHAPES = 'its declarations are not `*_declaration|definition|item` nod
 /** @type {Record<string, {missing?: string[], extra?: string[], why: string}>} */
 export const GAPS = {
   // --- imports ---
+  'imports:src/reexport-attribute.js': { missing: ['./a.js'], why: 'JS: the grammar has no import attributes on `export … from`, so the whole statement is an ERROR node' },
   'imports:src/A.scala': { missing: ['u.v.C', 'u.v.D', 'x.y.C', 'x.y._', 'x.z.*'], extra: ['.', '..*', 'C', 'u', 'v', 'x', 'x.*', 'y', 'y.*', 'z.*'], why: `Scala ${SELECTORS}` },
   'imports:build.gradle': { missing: ['module:a.b'], extra: ['E'], why: 'Groovy: the package header is not recorded and a bare identifier argument is read as an import' },
   'imports:src/a.php': { missing: ['A\\B\\D', 'A\\f', 'X\\Y'], extra: ['A\\B', 'C', 'D', '\\X\\Y', 'functionA\\f', 'path:/e.php', 'path:x.php'], why: `PHP: ${SELECTORS}; leading \\ and the \`function\` keyword stay in the name; a require built from an expression is kept` },

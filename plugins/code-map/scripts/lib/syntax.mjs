@@ -153,7 +153,23 @@ function expand(spec, sep) {
   return m[2].split(',').map((s) => s.trim()).filter(Boolean).flatMap((s) => expand(prefix + s.replace(/\s+as\s+\w+$/, ''), sep));
 }
 
-const typeOnly = (n) => n.children.some((c) => !c.isNamed && c.type === 'type');
+// `export type * from` has no rule in the TypeScript grammar: its `type` comes out as an ERROR node
+const typeOnly = (n) => n.children.some((c) => (c.type === 'type' && !c.isNamed) || (c.type === 'ERROR' && c.text === 'type'));
+
+/**
+ * The string node naming the one file a JS `import(…)` or `require(…)` loads: a string, a template
+ * without substitutions, or `new URL('…', import.meta.url)`. Null for anything computed.
+ */
+function literalTarget(args) {
+  const values = (node) => (node?.type === 'arguments' ? node.namedChildren.filter((c) => c.type !== 'comment') : []);
+  let [first] = values(args);
+  if (first?.type === 'new_expression' && first.childForFieldName('constructor')?.text === 'URL') {
+    const [file, base] = values(first.childForFieldName('arguments'));
+    first = base?.text === 'import.meta.url' ? file : null;
+  }
+  if (first?.type === 'string') return first;
+  return first?.type === 'template_string' && !first.namedChildren.some((c) => c.type === 'template_substitution') ? first : null;
+}
 
 // C#'s `using (var r = …) { }` disposes a resource: its body is a statement, where an import's
 // body (PHP's `use A\{B, C}`) is a group of import pieces
@@ -485,11 +501,13 @@ export function walkTree(root, pack = {}, extra = [], { forGraph = false } = {})
  */
 function visit(n, t, k, top, out, { pack, raw, sep, asPath, heads }) {
   const source = k & K.EXPORT ? n.childForFieldName('source') : null;
+  // JS names the module in a field of its own; the other strings of the statement are import attributes
+  const named = source ?? (pack.lang === 'js' && k & K.IMPORT ? n.childForFieldName('source') : null);
   if (k & K.SPECIAL) out.imports.push(...SPECIAL[t](n));
   else if (k & K.FUTURE) return true;
   else if ((k & K.IMPORT && !disposes(n)) || (source && kindOf(source.type) & K.STRING)) {
     if (typeOnly(n)) return true;
-    const strings = stringsIn(n, raw);
+    const strings = stringsIn(named ?? n, raw);
     if (strings.length) {
       out.imports.push(...strings.map(asPath));
       if (strings.length === 1) for (const name of boundNames(n)) out.binds.push([name, strings[0]]);
@@ -510,8 +528,11 @@ function visit(n, t, k, top, out, { pack, raw, sep, asPath, heads }) {
 
   if (k & K.CALL) {
     const name = callee(n);
-    const kind = own(CALL_IMPORTS, name);
-    if (kind) {
+    const kind = !pack.importCalls || pack.importCalls.includes(name) ? own(CALL_IMPORTS, name) : undefined;
+    if (kind && pack.importCalls) {
+      const target = literalTarget(n.childForFieldName('arguments'));
+      if (target) out.imports.push(...stringsIn(target, raw));
+    } else if (kind) {
       const args = n.childForFieldName('arguments') ?? n;
       const strings = stringsIn(args, raw);
       const first = strings[0] ?? args.namedChildren.filter((c) => c.text !== name)[0]?.text.replace(/^\(|\)$/g, '').trim();

@@ -110,6 +110,13 @@ function workspacePackages(manifests) {
   return out;
 }
 
+/** Folder of each package.json → its `imports` map, null when it has none: it still ends the search upwards. */
+function packageImports(manifests) {
+  return new Map(Object.entries(manifests)
+    .filter(([p]) => path.posix.basename(p) === 'package.json')
+    .map(([p, text]) => [dirOf(p), parseJsonc(text)?.imports ?? null]));
+}
+
 const TS_CONFIG = /^(ts|js)config(\..+)?\.json$/;
 
 /**
@@ -251,7 +258,7 @@ export function makeContext(files, manifests = {}) {
   };
   return {
     set: new Set(files), files, byDir, goModules, cargoDirs, index,
-    packages: workspacePackages(manifests), aliases: aliasScopes(manifests), projects: dotnetProjects(manifests),
+    packages: workspacePackages(manifests), packageImports: packageImports(manifests), aliases: aliasScopes(manifests), projects: dotnetProjects(manifests),
   };
 }
 
@@ -261,13 +268,13 @@ function firstExisting(ctx, candidates) {
   return candidates.map(norm).find((c) => ctx.set.has(c)) ?? null;
 }
 
-/** The repo file a JS path names, tried as written, with each extension, .js→.ts, and as a folder index. */
+/** The repo file a JS path names, tried as written, with each extension, .js→.ts and .jsx→.tsx, and as a folder index. */
 function jsFile(ctx, written) {
   // normalized once, so every candidate below is already normal; many files import the same path
   const base = norm(written);
   const memo = ctx.index.jsFiles;
   if (memo.has(base)) return memo.get(base);
-  const stem = base.replace(/\.(m|c)?js$/, '');
+  const stem = base.replace(/\.([mc]?js|jsx)$/, '');
   const dir = base === '' || base === '.' ? '' : base.endsWith('/') ? base : `${base}/`;
   let hit = ctx.set.has(base) ? base : null;
   for (const e of JS_EXTS) if (!hit && ctx.set.has(base + e)) hit = base + e;
@@ -279,10 +286,14 @@ function jsFile(ctx, written) {
 
 /** Every path an `exports` entry offers for one subpath, in written order, across all conditions. */
 function exportTargets(exports, sub) {
-  const key = sub ? `./${sub}` : '.';
   const map = typeof exports === 'object' && exports && !Array.isArray(exports) && Object.keys(exports).some((k) => k.startsWith('.'))
     ? exports
     : { '.': exports };
+  return mappedTargets(map, sub ? `./${sub}` : '.');
+}
+
+/** Every path a package.json `exports` or `imports` map offers for one key, `*` patterns included. */
+function mappedTargets(map, key) {
   const strings = (v, star) => {
     if (typeof v === 'string') return [star === undefined ? v : v.replaceAll('*', star)];
     if (Array.isArray(v)) return v.flatMap((x) => strings(x, star));
@@ -361,6 +372,10 @@ function jsTargets(from, spec, ctx) {
   if (!spec || spec.startsWith('/')) return null;
   if (!spec.startsWith('.')) {
     if (spec.startsWith('node:')) return { external: 'node' };
+    if (spec.startsWith('#')) {
+      const dir = path.posix.dirname(from);
+      return remembered(ctx, `js#\0${dir}\0${spec}`, () => hashTargets(ctx, from, spec));
+    }
     const scope = aliasScopeOf(ctx, from);
     const byScope = ctx.index.bareByScope;
     if (!byScope.has(scope)) byScope.set(scope, new Map());
@@ -373,6 +388,20 @@ function jsTargets(from, spec, ctx) {
     const hit = jsFile(ctx, path.posix.join(dir, spec));
     return hit ? { files: [hit] } : null;
   });
+}
+
+/** A `#name` a file's own package maps in package.json `imports`; it never names an outside package. */
+function hashTargets(ctx, from, spec) {
+  const aliased = aliasFile(ctx, aliasScopeOf(ctx, from), spec);
+  if (aliased) return { files: [aliased] };
+  let dir = dirOf(from);
+  while (dir && !ctx.packageImports.has(dir)) dir = dirOf(dir);
+  const targets = mappedTargets(ctx.packageImports.get(dir) ?? {}, spec);
+  for (const t of targets.filter((x) => x.startsWith('./'))) {
+    const hit = jsFile(ctx, path.posix.join(dir, t));
+    if (hit) return { files: [hit] };
+  }
+  return null;
 }
 
 /** A bare specifier under one alias scope: an alias target, a workspace package's source, or an outside package. */

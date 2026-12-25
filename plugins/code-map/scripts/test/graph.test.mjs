@@ -125,6 +125,42 @@ test('JS path aliases resolve by the nearest tsconfig/jsconfig above the file, t
   assert.deepEqual(resolve('js', 'packages/ui/src/y.ts', '@/components/ui/button', ctx), { external: '@/components' });
 });
 
+test('a JS path written .jsx finds the .tsx source, the file as written first', () => {
+  const ctx = ctxOf(['src/a.tsx', 'src/b.jsx', 'src/b.tsx', 'src/main.ts']);
+  assert.deepEqual(resolve('js', 'src/main.ts', './a.jsx', ctx), { files: ['src/a.tsx'] });
+  assert.deepEqual(resolve('js', 'src/main.ts', './b.jsx', ctx), { files: ['src/b.jsx'] });
+});
+
+test('JS # imports resolve by the nearest package.json, after tsconfig aliases; an unresolved one is no outside package', () => {
+  const files = [
+    'package.json', 'root.ts', 'app/package.json', 'app/tsconfig.json', 'app/src/main.ts', 'app/src/env.node.ts',
+    'app/src/lib/x.ts', 'app/src/aliased.ts', 'app/src/not-aliased.ts', 'app/lodash/index.js', 'bare/package.json', 'bare/main.ts',
+  ];
+  const ctx = ctxOf(files, {
+    'package.json': '{ "imports": { "#root": "./root.ts" } }',
+    'app/package.json': JSON.stringify({
+      name: 'app',
+      imports: {
+        '#env': { browser: './dist/env.js', default: './src/env.node.js' },
+        '#lib/*': './src/lib/*.js',
+        '#both': './src/not-aliased.ts',
+        '#dep': 'lodash',
+      },
+    }),
+    'app/tsconfig.json': '{ "compilerOptions": { "paths": { "#both": ["./src/aliased.ts"] } } }',
+    'bare/package.json': '{ "name": "bare" }',
+  });
+  const from = 'app/src/main.ts';
+  assert.deepEqual(resolve('js', from, '#env', ctx), { files: ['app/src/env.node.ts'] });
+  assert.deepEqual(resolve('js', from, '#lib/x', ctx), { files: ['app/src/lib/x.ts'] });
+  assert.deepEqual(resolve('js', from, '#both', ctx), { files: ['app/src/aliased.ts'] });
+  assert.equal(resolve('js', from, '#dep', ctx), null, 'a target outside the package is not a folder of the same name');
+  assert.equal(resolve('js', from, '#missing', ctx), null);
+  assert.equal(resolve('js', from, '#root', ctx), null, 'only the nearest package.json counts');
+  assert.deepEqual(resolve('js', 'root.ts', '#root', ctx), { files: ['root.ts'] });
+  assert.equal(resolve('js', 'bare/main.ts', '#root', ctx), null, 'a package.json without imports still ends the search');
+});
+
 test('Go imports inside the module link to every non-test file of the package; the standard library is dropped', () => {
   const ctx = ctxOf(['go.mod', 'pkg/util/a.go', 'pkg/util/b.go', 'pkg/util/a_test.go', 'cmd/main.go'], { 'go.mod': 'module example.com/m\n' });
   assert.deepEqual(resolve('go', 'cmd/main.go', 'example.com/m/pkg/util', ctx), { files: ['pkg/util/a.go', 'pkg/util/b.go'] });

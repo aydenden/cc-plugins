@@ -13,6 +13,8 @@ import path from 'node:path';
  * @property {Record<string, string|null>} exts extension → grammar; null when no grammar reads it yet
  * @property {string} [sep] joins `@import` segments and `@import.member`
  * @property {boolean} [keepQuotes] keep a specifier's quotes, for resolvers that read the delimiters
+ * @property {string[]} [importCalls] the only functions whose call is an import, read only when the
+ *   argument is a literal; without it every name syntax.mjs knows from any language counts
  * @property {import('./resolve.mjs').ResolveRule} [resolve] for languages without a resolver in graph.mjs
  */
 
@@ -20,6 +22,7 @@ import path from 'node:path';
 export const PACKS = [
   {
     lang: 'js',
+    importCalls: ['import', 'require'],
     exts: {
       '.ts': 'typescript', '.mts': 'typescript', '.cts': 'typescript', '.tsx': 'tsx',
       '.js': 'javascript', '.jsx': 'javascript', '.mjs': 'javascript', '.cjs': 'javascript',
