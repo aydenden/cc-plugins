@@ -1,0 +1,10 @@
+{
+  "tolerance": 0.5,
+  "repos": {
+    "hono": { "url": "https://github.com/honojs/hono.git", "commit": "4e045df87f25992af6ec0be559f1e372ca10a382" },
+    "nest": { "url": "https://github.com/nestjs/nest.git", "commit": "ae947f4d266fce1cc198a70fb145b73a69748d55" },
+    "trpc": { "url": "https://github.com/trpc/trpc.git", "commit": "cc244082da130563811707d8d3bd0bbfef1c99dd" },
+    "vite": { "url": "https://github.com/vitejs/vite.git", "commit": "744c1c3c6a98234674b51a081467c4c17e16337f" },
+    "zod": { "url": "https://github.com/colinhacks/zod.git", "commit": "43ef1883df72bf73116cd49c5f9e5be057a6ced1" }
+  }
+}

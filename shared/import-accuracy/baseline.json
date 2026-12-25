@@ -1,0 +1,37 @@
+{
+  "hono": {
+    "precision": 99.73,
+    "recall": 100,
+    "edges": 743,
+    "extraSpecs": 15,
+    "unscored": 34
+  },
+  "nest": {
+    "precision": 97.95,
+    "recall": 100,
+    "edges": 6541,
+    "extraSpecs": 148,
+    "unscored": 0
+  },
+  "trpc": {
+    "precision": 99.92,
+    "recall": 100,
+    "edges": 2543,
+    "extraSpecs": 19,
+    "unscored": 276
+  },
+  "vite": {
+    "precision": 99.12,
+    "recall": 98.65,
+    "edges": 1930,
+    "extraSpecs": 100,
+    "unscored": 9
+  },
+  "zod": {
+    "precision": 100,
+    "recall": 100,
+    "edges": 770,
+    "extraSpecs": 4,
+    "unscored": 28
+  }
+}
