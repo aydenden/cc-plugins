@@ -140,13 +140,13 @@ test('🚨 워커 세션이 문턱을 넘으면 넘기는 길을 한 번 알리�
   guard('wave-begin', 'run_abc', `map-x.1=ctx_1=repo::${worker.replace(/\\/g, '/')}`);
 
   const transcript = join(worker, 'session.jsonl');
-  const hook = (tokens, cwd = worker) => {
-    writeFileSync(transcript, `${JSON.stringify({ message: { model: 'claude-opus-5-6', usage: { cache_read_input_tokens: tokens } } })}\n`);
+  const hook = (tokens, cwd = worker, model = 'claude-opus-5-6') => {
+    writeFileSync(transcript, `${JSON.stringify({ message: { model, usage: { cache_read_input_tokens: tokens } } })}\n`);
     return guard.hook('--refresh', { cwd, session_id: 'w1', transcript_path: transcript, hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'ls' } }).stdout;
   };
   assert.equal(hook(490_000), '');
   // 창 크기를 모르는 채 200k 로 추정하면 55% 다 — 그 값으로는 알리지 않는다.
-  assert.equal(hook(110_000), '');
+  assert.equal(hook(110_000, worker, 'claude-opus-5'), '');
 
   const said = JSON.parse(hook(520_000)).hookSpecificOutput;
   assert.equal(said.hookEventName, 'PostToolUse');

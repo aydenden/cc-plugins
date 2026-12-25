@@ -19,8 +19,7 @@ test('잰 값이 없으면 트랜스크립트로 재되, 세션이 알려 준 �
 });
 
 test('🚨 창을 모르는데 이미 200k 를 넘게 담았다면 창은 200k 가 아니다 — 133% 로 이른 인계를 시키지 않는다', () => {
-  // 실측: [1m] 표시 없는 claude-opus-5-5 세션이 266,483 토큰을 담고 있었다.
-  const ctx = resolveContext({ reading: null, usage: usage(266_483), model: 'claude-opus-5-5' });
+  const ctx = resolveContext({ reading: null, usage: usage(266_483), model: 'claude-opus-5' });
   assert.equal(ctx.contextLimit, 1_000_000);
   assert.equal(ctx.measured, true);
 });
@@ -31,10 +30,11 @@ test('창을 모르고 200k 안이면 모델 이름의 창을 쓴다', () => {
 });
 
 test('🚨 창 크기가 추정이면 그렇다고 말한다 — 세션이 알려 줬거나 이름·담은 양이 증명하면 추정이 아니다', () => {
-  const guessed = (input) => resolveContext({ reading: null, model: 'claude-opus-5-6', ...input }).windowGuessed;
+  const guessed = (input) => resolveContext({ reading: null, model: 'claude-opus-5', ...input }).windowGuessed;
   assert.equal(guessed({ usage: usage(120_000) }), true);
   assert.equal(guessed({ usage: usage(266_000) }), undefined);
   assert.equal(guessed({ usage: usage(120_000), model: 'claude-opus-5[1m]' }), undefined);
+  assert.equal(guessed({ usage: usage(120_000), model: 'claude-opus-5-6' }), undefined);
   assert.equal(guessed({ usage: usage(120_000), reading: { tokens: null, window: 200_000 } }), undefined);
 });
 

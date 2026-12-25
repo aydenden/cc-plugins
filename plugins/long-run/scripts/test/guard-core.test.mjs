@@ -50,6 +50,12 @@ test('창 크기는 모델 이름이 말한다 — [1m] 이면 백만', () => {
   assert.equal(contextLimitOf(undefined), 200_000);
 });
 
+// 실측: 두 모델의 세션은 기록에 [1m] 표시 없이 남지만 20만을 훌쩍 넘겨 담는다.
+test('🚨 [1m] 표시 없이 100만 창으로 도는 모델은 이름으로 안다 — 20만으로 재면 10만에서 이른 인계를 시킨다', () => {
+  assert.equal(contextLimitOf('claude-opus-5-5'), 1_000_000);
+  assert.equal(contextLimitOf('claude-opus-5-6'), 1_000_000);
+});
+
 test('점유는 캐시에서 읽은 토큰까지 센다 — 빼면 긴 세션이 영영 비어 보인다', () => {
   assert.equal(contextTokensOf({ input_tokens: 2, cache_creation_input_tokens: 267, cache_read_input_tokens: 385_437 }), 385_706);
   assert.equal(contextTokensOf(null), 0);

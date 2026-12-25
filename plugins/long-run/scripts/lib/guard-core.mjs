@@ -130,15 +130,18 @@ export const PARKING_RULE =
   `의존이 하나도 없는 질문은 맵 전체를 세운다. ` +
   `국소 선택(A.1/A.2)은 묻지 않고 고르고 이유를 close reason 에 남긴다`;
 
+/** 기록에 `[1m]` 표시가 없어도 100만 창으로 도는 것을 확인한 모델. 두 모델 모두 표시 없는 세션이 36만 토큰을 넘게 담았다(실측). */
+const LARGE_WINDOW_MODELS = /^claude-opus-5-[56]$/;
+
 /**
- * 모델 이름에 창 크기가 실려 온다 — `claude-opus-5[1m]`. 없으면 표준 창으로 본다.
+ * 모델 이름에 창 크기가 실려 온다 — `claude-opus-5[1m]`. 표시도 없고 `LARGE_WINDOW_MODELS` 도 아니면 표준 창으로 본다.
  *
  * 🚨 **`message.model` 에는 그 접미사가 없다.** 거기에는 `claude-opus-5` 만 실리고, 창을 말하는 것은
  * 트랜스크립트의 `attachment.identity.modelId` 다(실측: 같은 세션에서 앞은 `claude-opus-5`,
  * 뒤는 `claude-opus-5[1m]`). 앞만 보면 100만 창 세션을 20만으로 재서 **한참 이른 인계**를 시킨다.
  */
 export function contextLimitOf(model) {
-  if (typeof model === 'string' && /\[1m\]/i.test(model)) return 1_000_000;
+  if (typeof model === 'string' && (/\[1m\]/i.test(model) || LARGE_WINDOW_MODELS.test(model))) return 1_000_000;
   return 200_000;
 }
 

@@ -60,7 +60,7 @@ function sandbox(t) {
 test('🚨 인자 없는 status 도 자기 세션의 트랜스크립트를 찾아 잰다 — 창을 모르면 담은 양으로 고친다', (t) => {
   const guard = sandbox(t);
   assert.equal(guard('claim', 'map-x').code, 0);
-  guard.transcript(266_483, 'claude-opus-5-5');
+  guard.transcript(266_483, 'claude-opus-5');
 
   const status = guard.status();
   assert.equal(status.measured, true);

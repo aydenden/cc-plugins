@@ -37,8 +37,8 @@ export function readingOf(tokens, window, at) {
  * 판정이 쓸 컨텍스트.
  *
  * 🚨 창을 세션에게서 못 받았는데 트랜스크립트가 표준 창보다 많이 담았다면 창은 표준이 아니다. 모델 이름의
- * `[1m]` 표시는 늘 실리지 않는다(실측: `claude-opus-5-5` 세션이 266k 를 담았다). 그것을 200k 로 재면
- * 133% 로 읽혀 한참 이른 인계를 시킨다.
+ * `[1m]` 표시는 늘 실리지 않는다. 창이 큰 줄 아는 모델은 `contextLimitOf` 가 이름으로 가르고, 여기서는
+ * 모르는 모델을 담은 양으로 고친다. 266k 를 담은 세션을 200k 로 재면 133% 로 읽혀 한참 이른 인계를 시킨다.
  *
  * @param {{reading?: {tokens: number | null, window: number} | null, usage?: object | null, model?: string | null}} input
  * @returns {{contextTokens: number, contextLimit: number, measured: boolean, source: 'session' | 'transcript' | 'none', windowGuessed?: true}}
