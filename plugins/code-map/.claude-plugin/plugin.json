@@ -1,6 +1,6 @@
 {
   "name": "code-map",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "코드를 Mermaid 그림 한 장으로 보여 줍니다. 저장소 구조, 변경 범위, 영향 범위, 순환 의존, 상태 흐름 가운데 질문에 맞는 그림 하나를 그립니다. 그림 속 연결선은 스크립트가 tree-sitter로 코드에서 직접 뽑고, Claude는 파일을 어떤 상자로 묶고 무엇이라 부를지만 정합니다. 상태 흐름은 XState v5 머신을 Java 없이 node로 끝까지 돌려 규칙을 어기는 가장 짧은 경로를 찾습니다.",
   "author": {
     "name": "aydenden"
