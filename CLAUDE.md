@@ -49,10 +49,11 @@ Two runners, both must pass:
 의존성이 있는 플러그인은 그 폴더에서 `npm ci --ignore-scripts` 를 먼저 한다. 로컬에서는 자동 설치가 돌지 않는다.
 
 import 정확도 테스트는 공개 저장소를 받아 둔 채로 돈다. 처음 한 번 아래를 실행한다. 없으면 건너뛰지 않고 실패한다.
+Go 저장소의 정답은 `go list` 로 내므로 `go` 도 PATH 에 있어야 한다.
 
 ```bash
 (cd shared/import-accuracy && npm ci --ignore-scripts)
-node shared/import-accuracy/import-accuracy.mjs   # ~/.cache/code-map-accuracy 에 약 230MB
+node shared/import-accuracy/import-accuracy.mjs   # ~/.cache/code-map-accuracy 에 약 260MB
 ```
 
 추출 결과가 달라지면 이 테스트가 파일 이름을 대며 실패한다. 의도한 변화면 `--update` 로 `baseline.json` 을

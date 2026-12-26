@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { UNJUDGED, baselineFor, differences, recordOf, scoreRepo, withReasons } from '../import-accuracy/score.mjs';
+import { UNJUDGED, asPackages, baselineFor, differences, recordOf, scoreRepo, withReasons } from '../import-accuracy/score.mjs';
 
 const read = (resolved) => ({ imports: Object.keys(resolved), resolved });
 const one = (specs, resolved, tos) => scoreRepo({ 'a.ts': { specs } }, { 'a.ts': read(resolved) }, tos.map((to) => ({ from: 'a.ts', to })));
@@ -34,6 +34,16 @@ test('an edge into a package that needs a build is left out of the score', () =>
 test('the .js written in the source counts where TypeScript prefers its .ts or .d.ts twin', () => {
   for (const target of ['b.ts', 'b.d.ts']) assert.equal(one({ './b.js': { target } }, { './b.js': ['b.js'] }, ['b.js']).tp, 1, target);
   assert.equal(one({ './b.js': { target: 'b.ts' } }, { './b.js': ['c.js'] }, ['c.js']).fp, 1);
+});
+
+test('files drawn for a Go import count as its package only when all of the package is there', () => {
+  const packages = new Map([['p', { files: ['p/a.go', 'p/b.go'], maybe: ['p/a_windows.go'] }], ['w', { files: [], maybe: ['w/w_windows.go'] }]]);
+  assert.deepEqual(asPackages(['p/a.go', 'p/b.go'], packages), ['p']);
+  assert.deepEqual(asPackages(['p/a.go', 'p/b.go', 'p/a_windows.go'], packages), ['p'], 'a file of another platform is allowed');
+  assert.deepEqual(asPackages(['p/a.go'], packages), [], 'half a package is a miss');
+  assert.deepEqual(asPackages(['p/a.go', 'p/b.go', 'p/b_test.go'], packages), ['p', 'p/b_test.go'], 'a file outside the package is wrong by itself');
+  assert.deepEqual(asPackages(['w/w_windows.go'], packages), ['w'], 'a package of another platform only');
+  assert.deepEqual(asPackages(['gone/x.go'], packages), ['gone/x.go']);
 });
 
 const record = (disagreements = [], { edges = 10, unscored = 0 } = {}) => ({ edges, unscored, disagreements });

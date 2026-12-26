@@ -53,6 +53,13 @@ describe('a check that cannot run fails and names the command to run', { concurr
     assert.deepEqual(fs.readdirSync(cache), []);
   });
 
+  test('no go', async (t) => {
+    const goRepo = Object.keys(repos).find((r) => repos[r].lang === 'go');
+    const { code, stderr } = await measure(ROOT, goRepo, { PATH: scratch(t) });
+    assert.equal(code, 2);
+    assert.match(stderr, /go is missing: install it from https:\/\/go\.dev\/dl/);
+  });
+
   test('no typescript', async (t) => {
     const dir = scratch(t);
     copyWithout(dir, TOOL);

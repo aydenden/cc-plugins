@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
- * Import-graph accuracy of code-map against TypeScript's own resolver, on pinned public repos.
+ * Import-graph accuracy of code-map on pinned public repos, against TypeScript's own resolver or, for a
+ * repo marked `"lang": "go"`, against `go list`.
  *
- *   npm ci --ignore-scripts   (in this folder and in plugins/code-map, once)
+ *   npm ci --ignore-scripts   (in this folder and in plugins/code-map, once; Go repos also need `go`)
  *   node shared/import-accuracy/import-accuracy.mjs [--repo NAME] [--update] [--details FILE] [--no-fetch]
  *
  * --update writes baseline.json, where each new disagreement then needs a reason; --details writes every
@@ -18,12 +19,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 
-import { baselineFor, differences, recordOf, scoreRepo, summaryOf, withReasons } from './score.mjs';
+import { asPackages, baselineFor, differences, recordOf, scoreRepo, summaryOf, withReasons } from './score.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const LIB = new URL('../../plugins/code-map/scripts/lib/', import.meta.url);
 const CACHE = process.env.IMPORT_ACCURACY_CACHE ?? path.join(os.homedir(), '.cache', 'code-map-accuracy');
 const JS = /\.([cm]?[jt]sx?|vue|svelte)$/;
+const GO = /\.go$/;
 const MAX_BYTES = 1024 * 1024;
 const json = (name) => JSON.parse(fs.readFileSync(path.join(HERE, name), 'utf8'));
 const git = (dir, ...args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'inherit'] });
@@ -50,33 +52,59 @@ function checkout(name, { url, commit }, fetch) {
   return fs.realpathSync(dir);
 }
 
-async function measure(name, entry, fetch) {
+/** Who answers for a repo: which files, the truth about them, and what one drawn edge is compared as. */
+async function judgeOf(lang) {
+  if (lang === 'go') {
+    try { execFileSync('go', ['version'], { stdio: 'ignore' }); } catch {
+      throw new SetupError('go is missing: install it from https://go.dev/dl and put it on PATH');
+    }
+    const { goTruthOf } = await import('./go-oracle.mjs');
+    return { scored: GO, judge: async (...at) => {
+      const { truth, packages, unread } = await goTruthOf(...at);
+      if (unread.length) throw new Error(`go list gave no imports for ${unread.join(', ')}`);
+      return { truth, unitsOf: (drawn) => asPackages(drawn, packages) };
+    } };
+  }
   try { createRequire(import.meta.url).resolve('typescript'); } catch {
     throw new SetupError('typescript is missing: run (cd shared/import-accuracy && npm ci --ignore-scripts)');
   }
-  const [{ truthOf }, { extractFacts }, { openGrammars }, { buildGraph, isManifest, makeContext, resolve }] = await Promise.all([
-    import('./oracle.mjs'), ...['facts', 'grammars', 'graph'].map((m) => import(new URL(`${m}.mjs`, LIB).href)),
-  ]);
+  const { truthOf } = await import('./oracle.mjs');
+  return { scored: JS, judge: (...at) => {
+    const truth = truthOf(...at);
+    // both sides are held to JS/TS and component files: a stylesheet or JSON import is no edge here
+    for (const { specs } of Object.values(truth)) {
+      for (const [s, a] of Object.entries(specs)) if (a.target && !JS.test(a.target)) specs[s] = { external: true };
+    }
+    return { truth, unitsOf: (drawn) => drawn };
+  } };
+}
+
+async function measure(name, entry, fetch) {
+  const { scored, judge } = await judgeOf(entry.lang);
+  const [{ extractFacts }, { openGrammars }, { buildGraph, isManifest, makeContext, resolve }] = await Promise.all(
+    ['facts', 'grammars', 'graph'].map((m) => import(new URL(`${m}.mjs`, LIB).href)));
   const grammars = await openGrammars();
   // without the parser code-map falls back to regexes, and the numbers would describe those
   if (!grammars) throw new SetupError('the parser of code-map is missing: run (cd plugins/code-map && npm ci --ignore-scripts)');
   const root = checkout(name, entry, fetch);
   const files = git(root, 'ls-files', '-z').split('\0').filter((f) => f && fs.lstatSync(path.join(root, f)).isFile());
   const text = (f) => fs.readFileSync(path.join(root, f), 'utf8');
-  const sources = files.filter((f) => JS.test(f) && fs.statSync(path.join(root, f)).size <= MAX_BYTES);
+  const sources = files.filter((f) => scored.test(f) && fs.statSync(path.join(root, f)).size <= MAX_BYTES);
 
   const read = await extractFacts(sources.map((f) => ({ path: f, text: text(f) })), { grammars, forGraph: true });
   const ctx = makeContext(files, Object.fromEntries(files.filter(isManifest).map((f) => [f, text(f)])));
-  const edges = buildGraph(read, ctx).edges.filter((e) => e.kind === 'import' && JS.test(e.to));
+  const { truth, unitsOf } = await judge(root, files, sources);
+  const drawn = new Map();
+  for (const { from, to, kind } of buildGraph(read, ctx).edges) {
+    if (kind !== 'import' || !scored.test(to)) continue;
+    if (!drawn.has(from)) drawn.set(from, []);
+    drawn.get(from).push(to);
+  }
+  const edges = [...drawn].flatMap(([from, tos]) => unitsOf(tos).map((to) => ({ from, to })));
   const mine = Object.fromEntries(read.facts.map((f) => [f.path, {
     imports: f.imports,
-    resolved: Object.fromEntries(f.imports.map((s) => [s, resolve(f.lang, f.path, s, ctx)?.files ?? []])),
+    resolved: Object.fromEntries(f.imports.map((s) => [s, unitsOf(resolve(f.lang, f.path, s, ctx)?.files ?? [])])),
   }]));
-  const truth = truthOf(root, files, sources);
-  // both sides are held to JS/TS and component files: a stylesheet or JSON import is no edge here
-  for (const { specs } of Object.values(truth)) {
-    for (const [s, a] of Object.entries(specs)) if (a.target && !JS.test(a.target)) specs[s] = { external: true };
-  }
   return scoreRepo(truth, mine, edges);
 }
 

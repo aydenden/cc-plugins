@@ -23,6 +23,16 @@
       "wrong packages/js/tests/types/types.test.mts: @eslint/js → packages/js/src/index.js": "TypeScript answers with the `types` file of the package; code-map follows `main`, which is what runs"
     }
   },
+  "etcd": {
+    "edges": 2116,
+    "unscored": 0,
+    "known": {}
+  },
+  "fsnotify": {
+    "edges": 10,
+    "unscored": 0,
+    "known": {}
+  },
   "hono": {
     "edges": 743,
     "unscored": 34,

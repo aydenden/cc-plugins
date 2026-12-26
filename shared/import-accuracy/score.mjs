@@ -4,16 +4,43 @@
  *
  * @typedef {{target: string}|{external: true}|{unscored: string}|{none: true}} Answer
  *   what TypeScript says one specifier names: a repo file, something outside the repo, nothing it
- *   can tell without a build (left out of the score), or no file at all
+ *   can tell without a build (left out of the score), or no file at all. For Go, `target` is a folder
  * @typedef {{specs: Record<string, Answer>}} Truth one file's import specifiers
  * @typedef {{imports: string[], resolved: Record<string, string[]>}} Read code-map's specifiers and files
  */
+import path from 'node:path';
+
 
 /**
  * Whether the file code-map drew is the module TypeScript named. TypeScript prefers `x.ts` and
  * `x.d.ts` over the `x.js` beside them, where a runtime loads the `x.js` that was written.
  */
 const sameModule = (named, drawn) => named === drawn || named.replace(/(\.d)?\.([cm]?)tsx?$/, '.$2js') === drawn;
+
+/** @typedef {{files: string[], maybe: string[]}} Package the files a Go import brings in, and those of its folder another platform or tag would */
+
+/**
+ * A Go import names a folder, and code-map draws an edge to each file of it. Drawn files stand for
+ * their folder when they hold the whole package; a file that is no part of it stays as itself.
+ * @param {string[]} files
+ * @param {Map<string, Package>} packages by folder
+ * @returns {string[]}
+ */
+export function asPackages(files, packages) {
+  const byDir = new Map();
+  for (const f of files) {
+    const dir = path.posix.dirname(f);
+    if (!byDir.has(dir)) byDir.set(dir, []);
+    byDir.get(dir).push(f);
+  }
+  return [...byDir].flatMap(([dir, drawn]) => {
+    const p = packages.get(dir);
+    if (!p) return drawn;
+    const own = drawn.filter((f) => p.files.includes(f) || p.maybe.includes(f));
+    const whole = own.length > 0 && p.files.every((f) => drawn.includes(f));
+    return [...(whole ? [dir] : []), ...drawn.filter((f) => !own.includes(f))];
+  });
+}
 
 /**
  * Compare one repo.
