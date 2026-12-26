@@ -796,13 +796,15 @@ function enclosing(modules = [], sep = '.') {
  * @param {string[]} attributes names written as attributes, whose class may carry the suffix they lack
  * @param {string[]} own the types the file declares, which win over any using
  * @param {{types: Map<string, string[]>, spaces: Map<string, string>, modules?: Map<string, string[]>, sep: string}} index
- * @returns {{targets: Set<string>, ambiguous: Set<string>}}
+ * @returns {{targets: Set<string>, ambiguous: Set<string>, named: Map<string, string[]>}} named: type
+ *   name → the files declaring it
  */
 function typeTargets(reached, around, names, attributes, own, { types, spaces, modules, sep }) {
   const suffixed = new Map(attributes.map((a) => [`${a}Attribute`, a]));
   const targets = new Set();
   const clear = new Set();
   const byName = new Map();
+  const named = new Map();
   for (const { spec, files } of reached) {
     const depth = around.indexOf(spec);
     const level = depth < 0 ? Infinity : depth;
@@ -813,6 +815,7 @@ function typeTargets(reached, around, names, attributes, own, { types, spaces, m
       if (stemOf(to) === typeNamed) {
         targets.add(to);
         clear.add(to);
+        named.set(typeNamed, [to]);
         continue;
       }
       for (const t of types.get(to) ?? []) {
@@ -829,6 +832,7 @@ function typeTargets(reached, around, names, attributes, own, { types, spaces, m
     const best = Math.min(...found.map((f) => f.level));
     if (best === Infinity && own.includes(name)) continue;
     const chosen = found.filter((f) => f.level === best);
+    named.set(name, chosen.map((f) => f.to));
     // parts of one partial type, or one file reached twice, share a namespace
     const torn = best === Infinity && new Set(chosen.map((f) => spaces.get(f.to))).size > 1;
     for (const { to } of chosen) {
@@ -837,7 +841,7 @@ function typeTargets(reached, around, names, attributes, own, { types, spaces, m
     }
   }
   for (const to of clear) ambiguous.delete(to);
-  return { targets, ambiguous };
+  return { targets, ambiguous, named };
 }
 
 /** Of files declaring one full name in different modules of a build, the nearest by folder. */
@@ -1034,7 +1038,8 @@ export function buildGraph({ facts, extractors }, ctx, { env = {} } = {}) {
         if (as ? !names.has(as) : !langCtx.modules?.has(spec) || specs.includes(spec)) continue;
         reached.push({ spec, files: (resolve(lang, from, spec, langCtx)?.files ?? []).filter((to) => sees(from, to)) });
       }
-      const { targets, ambiguous } = typeTargets(reached, around, names, fact.attributes ?? [], types.get(from) ?? [], { types, spaces, modules: langCtx.modules, sep });
+      const { targets, ambiguous, named } = typeTargets(reached, around, names, fact.attributes ?? [], types.get(from) ?? [], { types, spaces, modules: langCtx.modules, sep });
+      unimported.set(from, named);
       for (const to of targets) {
         add(from, to, 'import');
         const edge = edges.get(`${from}\0${to}`);
@@ -1068,7 +1073,7 @@ export function buildGraph({ facts, extractors }, ctx, { env = {} } = {}) {
   const barrelTargets = Object.fromEntries([...barrels.files].map((b) => [b, barrels.everything(b)]));
   return {
     files: facts.map((f) => f.path), edges: [...edges.values()], externals, langs, extractors, barrels: barrelTargets,
-    projects: ctx.projects?.refs ?? {}, ...integrationOf(facts, filesOf, env, typeFinder(facts, types, filesOf, unimported)),
+    projects: ctx.projects?.refs ?? {}, ...integrationOf(facts, filesOf, env, typeFinder(facts, types, filesOf, unimported, { modules, sees })),
   };
 }
 
@@ -1078,11 +1083,27 @@ export function buildGraph({ facts, extractors }, ctx, { env = {} } = {}) {
  * What a type name written in a file means, by the lookup its import edges are drawn by: a type of
  * the file, an import, then what the package and the wildcard imports bring in.
  * @param {Map<string, string[]>} types file → the types it declares
- * @param {Map<string, Map<string, string[]>>} unimported file → type name → its file (packageTargets)
- * @returns {(file: string, ref: string) => {file: string, name: string}|null} null outside the repo
+ * @param {Map<string, Map<string, string[]>>} unimported file → type name → its file (packageTargets,
+ *   typeTargets)
+ * @param {{modules: Map<string, Map<string, string[]>>, sees: (from: string, to: string) => boolean}} spaces
+ *   language → declared namespace → its files; and whether the project of one file reaches another's
+ * @returns {(file: string, ref: string) => {file: string, name: string, files?: string[]}|null} null outside
+ *   the repo; files: all that declare the name, for C#, where types of one name differ by type parameters
  */
-function typeFinder(facts, types, filesOf, unimported) {
+function typeFinder(facts, types, filesOf, unimported, { modules, sees }) {
   const byPath = new Map(facts.map((f) => [f.path, f]));
+  /** The files a name written with its namespace means: whole, or from a namespace around the file on. */
+  const qualified = (file, ref) => {
+    const at = ref.lastIndexOf('.');
+    if (at < 0) return [];
+    const fact = byPath.get(file);
+    for (const around of [...enclosing(fact.modules), null]) {
+      const space = around === null ? ref.slice(0, at) : `${around}.${ref.slice(0, at)}`;
+      const files = (modules.get(fact.lang)?.get(space) ?? []).filter((f) => types.get(f).includes(ref.slice(at + 1)) && sees(file, f));
+      if (files.length) return files;
+    }
+    return [];
+  };
   const importsOf = new Map();
   const importFor = (file, name) => {
     if (!importsOf.has(file)) importsOf.set(file, new Map(byPath.get(file).imports.map((s) => [s.slice(s.lastIndexOf('.') + 1), s])));
@@ -1092,7 +1113,16 @@ function typeFinder(facts, types, filesOf, unimported) {
     // `Outer.Inner`: the outer type is what the file names, and the inner one lives in its file
     const [head] = ref.split('.');
     const name = ref.slice(ref.lastIndexOf('.') + 1);
-    if (types.get(file).includes(head)) return { file, name };
+    const spelled = narrowOf(file) === 'types' ? qualified(file, ref) : [];
+    if (spelled.length) return { file: spelled[0], name, files: spelled };
+    const own = types.get(file).includes(head) ? [file] : [];
+    // an import of a namespace names no type, and what is written before a name may be a namespace
+    if (narrowOf(file) === 'types') {
+      const reached = unimported.get(file);
+      const files = [...own, ...(reached?.get(head) ?? (own.length ? [] : reached?.get(name)) ?? [])];
+      return files.length ? { file: files[0], name, files } : null;
+    }
+    if (own.length) return { file, name };
     const spec = importFor(file, head);
     const to = (spec === undefined ? unimported.get(file)?.get(head) : filesOf(byPath.get(file), spec))?.[0];
     return to ? { file: to, name } : null;
@@ -1115,7 +1145,7 @@ function integrationOf(facts, filesOf, env, typeOf) {
   const r = link(points, { env, unread });
   const diUnread = facts.filter((f) => f.extractor === 'regex' && diPackOf(grammarOf(f.path))).map((f) => f.path);
   const inTests = (file) => Boolean(diPackOf(grammarOf(file))?.tests?.test(file));
-  const di = pairInjections(facts.filter((f) => f.di).map((f) => ({ file: f.path, ...f.di })), typeOf, {
+  const di = pairInjections(facts.filter((f) => f.di).map((f) => ({ file: f.path, space: (f.modules ?? []).join(','), ...f.di })), typeOf, {
     unread: diUnread, reaches: (from, to) => inTests(from) || !inTests(to),
   });
   return {

@@ -13,6 +13,14 @@
  *   fields left to fill: the final ones and those marked by `required`
  * - `wrappers` generic types that stand for their last type argument
  * - `tests` regex on a file's path: sources the rest of the repo is built without
+ *
+ * A framework that registers by calls has these instead of the annotations that register:
+ * - `activated`, `activatedName` attributes, and a pattern of class names, of what the framework
+ *   makes by itself and so injects without a registration
+ * - `register`, `describe` methods registering a class for a type; the second on `ServiceDescriptor`
+ * - `registerItself` methods whose one type argument is both the type and the class
+ * - `locate` methods that ask for their type argument; `create` ones that make it
+ * - `endpoint` methods whose handler is handed its parameters
  */
 export const DI_PACKS = [
   {
@@ -29,6 +37,22 @@ export const DI_PACKS = [
     wrappers: ['List', 'Set', 'Collection', 'Map', 'Optional', 'ObjectProvider', 'Provider', 'ObjectFactory', 'Stream'],
     // the source sets of Maven and Gradle
     tests: /(^|\/)src\/(test|testFixtures|integrationTest)\//,
+  },
+  {
+    framework: 'aspnet',
+    grammar: 'c_sharp',
+    activated: ['ApiController'],
+    activatedName: /Controller$/,
+    inject: ['FromServices', 'FromKeyedServices'],
+    register: /^(Try)?Add(Keyed)?(Scoped|Transient|Singleton)$/,
+    describe: /^((Keyed)?(Scoped|Transient|Singleton)|Describe(Keyed)?)$/,
+    registerItself: /^Add(HostedService|HttpClient|\w*DbContext(Pool)?)$/,
+    locate: /^Get(Required)?(Keyed)?Services?$/,
+    create: ['CreateInstance', 'GetServiceOrCreateInstance'],
+    endpoint: /^Map(Get|Post|Put|Patch|Delete|Methods)?$/,
+    wrappers: ['IEnumerable', 'Lazy', 'Func', 'IReadOnlyList', 'IReadOnlyCollection'],
+    // a project of tests by the name of its folder, or a folder of them
+    tests: /(^|\/)([Tt]ests?|\w[\w.-]*Tests?)\//,
   },
 ];
 

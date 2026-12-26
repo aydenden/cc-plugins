@@ -1,23 +1,29 @@
 /**
  * What one file says about dependency injection: the types it declares with what they extend, the
  * types it asks to be handed, and the classes it registers. Names stay as written; di.mjs joins them
- * across files. Framework names live in di-packs.mjs.
+ * across files. Framework names live in di-packs.mjs. Java is read here, C# in injections-csharp.mjs.
  */
 
 import { diPackOf } from './di-packs.mjs';
+import { csharpInjections } from './injections-csharp.mjs';
 
 /**
  * @typedef {object} DiType
- * @property {string} name its own name, without the types around it
+ * @property {string} name its own name, without the types around it; with the count of its type
+ *   parameters, Foo`1, in a language where that makes another type
  * @property {number} line
  * @property {true} [abstract] cannot be instantiated: an interface, an annotation, an abstract class
  * @property {string[]} [supers] the types it extends and implements, as written
  * @property {true} [bean] marked to be made and injected by the container
  * @property {string[]} [anns] its other annotations, which may themselves be marked so
- * @typedef {{type: string, line: number, by?: string}} DiWant a type asked for; `by` the class whose
- *   constructor asks, which counts only when the container makes that class
- * @typedef {{makes: string[], returns?: string, line: number}} DiGive a registration: the classes it
- *   writes out, and the type it declares to return
+ * @property {true} [activated] made and injected by the framework, though registered nowhere
+ * @property {true} [built] of a language with partial types, whether its constructor takes anything
+ * @property {true} [partial] one part of a type other files may declare parts of
+ * @typedef {{type: string, line: number, by?: string, ifGiven?: true}} DiWant a type asked for; `by` the
+ *   class whose constructor asks, which counts only when the container makes that class. With `ifGiven`
+ *   a want that does not count so, counts when the type asked for is registered
+ * @typedef {{makes: string[], returns?: string, as?: string, line: number}} DiGive a registration: the
+ *   classes it writes out, and the type it declares to return; or `as`, the one type it registers for
  * @typedef {{types: DiType[], wants: DiWant[], gives: DiGive[]}} Injections
  */
 
@@ -120,17 +126,24 @@ function readType(n, pack, out) {
   }
 }
 
+function javaInjections(pack, { nodes, types }) {
+  const out = { types: [], wants: [], gives: [] };
+  nodes.forEach((n, i) => { if (DECLARATIONS.has(types[i]) && n.childForFieldName('name')) readType(n, pack, out); });
+  return out;
+}
+
+const READERS = { java: javaInjections, c_sharp: csharpInjections };
+
 /**
  * Read a file's part in dependency injection.
  * @param {string} grammar
  * @param {{nodes: import('web-tree-sitter').Node[], types: string[]}} walk the file's walk (syntax.mjs
  *   walkTree), which holds every type declaration
- * @returns {Injections|null} null when no framework is read in this grammar, or the file declares no type
+ * @returns {Injections|null} null when no framework is read in this grammar, or the file says nothing
  */
-export function injectionsOf(grammar, { nodes, types }) {
+export function injectionsOf(grammar, walk) {
   const pack = diPackOf(grammar);
   if (!pack) return null;
-  const out = { types: [], wants: [], gives: [] };
-  nodes.forEach((n, i) => { if (DECLARATIONS.has(types[i]) && n.childForFieldName('name')) readType(n, pack, out); });
-  return out.types.length ? out : null;
+  const out = READERS[grammar](pack, walk);
+  return out.types.length || out.wants.length || out.gives.length ? out : null;
 }

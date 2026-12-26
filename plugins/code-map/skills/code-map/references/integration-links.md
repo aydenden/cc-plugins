@@ -8,23 +8,31 @@ import 가 잇지 않는 파일 사이의 연결 — 프론트 호출과 그 요
 
 ## 주입 (`di`)
 
-방향은 주입받는 파일 → 구현 파일이고 키는 요청한 타입의 이름이다. 지금은 Spring 의 `.java` 파일만 읽는다.
+방향은 주입받는 파일 → 구현 파일이고 키는 요청한 타입의 이름이다. 지금은 Spring 의 `.java` 파일과 ASP.NET 의 `.cs` 파일만 읽는다.
 
 | 상태 | 조건 | 남는 곳 |
 |---|---|---|
-| 확정 | 구현에 `@Service` 같은 애너테이션이 있거나 `@Bean` 메서드가 `return new T()` 로 만들거나 구체 클래스를 반환한다 | `conf: fact` |
-| 추정 | 등록에서 클래스를 읽지 못해 `implements`·`extends` 로 찾았다. 확정이 하나라도 있으면 추정은 올리지 않는다 | `conf: inferred` |
+| 확정 | 등록에 구현 클래스가 적혀 있다. 프레임워크마다 읽는 등록은 아래에 있다 | `conf: fact` |
+| 추정 | 등록에서 클래스를 읽지 못해 상속 관계(`implements`·`extends`, C# 의 `: I`)로 찾았다. 확정이 하나라도 있으면 추정은 올리지 않는다 | `conf: inferred` |
 | 후보 | 구현 파일이 둘 이상이다. `List<T>` 로 모두 받는 자리도 여기에 든다 | `ambiguous` |
 | 모름 | 저장소의 타입을 요청하는데 구현이 없다. `no-binding` 은 등록도 구현도 없는 것(MyBatis 매퍼, Spring Data 저장소), `no-class` 는 등록은 있지만 클래스가 적혀 있지 않은 것이다 | `unresolved` |
 
 - 요청한 타입이 구현 자신이거나 둘이 한 파일에 있으면 링크를 만들지 않는다. import 간선이 이미 잇는다.
 - 저장소 밖의 타입을 요청한 것은 기록하지 않는다.
-- `src/main` 의 코드에는 `src/test` 의 구현을 잇지 않는다.
-- `@Qualifier`·`@Primary`·프로필·조건은 따지지 않으므로 후보에는 실행할 때 빠지는 구현도 있다.
+- 테스트가 아닌 코드에는 테스트의 구현을 잇지 않는다. Spring 은 `src/test`, C# 은 `tests` 나 `Foo.Tests` 같은 폴더를 테스트로 본다.
+- `@Qualifier`·`@Primary`·프로필·조건, .NET 의 키와 `if` 는 따지지 않으므로 후보에는 실행할 때 빠지는 구현도 있다.
 - 등록했지만 요청하는 파일을 찾지 못한 구현은 `unasked` 에 남는다. 프레임워크가 직접 부르는 클래스가 대부분이다.
-- XML 이나 라이브러리가 등록한 빈, 전체 이름(`a.b.C`)으로 적은 타입, Kotlin 은 읽지 않는다.
 
-애너테이션 이름은 `scripts/lib/di-packs.mjs` 가 정한다.
+| | 등록 | 요청 |
+|---|---|---|
+| Spring | `@Service` 같은 애너테이션, `return new T()` 로 만들거나 구체 클래스를 반환하는 `@Bean` 메서드 | 생성자, `@Autowired` 필드·메서드, Lombok 생성자, `@Bean` 메서드의 인자 |
+| ASP.NET | `AddScoped<I, T>()` 와 같은 계열, `typeof(I), typeof(T)`, `sp => new T()`, `ServiceDescriptor`, `AddHttpClient`·`AddHostedService`·`Add…DbContext` | 생성자(인자가 가장 많은 것), `GetService<T>()`, `[FromServices]`, 최소 API 핸들러의 인자 |
+
+- ASP.NET 에서는 등록이 보이지 않는 클래스라도 등록된 타입을 생성자로 받으면 주입받는 쪽으로 본다. 메시지 핸들러와 미들웨어가 그렇다. 테스트 코드나 손으로 `new` 하는 클래스도 함께 잡힐 수 있다.
+- ASP.NET 에서 `AddSingleton<I>(obj)` 처럼 만든 객체를 넘기면 클래스가 적혀 있지 않으므로 추정이 된다.
+- 다음은 읽지 않는다. Spring 은 XML 이나 라이브러리가 등록한 빈, 전체 이름(`a.b.C`)으로 적은 타입, Kotlin 이다. ASP.NET 은 어셈블리 스캔, `GetService(typeof(T))`, Razor 의 `@inject`, 네임스페이스 없이 선언한 타입이다.
+
+애너테이션과 메서드의 이름은 `scripts/lib/di-packs.mjs` 가 정한다.
 
 ## 그림과 명령
 
