@@ -7,6 +7,8 @@
  * off the code only restates what the code does.
  */
 
+import { DI_KIND } from './link.mjs';
+
 /**
  * @typedef {object} SkeletonEvent
  * @property {string} type event name, `SEND_` at the end a link starts from, `RECEIVE_` where it lands
@@ -63,7 +65,8 @@ function walk(edges, from, depth) {
     const next = new Set();
     for (const e of edges) {
       if (!frontier.has(e.from)) continue;
-      if (e.conf) crossed.add(e);
+      // an injected class is called in place: the walk goes on through it, but no message crosses
+      if (e.conf && e.kind !== DI_KIND) crossed.add(e);
       if (!reached.has(e.to)) { reached.add(e.to); next.add(e.to); }
     }
     frontier = next;

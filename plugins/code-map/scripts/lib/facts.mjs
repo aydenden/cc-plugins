@@ -7,6 +7,7 @@
  */
 
 import { readsRefs, specsOf as regexSpecs } from './graph.mjs';
+import { injectionsOf } from './injections.mjs';
 import { fileTagOf, grammarOf, langOf, narrowOf, packOf } from './packs.mjs';
 import { pointsOf, pointTypes } from './points.mjs';
 import { idleInjectionPatterns, injectedCode, patternRoot, readSyntax, walkTree } from './syntax.mjs';
@@ -68,6 +69,8 @@ function injectionMatches(query, root) {
  *   a re-export carries the specifier it passes on (syntax.mjs SyntaxFacts). Empty when regex read it
  * @property {Array<Omit<import('./link.mjs').Point, 'file'>>} [points] integration points (points.mjs);
  *   absent when the file has none or regex read it
+ * @property {import('./injections.mjs').Injections} [di] what it asks to be handed and registers; only for
+ *   a grammar di-packs.mjs has a row for
  */
 
 /**
@@ -102,6 +105,8 @@ export async function extractFacts(sources, { grammars = null, forGraph = false 
     const walk = walkTree(tree.rootNode, pack, pointTypes(grammar), { forGraph });
     const read = readSyntax(tree.rootNode, pack, walk);
     read.points = pointsOf(tree.rootNode, grammar, path, walk);
+    const di = injectionsOf(grammar, walk);
+    read.di = di ? [di] : [];
     let embeds = [];
     if (depth < MAX_EMBED_DEPTH) {
       const injections = await grammars.injections?.(grammar);
@@ -145,6 +150,7 @@ export async function extractFacts(sources, { grammars = null, forGraph = false 
       binds: Object.fromEntries(read.binds),
       exports: read.exports,
       ...(read.points?.length && { points: read.points }),
+      ...(read.di?.length && { di: read.di[0] }),
     });
   }
   return { facts, extractors: extractorsOf(facts) };

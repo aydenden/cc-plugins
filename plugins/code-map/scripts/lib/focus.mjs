@@ -8,6 +8,7 @@
  */
 
 import { langOf } from './graph.mjs';
+import { DI_KIND } from './link.mjs';
 
 /** Hops of importers fileFocus follows when none is given. */
 export const DEFAULT_FOCUS_DEPTH = 2;
@@ -42,6 +43,30 @@ export function fileFocus(graph, file, depth = DEFAULT_FOCUS_DEPTH) {
     if (!nodes.has(e.to)) nodes.set(e.to, -1);
   }
   return { nodes, edges };
+}
+
+// files or names listed in one note before the rest are only counted
+const NOTED = 10;
+const listed = (xs) => `${xs.slice(0, NOTED).join(', ')}${xs.length > NOTED ? ` and ${xs.length - NOTED} more` : ''}`;
+
+/**
+ * What is not known about the injections a file takes part in, a line each: types it asks for or
+ * declares whose implementation was not found, and implementations it registers that no file was
+ * found to ask for. Without these an empty answer would read as "nothing depends on it".
+ * @param {{unresolved?: Array<{file: string, line: number, kind: string, why: string, key?: string, of?: string}>, unasked?: Array<{file: string, name: string}>}} graph
+ * @param {string} file
+ * @returns {string[]}
+ */
+export function injectionNotes({ unresolved = [], unasked = [] }, file) {
+  const missing = unresolved.filter((u) => u.kind === DI_KIND);
+  const asks = missing.filter((u) => u.file === file);
+  const notes = asks.length ? [`injected here, implementation not found: ${listed(asks.map((u) => `${u.key} (line ${u.line}, ${u.why})`))}`] : [];
+  for (const [key, us] of Map.groupBy(missing.filter((u) => u.of === file && u.file !== file), (u) => u.key)) {
+    notes.push(`${key} is injected into ${us.length} file(s), implementation not found (${us[0].why}): ${listed(us.map((u) => u.file))}`);
+  }
+  const idle = unasked.filter((u) => u.file === file).map((u) => u.name);
+  if (idle.length) notes.push(`registered for injection, no file asking for it found: ${listed(idle)} — not proof that nothing uses it`);
+  return notes;
 }
 
 /**

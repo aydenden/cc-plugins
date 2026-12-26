@@ -1,16 +1,36 @@
 # 통합 링크 — import 가 잇지 않는 연결
 
-import 가 잇지 않는 파일 사이의 연결 — 프론트 호출과 그 요청을 받는 서버 라우트, RPC·이벤트 발행과 구독, 같은 테이블을 쓰는 ORM 엔티티·쿼리, 같은 키를 쓰고 읽는 프론트 상태 — 를 `graph.json` 의 `links` 에 따로 둔다.
+import 가 잇지 않는 파일 사이의 연결 — 프론트 호출과 그 요청을 받는 서버 라우트, RPC·이벤트 발행과 구독, 같은 테이블을 쓰는 ORM 엔티티·쿼리, 같은 키를 쓰고 읽는 프론트 상태, 주입받는 쪽과 구현 — 를 `graph.json` 의 `links` 에 따로 둔다.
 
 ## 링크 한 줄
 
-각 링크는 양 끝 파일·줄, 종류(`http`·`rpc`·`event`·`table`·`state`), 키, 신뢰도(`fact`: 키가 코드에 적혀 있음, `inferred`: 규약으로 채움)를 갖고, 받는 쪽이 둘 이상이면 `ambiguous` 다. 짝을 못 찾은 지점은 이유와 함께 `unresolved` 에, 문법이 못 읽어 지점을 놓쳤을 수 있는 파일은 종류별 `coverage` 의 gaps 에 남는다.
+각 링크는 양 끝 파일·줄, 종류(`http`·`rpc`·`event`·`table`·`state`·`di`), 키, 신뢰도(`fact`: 키가 코드에 적혀 있음, `inferred`: 규약으로 채움)를 갖고, 받는 쪽이 둘 이상이면 `ambiguous` 다. 짝을 못 찾은 지점은 이유와 함께 `unresolved` 에, 문법이 못 읽어 지점을 놓쳤을 수 있는 파일은 종류별 `coverage` 의 gaps 에 남는다.
+
+## 주입 (`di`)
+
+방향은 주입받는 파일 → 구현 파일이고 키는 요청한 타입의 이름이다. 지금은 Spring 의 `.java` 파일만 읽는다.
+
+| 상태 | 조건 | 남는 곳 |
+|---|---|---|
+| 확정 | 구현에 `@Service` 같은 애너테이션이 있거나 `@Bean` 메서드가 `return new T()` 로 만들거나 구체 클래스를 반환한다 | `conf: fact` |
+| 추정 | 등록에서 클래스를 읽지 못해 `implements`·`extends` 로 찾았다. 확정이 하나라도 있으면 추정은 올리지 않는다 | `conf: inferred` |
+| 후보 | 구현 파일이 둘 이상이다. `List<T>` 로 모두 받는 자리도 여기에 든다 | `ambiguous` |
+| 모름 | 저장소의 타입을 요청하는데 구현이 없다. `no-binding` 은 등록도 구현도 없는 것(MyBatis 매퍼, Spring Data 저장소), `no-class` 는 등록은 있지만 클래스가 적혀 있지 않은 것이다 | `unresolved` |
+
+- 요청한 타입이 구현 자신이거나 둘이 한 파일에 있으면 링크를 만들지 않는다. import 간선이 이미 잇는다.
+- 저장소 밖의 타입을 요청한 것은 기록하지 않는다.
+- `src/main` 의 코드에는 `src/test` 의 구현을 잇지 않는다.
+- `@Qualifier`·`@Primary`·프로필·조건은 따지지 않으므로 후보에는 실행할 때 빠지는 구현도 있다.
+- 등록했지만 요청하는 파일을 찾지 못한 구현은 `unasked` 에 남는다. 프레임워크가 직접 부르는 클래스가 대부분이다.
+- XML 이나 라이브러리가 등록한 빈, 전체 이름(`a.b.C`)으로 적은 타입, Kotlin 은 읽지 않는다.
+
+애너테이션 이름은 `scripts/lib/di-packs.mjs` 가 정한다.
 
 ## 그림과 명령
 
-- path 와 focus --file 은 import 간선과 통합 링크를 함께 건너간다. Mermaid 에서 import 는 `-->`, 확인된 링크는 `==>`, 추정 링크는 `-.->` 이고 라벨은 `종류 키`(동점이면 끝에 `?`)다. 따라갈 종류는 `--kinds` 로 고른다. map·hubs 는 의존 간선만 본다.
+- path 와 focus --file 은 import 간선과 통합 링크를 함께 건너간다. Mermaid 에서 import 는 `-->`, 확인된 링크는 `==>`, 추정 링크는 `-.->` 이고 라벨은 `종류 키`(동점이면 끝에 `?`)다. 따라갈 종류는 `--kinds` 로 고른다. map·hubs·cycles 는 의존 간선만 본다.
 - `extract --env VITE_API=/api,…` 는 URL·키를 만드는 환경 변수 값을 준다. `.env` 파일은 읽지 않는다. 준 값은 `graph.json` 에 남아 다음 실행이 그대로 쓰고, 값이 바뀌면 그래프를 다시 만든다.
-- `skeleton --from <파일> --out flow.model.mjs` 는 그 파일에서 `--depth` 홉 안에 건너는 링크마다 `SEND_…`·`RECEIVE_…` 이벤트를 model.json 그룹별 병렬 영역에 넣은 states 모델을 쓴다. 규칙은 비워 둔다 — 쓰는 법은 `states-model.md` "통합 지점에서 시작하기".
+- `skeleton --from <파일> --out flow.model.mjs` 는 그 파일에서 `--depth` 홉 안에 건너는 링크마다 `SEND_…`·`RECEIVE_…` 이벤트를 model.json 그룹별 병렬 영역에 넣은 states 모델을 쓴다. `di` 링크는 따라가기만 하고 이벤트로 만들지 않는다. 규칙은 비워 둔다 — 쓰는 법은 `states-model.md` "통합 지점에서 시작하기".
 
 ## 잇지 않는 것
 

@@ -59,3 +59,11 @@ test('two links that would share an event name keep apart by a number', () => {
   assert.deepEqual(skeletonOf(twice, 'a.ts', { groupOf: one }).regions[0].events.map((e) => e.type),
     ['SEND_HTTP_GET_X', 'RECEIVE_HTTP_GET_X', 'SEND_HTTP_GET_X_2', 'RECEIVE_HTTP_GET_X_2']);
 });
+
+test('an injected class is walked through, and is no message of the flow', () => {
+  const wired = { files: ['web/a.java', 'web/impl.java', 'srv/user.java'], edges: [
+    { from: 'web/a.java', to: 'web/impl.java', kind: 'di', key: 'Users', conf: 'fact', lines: [3, 5] },
+    { from: 'web/impl.java', to: 'srv/user.java', kind: 'table', key: 'users', conf: 'fact', lines: [2, 5] },
+  ] };
+  assert.deepEqual(skeletonOf(wired, 'web/a.java', { groupOf }).regions.flatMap((r) => r.events.map((e) => e.type)), ['SEND_TABLE_USERS', 'RECEIVE_TABLE_USERS']);
+});

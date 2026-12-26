@@ -25,10 +25,10 @@ import { emit, provenanceLine } from './lib/emit.mjs';
 import { blobOid, mergeFacts, planFacts } from './lib/fact-cache.mjs';
 import { extractInParallel, openPool, threadsFor } from './lib/fact-pool.mjs';
 import { extractFacts } from './lib/facts.mjs';
-import { DEFAULT_FOCUS_DEPTH, DEFAULT_TOP, fileFocus, hubs, pathBetween, symbolFocus, textSymbolFocus } from './lib/focus.mjs';
+import { DEFAULT_FOCUS_DEPTH, DEFAULT_TOP, fileFocus, hubs, injectionNotes, pathBetween, symbolFocus, textSymbolFocus } from './lib/focus.mjs';
 import { buildGraph, isManifest, langOf, makeContext } from './lib/graph.mjs';
 import { parseBatch, parseTree, rangeEnds } from './lib/git-tree.mjs';
-import { LINK_KINDS } from './lib/link.mjs';
+import { DI_KIND, LINK_KINDS } from './lib/link.mjs';
 import { fromMachine, loadXstate } from './lib/machine.mjs';
 import { openGrammars } from './lib/grammars.mjs';
 import { assignFiles, buildView, busiestBoxes, DEFAULT_MAX_EDGES, foldChanges, groupsWithChanges, validateModel, viewWarnings } from './lib/model.mjs';
@@ -67,7 +67,7 @@ const FILTER_OPTIONS = [
   ['--fold-barrels', 'skip re-export-only files: an import of one goes to the files its names come from'],
 ];
 const COLLAPSE_OPTION = ['--collapse N|RE', 'fold files into their first N folders, or into what RE matches (focus: with --file only)'];
-const KINDS_OPTION = ['--kinds import,http,…', 'follow only these edges: import, or a link kind (http, rpc, event, table, state); all by default'];
+const KINDS_OPTION = ['--kinds import,http,…', `follow only these edges: import, or a link kind (${LINK_KINDS.join(', ')}); all by default`];
 
 /** Each command: what it does, and its options in the order a reader needs them. */
 const HELP = {
@@ -939,6 +939,7 @@ async function cmdFocus(args) {
     const { text, dropped } = output({ title: `Who depends on ${args.file}`, nodes: list, edges: shown }, args, provenance);
     if (dropped) notes.push(`${dropped} file(s) left off the chart`);
     notes.push(`importers by hop: ${[...nodes].filter(([, h]) => h > 0).length}, imported by it: ${[...nodes].filter(([, h]) => h < 0).length}`);
+    if (kindsArg(args)?.includes(DI_KIND) ?? true) notes.push(...injectionNotes(graph, args.file));
     return { text, notes };
   }
   if (args.symbol) {

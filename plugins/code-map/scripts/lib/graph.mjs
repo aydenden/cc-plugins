@@ -10,7 +10,9 @@
 
 import path from 'node:path';
 
-import { link } from './link.mjs';
+import { diPackOf } from './di-packs.mjs';
+import { pairInjections } from './di.mjs';
+import { DI_KIND, link } from './link.mjs';
 import { grammarOf, narrowOf, packOf } from './packs.mjs';
 import { pointKinds } from './points.mjs';
 import { resolveByRule } from './resolve.mjs';
@@ -966,6 +968,8 @@ export function buildGraph({ facts, extractors }, ctx, { env = {} } = {}) {
   // the barrel pass asks again about specifiers this loop resolves; resolving costs most of the build.
   // Keyed file → spec → files: a joined string key would be built and hashed anew on every ask
   const resolvedSpecs = new Map();
+  // file → type name → its file, where the language finds types without an import
+  const unimported = new Map();
   for (const fact of facts) {
     const { path: from, lang, imports } = fact;
     langs[lang] = (langs[lang] ?? 0) + 1;
@@ -979,6 +983,7 @@ export function buildGraph({ facts, extractors }, ctx, { env = {} } = {}) {
     const answers = new Map();
     resolvedSpecs.set(from, answers);
     const declared = how === 'package' ? packageTargets(fact, langCtx, types) : null;
+    if (declared) unimported.set(from, declared.names);
     for (const spec of specs) {
       const r = declared?.specs.get(spec) ?? resolve(lang, from, spec, langCtx);
       answers.set(spec, r?.files ?? []);
@@ -1031,30 +1036,66 @@ export function buildGraph({ facts, extractors }, ctx, { env = {} } = {}) {
   const barrelTargets = Object.fromEntries([...barrels.files].map((b) => [b, barrels.everything(b)]));
   return {
     files: facts.map((f) => f.path), edges: [...edges.values()], externals, langs, extractors, barrels: barrelTargets,
-    projects: ctx.projects?.refs ?? {}, ...integrationOf(facts, filesOf, env),
+    projects: ctx.projects?.refs ?? {}, ...integrationOf(facts, filesOf, env, typeFinder(facts, types, filesOf, unimported)),
   };
 }
 
 // --- Integration links ---
 
 /**
- * The joins between files that no import makes — a call and the route serving it, and so on —
- * kept apart from `edges`, which every view reads as dependencies.
- * @returns {{links: Array<{from: string, to: string, kind: string, key: string, conf: string, lines: [number, number], ambiguous?: true}>,
- *   coverage: Record<string, {complete: boolean, gaps: object[]}>, unresolved: Array<{file: string, line: number, kind: string, why: string}>}}
+ * What a type name written in a file means, by the lookup its import edges are drawn by: a type of
+ * the file, an import, then what the package and the wildcard imports bring in.
+ * @param {Map<string, string[]>} types file → the types it declares
+ * @param {Map<string, Map<string, string[]>>} unimported file → type name → its file (packageTargets)
+ * @returns {(file: string, ref: string) => {file: string, name: string}|null} null outside the repo
  */
-function integrationOf(facts, filesOf, env) {
+function typeFinder(facts, types, filesOf, unimported) {
+  const byPath = new Map(facts.map((f) => [f.path, f]));
+  const importsOf = new Map();
+  const importFor = (file, name) => {
+    if (!importsOf.has(file)) importsOf.set(file, new Map(byPath.get(file).imports.map((s) => [s.slice(s.lastIndexOf('.') + 1), s])));
+    return importsOf.get(file).get(name);
+  };
+  return (file, ref) => {
+    // `Outer.Inner`: the outer type is what the file names, and the inner one lives in its file
+    const [head] = ref.split('.');
+    const name = ref.slice(ref.lastIndexOf('.') + 1);
+    if (types.get(file).includes(head)) return { file, name };
+    const spec = importFor(file, head);
+    const to = (spec === undefined ? unimported.get(file)?.get(head) : filesOf(byPath.get(file), spec))?.[0];
+    return to ? { file: to, name } : null;
+  };
+}
+
+/**
+ * The joins between files that no import makes — a call and the route serving it, a file and the
+ * class it is handed, and so on — kept apart from `edges`, which every view reads as dependencies.
+ * @returns {{links: Array<{from: string, to: string, kind: string, key: string, conf: string, lines: [number, number], ambiguous?: true}>,
+ *   coverage: Record<string, {complete: boolean, gaps: object[]}>, unresolved: Array<{file: string, line: number, kind: string, why: string, key?: string, of?: string}>,
+ *   unasked: Array<{file: string, line: number, name: string}>}} an injected type not found has its name in
+ *   `key` and its file in `of`; unasked lists the registered classes no file was found to ask for
+ */
+function integrationOf(facts, filesOf, env, typeOf) {
   const points = globalNames(facts, filesOf);
   const unread = facts.filter((f) => f.extractor === 'regex')
     .map((f) => ({ file: f.path, kinds: pointKinds(grammarOf(f.path)) }))
     .filter((u) => u.kinds.length);
   const r = link(points, { env, unread });
+  const diUnread = facts.filter((f) => f.extractor === 'regex' && diPackOf(grammarOf(f.path))).map((f) => f.path);
+  const inTests = (file) => Boolean(diPackOf(grammarOf(file))?.tests?.test(file));
+  const di = pairInjections(facts.filter((f) => f.di).map((f) => ({ file: f.path, ...f.di })), typeOf, {
+    unread: diUnread, reaches: (from, to) => inTests(from) || !inTests(to),
+  });
   return {
-    links: r.links.map((l) => ({
+    links: [...r.links, ...di.links].map((l) => ({
       from: l.from.file, to: l.to.file, kind: l.kind, key: l.key, conf: l.conf, lines: [l.from.line, l.to.line], ...(l.ambiguous && { ambiguous: true }),
     })),
-    coverage: r.coverage,
-    unresolved: r.unresolved.map((u) => ({ file: u.point.file, line: u.point.line, kind: u.point.kind, why: u.why })),
+    coverage: { ...r.coverage, [DI_KIND]: di.coverage },
+    unresolved: [
+      ...r.unresolved.map((u) => ({ file: u.point.file, line: u.point.line, kind: u.point.kind, why: u.why })),
+      ...di.unresolved.map(({ point, why }) => ({ ...point, why })),
+    ],
+    unasked: di.unasked,
   };
 }
 

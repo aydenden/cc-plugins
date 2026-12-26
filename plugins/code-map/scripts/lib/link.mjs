@@ -53,8 +53,11 @@ const KINDS = {
   state: { roles: ['write', 'read'], match: 'keys' },
 };
 
+/** The kind of a link to an injected class: it joins types, not keys, so di.mjs makes it. */
+export const DI_KIND = 'di';
+
 /** The link kinds, as `--kinds` names them. */
-export const LINK_KINDS = Object.keys(KINDS);
+export const LINK_KINDS = [...Object.keys(KINDS), DI_KIND];
 
 const CONF = ['inferred', 'fact'];
 const weaker = (a, b) => CONF[Math.min(CONF.indexOf(a), CONF.indexOf(b))];

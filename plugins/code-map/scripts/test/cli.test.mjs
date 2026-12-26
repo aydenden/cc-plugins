@@ -891,7 +891,34 @@ test('path and focus cross integration links, drawn apart from imports; --kinds 
 
   const bad = run(['path', '--from', 'web/page.ts', '--to', 'srv/db.ts', '--kinds', 'grpc']);
   assert.equal(bad.status, 2);
-  assert.match(bad.stderr, /--kinds.*"grpc".*import, http, rpc, event, table, state/);
+  assert.match(bad.stderr, /--kinds.*"grpc".*import, http, rpc, event, table, state, di/);
+});
+
+test('focus reaches who a class is injected into, and says so when an injection could not be followed', needsInstall, (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const { repo } = committedRepo(tmp, {
+    'p/Port.java': 'package p;\npublic interface Port {}\n',
+    'p/Impl.java': 'package p;\n@Service class Impl implements Port {}\n',
+    'p/Mapper.java': 'package p;\npublic interface Mapper {}\n',
+    'p/Shop.java': 'package p;\n@Service class Shop {\n  Shop(Port port, Mapper mapper) {}\n}\n',
+    'p/Job.java': 'package p;\n@Component class Job implements Runnable {}\n',
+  });
+  const cache = path.join(tmp, 'cache');
+  const focus = (file, ...more) => {
+    const r = cm(['focus', '--file', file, ...more, '--repo', repo], cache);
+    assert.equal(r.status, 0, r.stderr);
+    return r;
+  };
+  const impl = focus('p/Impl.java');
+  assert.match(impl.stdout, /f_p_Shop_java ==>\|di Port\| f_p_Impl_java/);
+  assert.doesNotMatch(impl.stderr, /not found|registered/);
+  assert.match(focus('p/Shop.java').stderr, /injected here, implementation not found: Mapper \(line 3, no-binding\)/);
+  assert.match(focus('p/Mapper.java').stderr, /Mapper is injected into 1 file\(s\), implementation not found \(no-binding\): p\/Shop\.java/);
+  assert.match(focus('p/Job.java').stderr, /registered for injection, no file asking for it found: Job — not proof/);
+  assert.doesNotMatch(focus('p/Shop.java', '--kinds', 'import').stderr, /implementation not found/, 'a kind not followed is not reported on');
+  // structure follows the direction of the code, so an injected class adds no dependency
+  assert.match(cm(['cycles', '--repo', repo], cache).stdout, /no cycles/);
 });
 
 test('skeleton writes a state model of the integration points a flow from a file crosses, and check explores it as written', needsInstall, (t) => {
