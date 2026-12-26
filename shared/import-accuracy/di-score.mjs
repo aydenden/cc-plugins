@@ -4,11 +4,14 @@
  * A pair is a file that is handed a class and the file of that class. Where the class stands in the
  * file of the type asked for, the reference to the type already joins the two, so such a pair is
  * neither wanted nor wrong.
+ *
+ * Where the oracle found no class written, a guess cannot be held to a registration. It is right when
+ * the oracle too finds that class under the type; the pair is not wanted, since nothing says it is handed.
  */
 const pct = (n, d) => (d ? Math.round((n / d) * 10000) / 100 : null);
 
 /**
- * @param {Array<{file: string, type: string|null, impls: string[], class: string}>} points as java-oracle.mjs springInjections
+ * @param {Array<{file: string, type: string|null, impls: string[], subtypes?: string[], class: string}>} points as java-oracle.mjs springInjections
  * @param {Array<{from: string, to: string, kind: string, conf: 'fact'|'inferred'}>} links code-map's links, of every kind
  * @param {Map<string, Set<string>>} drawn code-map's import edges, file → files
  * @param {(f: string) => boolean} isTest the oracles read no injection of a test, so its links are left out
@@ -18,6 +21,8 @@ export function scoreDi(points, links, drawn, isTest) {
   const key = (from, to) => `${from}\0${to}`;
   const wanted = new Map();
   const allowed = new Set();
+  const guessable = new Set();
+  for (const p of points) if (!p.impls.length) for (const sub of p.subtypes ?? []) guessable.add(key(p.file, sub));
   for (const p of points) for (const impl of p.impls) {
     if (impl === p.file) continue;
     allowed.add(key(p.file, impl));
@@ -30,7 +35,7 @@ export function scoreDi(points, links, drawn, isTest) {
     if (mine.get(k)?.conf !== 'fact') mine.set(k, { from: l.from, to: l.to, conf: l.conf });
   }
   const missed = [...wanted].filter(([k, { from, to }]) => !mine.has(k) && !drawn.get(from)?.has(to)).map(([, p]) => p);
-  const wrong = [...mine].filter(([k]) => !allowed.has(k)).map(([, l]) => l);
+  const wrong = [...mine].filter(([k, l]) => !allowed.has(k) && !(l.conf === 'inferred' && guessable.has(k))).map(([, l]) => l);
   const right = (conf) => {
     const l = [...mine.values()].filter((x) => x.conf === conf);
     return pct(l.length - wrong.filter((x) => x.conf === conf).length, l.length);

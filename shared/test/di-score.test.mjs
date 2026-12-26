@@ -27,6 +27,15 @@ test('precision is told apart for facts and guesses, and a test file is not scor
   assert.deepEqual(s.wrong, [{ from: 'use', to: 'fake', conf: 'inferred' }]);
 });
 
+test('where no class is written, a guess is right by the classes under the type, and a fact never is', () => {
+  const p = point({ impls: [], class: 'config', subtypes: ['impl'] });
+  assert.deepEqual(score([p], [link('impl', { conf: 'inferred' })]).wrong, []);
+  assert.deepEqual(score([p], [link('other', { conf: 'inferred' })]).wrong.length, 1);
+  assert.deepEqual(score([p], [link('impl')]).wrong.length, 1);
+  assert.deepEqual(score([p], []).summary.pairs, 0);
+  assert.deepEqual(score([point({ subtypes: ['impl', 'fake'] })], [link('fake', { conf: 'inferred' })]).wrong.length, 1, 'a class is written, so a stand-in is wrong');
+});
+
 test('a repo guarded for its imports alone records no injected class', () => {
   const r = { summary: { edges: 3, unscored: 0 }, missed: [{ from: 'a', to: 'b', how: 'import' }], wrong: [], di: score([point()], [link('fake')]) };
   assert.deepEqual(diRecordOf(r, 'import'), { edges: 3, unscored: 0, disagreements: ['missed a → b'] });
