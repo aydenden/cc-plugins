@@ -109,12 +109,12 @@ function specifiers(file, text) {
 }
 
 /**
+ * What TypeScript's resolver says a specifier written in a file names.
  * @param {string} root absolute repo root
  * @param {string[]} files repo-relative tracked files
- * @param {string[]} sources the JS/TS and component files to answer for
- * @returns {Record<string, import('./score.mjs').Truth>}
+ * @returns {(file: string, spec: string) => import('./score.mjs').Answer}
  */
-export function truthOf(root, files, sources) {
+export function resolverOf(root, files) {
   const packages = new Map();
   for (const f of files) {
     if (path.posix.basename(f) !== 'package.json') continue;
@@ -199,30 +199,37 @@ export function truthOf(root, files, sources) {
     return optionsMemo.get(key);
   };
 
-  const truth = {};
-  for (const f of sources) {
+  return (f, spec) => {
     const abs = path.join(root, f);
-    const specs = specifiers(abs, fs.readFileSync(abs, 'utf8'));
-    const answers = {};
-    for (const spec of specs) {
-      const resolve = ({ o, cache }) => {
-        const mode = o.moduleResolution === ts.ModuleResolutionKind.Bundler ? ts.ModuleKind.ESNext : ts.getImpliedNodeFormatForFile(COMPONENT.test(abs) ? `${abs}.ts` : abs, cache.getPackageJsonInfoCache(), host, o);
-        const hit = ts.resolveModuleName(spec, abs, o, host, cache, undefined, mode).resolvedModule;
-        return hit ? path.relative(root, targetOf(spec, hit.resolvedFileName)).replaceAll('\\', '/') : null;
-      };
-      let [to, runs] = [null, null];
-      // what only a bundler resolves — an extensionless path in an ESM package — is still an edge
-      for (const { typed, running } of optionsOf(abs)) {
-        to ??= resolve(typed);
-        if (to && DECLARATION.test(to)) runs ??= resolve(running);
-      }
-      const pkg = spec.split('/').slice(0, spec.startsWith('@') ? 2 : 1).join('/');
-      answers[spec] = to && !to.startsWith('..') && !to.includes('node_modules/') ? { target: to, ...(runs ? { runs } : {}) }
-        : to ? { external: true }
-          : /^\.{0,2}\//.test(spec) || /^\.{1,2}$/.test(spec) ? { none: true }
-            : packages.has(pkg) || spec.startsWith('#') ? { unscored: 'unbuilt-package' } : { external: true };
+    const resolve = ({ o, cache }) => {
+      const mode = o.moduleResolution === ts.ModuleResolutionKind.Bundler ? ts.ModuleKind.ESNext : ts.getImpliedNodeFormatForFile(COMPONENT.test(abs) ? `${abs}.ts` : abs, cache.getPackageJsonInfoCache(), host, o);
+      const hit = ts.resolveModuleName(spec, abs, o, host, cache, undefined, mode).resolvedModule;
+      return hit ? path.relative(root, targetOf(spec, hit.resolvedFileName)).replaceAll('\\', '/') : null;
+    };
+    let [to, runs] = [null, null];
+    // what only a bundler resolves — an extensionless path in an ESM package — is still an edge
+    for (const { typed, running } of optionsOf(abs)) {
+      to ??= resolve(typed);
+      if (to && DECLARATION.test(to)) runs ??= resolve(running);
     }
-    truth[f] = { specs: answers };
-  }
-  return truth;
+    const pkg = spec.split('/').slice(0, spec.startsWith('@') ? 2 : 1).join('/');
+    return to && !to.startsWith('..') && !to.includes('node_modules/') ? { target: to, ...(runs ? { runs } : {}) }
+      : to ? { external: true }
+        : /^\.{0,2}\//.test(spec) || /^\.{1,2}$/.test(spec) ? { none: true }
+          : packages.has(pkg) || spec.startsWith('#') ? { unscored: 'unbuilt-package' } : { external: true };
+  };
+}
+
+/**
+ * @param {string} root absolute repo root
+ * @param {string[]} files repo-relative tracked files
+ * @param {string[]} sources the JS/TS and component files to answer for
+ * @param {ReturnType<typeof resolverOf>} [resolve]
+ * @returns {Record<string, import('./score.mjs').Truth>}
+ */
+export function truthOf(root, files, sources, resolve = resolverOf(root, files)) {
+  return Object.fromEntries(sources.map((f) => {
+    const abs = path.join(root, f);
+    return [f, { specs: Object.fromEntries(specifiers(abs, fs.readFileSync(abs, 'utf8')).map((spec) => [spec, resolve(f, spec)])) }];
+  }));
 }

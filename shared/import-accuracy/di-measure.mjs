@@ -1,5 +1,5 @@
 /**
- * The comparison spring-di.mjs, aspnet-di.mjs and the like share: code-map's graph of a pinned repo
+ * The comparison spring-di.mjs, aspnet-di.mjs and nest-di.mjs share: code-map's graph of a pinned repo
  * against an oracle's type references and injection points. Clones go to ~/.cache/code-map-accuracy
  * (IMPORT_ACCURACY_CACHE overrides) and are only read.
  */
@@ -40,9 +40,10 @@ function reachIn(users) {
 
 /**
  * @typedef {object} Oracle
- * @property {string} grammar @property {(f: string) => boolean} reads @property {(f: string) => boolean} isTest
- * @property {(file: string, root: object) => object} read one parsed file, as data
- * @property {(read: object[], files: string[], text: (f: string) => string) => {edges: Map<string, Map<string, string>>, unsure?: Map<string, Set<string>>, points: object[], extra?: object}} answer
+ * @property {string} [grammar] absent when the oracle parses for itself
+ * @property {(f: string) => boolean} reads @property {(f: string) => boolean} isTest
+ * @property {(file: string, root: object) => object} [read] one parsed file, as data; goes with grammar
+ * @property {(read: object[]|null, files: string[], text: (f: string) => string, at: {root: string, sources: string[]}) => {broken?: string[], edges: Map<string, Map<string, string>>, unsure?: Map<string, Set<string>>, points: object[], extra?: object}} answer
  *   edges: file → file → how the name gets there; unsure: edges left out of the score; points: as java-oracle.mjs springInjections
  */
 
@@ -51,15 +52,16 @@ async function measure(name, repo, oracle, { grammars, extractFacts, buildGraph,
   const files = git(root, 'ls-files', '-z').split('\0').filter((f) => f && fs.lstatSync(path.join(root, f)).isFile());
   const text = (f) => fs.readFileSync(path.join(root, f), 'utf8');
   const sources = files.filter(oracle.reads);
-  const read = [];
+  const read = oracle.grammar ? [] : null;
   const broken = [];
-  for (const f of sources) {
+  if (read) for (const f of sources) {
     const tree = await grammars.parse(oracle.grammar, text(f));
     if (tree.rootNode.hasError) broken.push(f);
     read.push(oracle.read(f, tree.rootNode));
     tree.delete();
   }
-  const { edges: truth, unsure = new Map(), points, extra } = oracle.answer(read, files, text);
+  const { edges: truth, unsure = new Map(), points, extra, broken: unread = [] } = oracle.answer(read, files, text, { root, sources });
+  broken.push(...unread);
 
   const facts = await extractFacts(sources.map((f) => ({ path: f, text: text(f) })), { grammars, forGraph: true });
   const ctx = makeContext(files, Object.fromEntries(files.filter(isManifest).map((f) => [f, text(f)])));
@@ -83,10 +85,11 @@ async function measure(name, repo, oracle, { grammars, extractFacts, buildGraph,
   // the files that change with an implementation, as focus --file answers it: today, and with every type reference drawn
   const [reach, reachTrue] = [reachIn(users), reachIn(trueUsers)];
   const pairs = points.flatMap((p) => p.impls.filter((i) => i !== p.file)
-    .map((impl) => ({ ...p, impl, direct: drawn.get(p.file).has(impl), reached: reach(impl).has(p.file), withRefs: reachTrue(impl).has(p.file) })));
+    .map((impl) => ({ ...p, impl, direct: drawn.get(p.file).has(impl), reached: reach(impl).has(p.file), withRefs: reachTrue(impl).has(p.file), reach: reach(impl).size })));
+  const median = (ns) => ns.toSorted((a, b) => a - b)[ns.length >> 1] ?? 0;
   const of = (cls) => {
     const l = pairs.filter((p) => p.class === cls);
-    return { pairs: l.length, direct: l.filter((p) => p.direct).length, reached: l.filter((p) => p.reached).length, withRefs: l.filter((p) => p.withRefs).length };
+    return { pairs: l.length, direct: l.filter((p) => p.direct).length, reached: l.filter((p) => p.reached).length, withRefs: l.filter((p) => p.withRefs).length, medianReach: median(l.map((p) => p.reach)) };
   };
   const impls = [...new Set(pairs.map((p) => p.impl))];
   // what `implements` alone would answer where one or more classes stand behind a type
