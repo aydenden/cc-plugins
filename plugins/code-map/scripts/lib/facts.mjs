@@ -7,7 +7,7 @@
  */
 
 import { readsRefs, specsOf as regexSpecs } from './graph.mjs';
-import { fileTagOf, grammarOf, langOf, packOf } from './packs.mjs';
+import { fileTagOf, grammarOf, langOf, narrowOf, packOf } from './packs.mjs';
 import { pointsOf, pointTypes } from './points.mjs';
 import { idleInjectionPatterns, injectedCode, patternRoot, readSyntax, walkTree } from './syntax.mjs';
 
@@ -128,7 +128,7 @@ export async function extractFacts(sources, { grammars = null, forGraph = false 
     const grammar = grammarOf(path);
     const viaTree = readable(grammar);
     const read = viaTree
-      ? await readTree(grammar, text, packOf(lang) ?? {}, 0, path)
+      ? await readTree(grammar, text, { ...packOf(lang), narrow: narrowOf(path) !== null }, 0, path)
       : { imports: regexSpecs(lang, text), modules: [], uses: [], tags: [], defs: [], refs: [], binds: [], exports: [] };
     const extractor = viaTree ? 'tree-sitter' : 'regex';
     const unique = (xs) => [...new Set(xs.filter(Boolean))];
@@ -140,7 +140,7 @@ export async function extractFacts(sources, { grammars = null, forGraph = false 
       imports: unique(read.imports).filter((s) => !/^(path:)?([a-z][\w+.-]*:)?\/\//i.test(s)), modules: unique(read.modules), uses: unique(read.uses),
       tags: unique(fileTag ? [fileTag, ...read.tags] : read.tags),
       defs,
-      ...((!forGraph || readsRefs({ lang, extractor, defs })) && { refs: unique(read.refs) }),
+      ...((!forGraph || readsRefs({ path, extractor, defs })) && { refs: unique(read.refs) }),
       ...(read.typeRefs && { typeRefs: unique(read.typeRefs) }),
       binds: Object.fromEntries(read.binds),
       exports: read.exports,

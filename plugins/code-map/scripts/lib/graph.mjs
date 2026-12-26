@@ -11,7 +11,7 @@
 import path from 'node:path';
 
 import { link } from './link.mjs';
-import { grammarOf, packOf } from './packs.mjs';
+import { grammarOf, narrowOf, packOf } from './packs.mjs';
 import { pointKinds } from './points.mjs';
 import { resolveByRule } from './resolve.mjs';
 
@@ -612,20 +612,24 @@ function goAnswer(own, spec, ctx) {
   return { external: spec.split('/').slice(0, 3).join('/') };
 }
 
-function javaTargets(_from, spec, ctx) {
+function javaTargets(from, spec, ctx) {
+  const classFile = (name) => nearest(from, (ctx.index.jvmByStem().get(name[name.length - 1]) ?? [])
+    .filter((f) => `/${f.replace(/\.(java|kt)$/, '')}`.endsWith(`/${name.join('/')}`)));
   const wildcard = spec.endsWith('.*');
   const parts = spec.replace(/\.\*$/, '').split('.');
   if (wildcard) {
     const suffix = `/${parts.join('/')}`;
     const files = (ctx.index.jvmByDir().get(parts[parts.length - 1]) ?? []).filter((f) => `/${path.posix.dirname(f)}`.endsWith(suffix));
     if (files.length) return { files };
+    // `import static a.B.*`: the members of a class, not a package
+    const own = classFile(parts);
+    if (own.length) return { files: own };
   } else {
     // a static import names a member: try the class, then its parent
     for (const n of [parts.length, parts.length - 1]) {
       if (n < 1) continue;
-      const suffix = `/${parts.slice(0, n).join('/')}`;
-      const hit = (ctx.index.jvmByStem().get(parts[n - 1]) ?? []).find((f) => `/${f.replace(/\.(java|kt)$/, '')}`.endsWith(suffix));
-      if (hit) return { files: [hit] };
+      const own = classFile(parts.slice(0, n));
+      if (own.length) return { files: own };
     }
   }
   return parts[0] === 'java' || parts[0] === 'javax' || parts[0] === 'kotlin' ? null : { external: parts.slice(0, 2).join('.') };
@@ -717,15 +721,15 @@ export function resolve(lang, from, spec, ctx) {
 }
 
 // refs exist only where a grammar read the file; without them a namespace keeps all its files
-const narrowsByType = (lang, extractor) => packOf(lang)?.resolve?.narrow === 'types' && extractor === 'tree-sitter';
+const narrowed = ({ path: file, extractor }) => (extractor === 'tree-sitter' ? narrowOf(file) : null);
 
 /**
  * Whether the graph reads a fact's `refs`: only to narrow a namespace import to the types the
  * file names, and to join the parts of a partial type. Elsewhere they can be left out of a fact.
- * @param {{lang: string, extractor: string, defs?: Array<{partial?: true}>}} fact
+ * @param {{path: string, extractor: string, defs?: Array<{partial?: true}>}} fact
  */
-export function readsRefs({ lang, extractor, defs = [] }) {
-  return narrowsByType(lang, extractor) || defs.some((d) => d.partial);
+export function readsRefs({ path: file, extractor, defs = [] }) {
+  return narrowed({ path: file, extractor }) !== null || defs.some((d) => d.partial);
 }
 
 /** Declared module name → files, per language, from the facts' `modules`. */
@@ -806,6 +810,42 @@ function typeTargets(reached, around, names, { types, spaces, modules, sep }) {
   }
   for (const to of clear) ambiguous.delete(to);
   return { targets, ambiguous };
+}
+
+/** Of files declaring one full name in different modules of a build, the nearest by folder. */
+const nearest = (from, files) => {
+  const depths = files.map((f) => sharedDepth(from, f));
+  return files.filter((_, i) => depths[i] === Math.max(...depths)).slice(0, 1);
+};
+
+/**
+ * What a Java file's names mean where no import says so, in the order the language looks them up: a
+ * type of the file or of a single import is settled, then the package, then the wildcard imports.
+ * @param {import('./facts.mjs').Fact} fact
+ * @param {{modules?: Map<string, string[]>}} ctx modules: package → its files
+ * @param {Map<string, string[]>} types file → the types it declares
+ * @returns {{names: Map<string, string[]>, specs: Map<string, {files: string[]}>}} names: type name →
+ *   file; specs: the wildcard imports that name a package of the repo, with the files they bring in
+ */
+function packageTargets({ path: from, imports, modules = [], defs, refs = [], typeRefs }, { modules: packages }, types) {
+  const lastOf = (spec) => spec.slice(spec.lastIndexOf('.') + 1);
+  const settled = new Set([...defs.filter((d) => d.kind === 'type').map((d) => d.name), ...imports.map(lastOf)]);
+  // a public type has the file's name; another type of the file is nested in it, and says so where it is used
+  const declaring = (pkg, name) => (packages?.get(pkg) ?? []).filter((f) => f !== from && (stemOf(f) === name || !f.endsWith('.java')) && types.get(f)?.includes(name));
+  const wild = imports.filter((s) => s.endsWith('.*')).map((s) => s.slice(0, -2)).filter((p) => packages?.has(p));
+  const names = new Map();
+  const specs = new Map(wild.map((p) => [`${p}.*`, { files: [] }]));
+  for (const name of new Set(typeRefs ?? refs)) {
+    if (settled.has(name)) continue;
+    for (const pkg of [...modules, ...wild]) {
+      const found = declaring(pkg, name);
+      if (!found.length) continue;
+      names.set(name, nearest(from, found));
+      specs.get(`${pkg}.*`)?.files.push(...names.get(name));
+      break;
+    }
+  }
+  return { names, specs };
 }
 
 /**
@@ -930,15 +970,17 @@ export function buildGraph({ facts, extractors }, ctx, { env = {} } = {}) {
     const { path: from, lang, imports } = fact;
     langs[lang] = (langs[lang] ?? 0) + 1;
     const langCtx = langCtxOf(lang);
-    const narrow = narrowsByType(lang, fact.extractor);
+    const how = narrowed(fact);
+    const narrow = how === 'types';
     const sep = narrow ? packOf(lang).resolve.sep : null;
     const around = narrow ? enclosing(fact.modules, sep) : [];
     const specs = narrow ? [...imports, ...around] : imports;
     const reached = [];
     const answers = new Map();
     resolvedSpecs.set(from, answers);
+    const declared = how === 'package' ? packageTargets(fact, langCtx, types) : null;
     for (const spec of specs) {
-      const r = resolve(lang, from, spec, langCtx);
+      const r = declared?.specs.get(spec) ?? resolve(lang, from, spec, langCtx);
       answers.set(spec, r?.files ?? []);
       if (!r) continue;
       if (r.external) {
@@ -952,6 +994,7 @@ export function buildGraph({ facts, extractors }, ctx, { env = {} } = {}) {
       if (narrow) reached.push({ spec, files: r.files.filter((to) => sees(from, to)) });
       else for (const to of r.files) add(from, to, 'import');
     }
+    if (declared) for (const to of new Set([...declared.names.values()].flat())) add(from, to, 'import');
     if (narrow) {
       const names = new Set(fact.typeRefs ?? fact.refs);
       const { targets, ambiguous } = typeTargets(reached, around, names, { types, spaces, modules: langCtx.modules, sep });

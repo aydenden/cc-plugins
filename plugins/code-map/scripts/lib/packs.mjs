@@ -16,6 +16,8 @@ import path from 'node:path';
  * @property {Record<string, 'module'|'path'|'literal'>} [importCalls] functions whose call is an import,
  *   by what the argument names: a module, a file, or whatever a JS literal says (anything else is no
  *   import); without it no call is one
+ * @property {string[]} [packages] the language declares packages, whose types a file names without an
+ *   import; the extensions listed are narrowed to the types they name (graph.mjs packageTargets)
  * @property {import('./resolve.mjs').ResolveRule} [resolve] for languages without a resolver in graph.mjs
  */
 
@@ -32,7 +34,8 @@ export const PACKS = [
   },
   { lang: 'py', exts: { '.py': 'python' }, sep: '.' },
   { lang: 'go', exts: { '.go': 'go' } },
-  { lang: 'java', exts: { '.java': 'java', '.kt': 'kotlin', '.kts': 'kotlin' }, sep: '.' },
+  // a Kotlin wildcard also brings in top-level functions, which are no types: only .java is narrowed
+  { lang: 'java', exts: { '.java': 'java', '.kt': 'kotlin', '.kts': 'kotlin' }, sep: '.', packages: ['.java'] },
   {
     lang: 'c',
     keepQuotes: true,
@@ -141,6 +144,18 @@ export function langOf(file) {
  */
 export function grammarOf(file) {
   return entryOf(file)?.grammar ?? null;
+}
+
+/**
+ * Whether a file's imports are narrowed to the types it names, when a grammar reads it: `types` by
+ * the C# lookup, `package` by the Java one; null for every other file.
+ * @param {string} file
+ * @returns {'types'|'package'|null}
+ */
+export function narrowOf(file) {
+  const pack = entryOf(file)?.pack;
+  if (pack?.resolve?.narrow === 'types') return 'types';
+  return pack?.packages?.includes(path.extname(file).toLowerCase()) ? 'package' : null;
 }
 
 // a file of one of these is one component, and templates name it by the file's base name

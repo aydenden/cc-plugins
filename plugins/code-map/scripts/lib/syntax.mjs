@@ -344,7 +344,7 @@ export function readSyntax(root, pack = {}, walk = walkTree(root, pack)) {
   // their children); visiting only those, rather than every node from JS, is most of the speed.
   // What a walk from the root would skip — the inside of an import — is skipped by its span, and a
   // node is top-level when it starts outside the last top-level body.
-  const narrow = pack.resolve?.narrow === 'types';
+  const narrow = narrows(pack);
   const { wanted, twins } = typesOf(root.tree.language, narrow);
   const { nodes: found, types } = walk;
   const raw = Boolean(pack.keepQuotes);
@@ -367,16 +367,16 @@ export function readSyntax(root, pack = {}, walk = walkTree(root, pack)) {
     // a keyword token can share its name with a node type: `import` the word, `import` the statement
     if (twins.has(t) && !n.isNamed) continue;
     const k = kindOf(t);
+    if (heads && NOT_HEAD.has(t)) {
+      notHead(n, t, heads);
+      continue;
+    }
     if (k === K.REF) {
       // a plain name, the most common node: only its text is wanted
       if (n.childCount === 0) {
         out.refs.push(n.text);
         heads?.names.push(n.startIndex, n.text);
       }
-      continue;
-    }
-    if (heads && NOT_HEAD.has(t)) {
-      notHead(n, t, heads);
       continue;
     }
     const top = n.startIndex >= bodyEnd;
@@ -391,10 +391,15 @@ export function readSyntax(root, pack = {}, walk = walkTree(root, pack)) {
 
 // `a.B`, `a?.B`: the member is no type; `A.B.C` written as a type: the qualifier is a namespace or
 // an outer type, the last piece the type
-const NOT_HEAD = new Set(['member_access_expression', 'member_binding_expression', 'qualified_name']);
+const NOT_HEAD = new Set(['member_access_expression', 'member_binding_expression', 'qualified_name', 'field_access', 'scoped_type_identifier']);
 
 function notHead(n, t, heads) {
-  let span = t === 'qualified_name' ? n.childForFieldName('qualifier') : n.childForFieldName('name');
+  let span;
+  if (t === 'qualified_name') span = n.childForFieldName('qualifier');
+  else if (t === 'field_access') span = n.childForFieldName('field');
+  // Java's `Outer.Inner`: a file names the outer type, and the inner one lives in its file
+  else if (t === 'scoped_type_identifier') span = n.namedChildren.at(-1);
+  else span = n.childForFieldName('name');
   // `x.Get<Clip>()`: the member is `Get`; its type arguments are types
   if (span?.type === 'generic_name') span = span.namedChildren[0];
   if (span) heads.spans.push(span.startIndex, span.endIndex);
@@ -463,6 +468,9 @@ class TypeList extends Array {
 const ROLE_TYPES = new Set(['script_element', 'pair', 'tag_name', 'element']);
 const READ = K.EXPORT | K.SPECIAL | K.FUTURE | K.IMPORT | K.CALL | K.MODULE | K.TYPE_DEF | K.FN_DEF | K.VAR_DECL | K.DECLARATOR | K.BODY | K.REF;
 
+// a pack of several extensions is handed over with `narrow` set for the files it holds for
+const narrows = (pack) => pack.narrow ?? pack.resolve?.narrow === 'types';
+
 /** The node types of a grammar that some rule reads, and those of them a keyword token also bears. */
 const typeTables = [new WeakMap(), new WeakMap()];
 function typesOf(language, narrow) {
@@ -493,7 +501,7 @@ function typesOf(language, narrow) {
  * @returns {{nodes: import('web-tree-sitter').Node[], types: string[]}}
  */
 export function walkTree(root, pack = {}, extra = [], { forGraph = false } = {}) {
-  const narrow = pack.resolve?.narrow === 'types';
+  const narrow = narrows(pack);
   const { wanted, unions } = typesOf(root.tree.language, narrow);
   // a language that narrows imports by type names reads every name, for the graph too
   const bare = forGraph && !narrow;
@@ -556,7 +564,7 @@ function visit(n, t, k, top, out, { pack, raw, sep, asPath, heads }) {
   if (k & K.MODULE) {
     // a declared module only matters to a resolver that looks names up in an index
     const name = n.childForFieldName('name') ?? n.namedChildren.find((c) => PATHY.test(c.type));
-    if (name && pack.resolve?.index) out.modules.push(squash(name.text));
+    if (name && (pack.resolve?.index || pack.packages)) out.modules.push(squash(name.text));
     if (name) heads?.spans.push(name.startIndex, name.endIndex);
   } else if (k & (K.TYPE_DEF | K.FN_DEF)) {
     // a tagged type written only to be used, `struct Shape *s`, declares nothing

@@ -69,13 +69,13 @@ const CASES = [
     'import com.acme.billing.Invoice;',
     'import static com.acme.Util.max;',
     'import com.acme.model.*;',
-  ], ['com.acme.billing.Invoice', 'com.acme.Util.max', 'com.acme.model.*']],
+  ], ['com.acme.billing.Invoice', 'com.acme.Util.max', 'com.acme.model.*'], ['com.acme.app']],
   ['A.kt', [
     'package com.acme.app',
     'import com.acme.billing.Invoice',
     'import com.acme.model.*',
     'import com.acme.Util as U',
-  ], ['com.acme.billing.Invoice', 'com.acme.model.*', 'com.acme.Util']],
+  ], ['com.acme.billing.Invoice', 'com.acme.model.*', 'com.acme.Util'], ['com.acme.app']],
   ['u.c', ['#include "util.h"', '#include <stdio.h>', '  #  include "sp/ace.h"'], ['"util.h"', '<stdio.h>', '"sp/ace.h"']],
   ['u.hpp', ['#include <vector>', '#include "a/b.hpp"', 'template <class T> class X {};'], ['<vector>', '"a/b.hpp"']],
   ['src/lib.rs', [
