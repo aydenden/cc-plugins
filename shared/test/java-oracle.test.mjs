@@ -56,3 +56,17 @@ test('constructors, fields and setters are read as Spring reads them', async () 
   });
   assert.deepEqual(springInjections(index).map((p) => `${p.file} ${p.how}`), ['One.java constructor', 'Three.java field', 'Three.java method']);
 });
+
+test('a bean behind a type of a library is told by the whole name, and settings are no such bean', async () => {
+  const index = await indexOf({
+    'Mail.java': 'package p; import org.lib.Sender; @Service class Mail implements Sender {}',
+    'Props.java': 'package p; import org.lib.Validator; @ConfigurationProperties class Props implements Validator {}',
+    'Conf.java': 'package p; import org.lib.Clock; @Configuration class Conf { @Bean Clock c() { return new Tick(); } }',
+    'Tick.java': 'package p; class Tick extends Base {}',
+    'A.java': 'package p; import org.lib.*; import org.lib.Sender; import org.lib.Validator; import org.lib.Clock; @Service class A { A(Sender a, Validator b, Clock c) {} }',
+    'B.java': 'package p; import org.other.Sender; @Service class B { B(Sender a) {} }',
+    'C.java': 'package p; import org.lib.*; @Service class C { C(Sender a) {} }',
+  });
+  assert.deepEqual(springInjections(index).map((p) => `${p.file} ${p.wants} ${p.class} ${p.impls}`),
+    ['A.java Sender one Mail.java', 'A.java Validator outside ', 'A.java Clock one Tick.java', 'B.java Sender outside ', 'C.java Sender outside ']);
+});

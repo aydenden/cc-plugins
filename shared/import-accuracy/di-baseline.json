@@ -53,8 +53,8 @@
   "halo": {
     "edges": 7055,
     "unscored": 0,
-    "pairs": 545,
-    "links": 545,
+    "pairs": 561,
+    "links": 561,
     "known": {
       "missed application/src/main/java/run/halo/app/content/CategoryPostCountUpdater.java → api/src/main/java/run/halo/app/extension/controller/Reconciler.java": "상위 타입의 중첩 타입을 이름만으로 쓴다. 상속을 따라가야 알 수 있어 읽지 않는다",
       "missed application/src/main/java/run/halo/app/content/PostHideFromListStateUpdater.java → api/src/main/java/run/halo/app/extension/controller/Reconciler.java": "상위 타입의 중첩 타입을 이름만으로 쓴다. 상속을 따라가야 알 수 있어 읽지 않는다",
@@ -100,8 +100,8 @@
   "CleanArchitecture": {
     "edges": 719,
     "unscored": 79,
-    "pairs": 14,
-    "links": 14,
+    "pairs": 35,
+    "links": 35,
     "known": {
       "missed MinimalClean/src/MinimalClean.Architecture.Web/Configurations/MiddlewareConfig.cs → MinimalClean/src/MinimalClean.Architecture.Web/Program.cs": "네임스페이스 없이 선언한 타입이다. 이름을 찾을 네임스페이스가 없어 읽지 않는다",
       "missed sample/src/NimblePros.SampleToDo.Core/ProjectAggregate/ProjectErrorMessages.cs → sample/src/NimblePros.SampleToDo.Core/Localization.cs": "네임스페이스 없이 선언한 타입이다. 이름을 찾을 네임스페이스가 없어 읽지 않는다",
@@ -149,8 +149,8 @@
   "eShop": {
     "edges": 1000,
     "unscored": 29,
-    "pairs": 108,
-    "links": 133,
+    "pairs": 110,
+    "links": 135,
     "known": {
       "missed src/Catalog.API/Apis/CatalogApi.cs → src/Catalog.API/Model/CatalogServices.cs": "네임스페이스 없이 선언한 타입이다. 이름을 찾을 네임스페이스가 없어 읽지 않는다",
       "missed src/ClientApp/Services/Basket/BasketMockService.cs → src/ClientApp/Services/Basket/Protos/Basket.cs": "정답기의 한계다. Protos/Basket.cs 는 구문 오류가 있는 생성 코드라 네임스페이스를 잘못 읽는다. 파일의 using 이 가리키는 것은 Models/Basket/BasketItem.cs 다",

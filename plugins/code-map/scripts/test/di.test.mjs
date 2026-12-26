@@ -120,3 +120,13 @@ test('an absence may be claimed only when every file was read and everything ask
   assert.deepEqual(pair([PORT, ASKS, impl]).coverage, { complete: true, gaps: [] });
   assert.deepEqual(pair([PORT, ASKS], { unread: ['Old.java'] }).coverage, { complete: false, gaps: [{ file: 'Old.java', why: 'unread' }, { file: 'Shop.java', why: 'no-binding' }] });
 });
+
+test('a type of a package joins the class registered for it, and is neither guessed nor missing', () => {
+  const opts = { packaged: (_file, ref) => (ref === 'Sender' ? 'org.lib.Sender' : null) };
+  const asks = unit('Shop.java', { types: [cls('Shop', { bean: true })], wants: [{ type: 'Sender', line: 7, by: 'Shop' }] });
+  const impl = (more) => unit('Mail.java', { types: [cls('Mail', { supers: ['Sender'], ...more })] });
+  assert.deepEqual(arrows(pair([asks, impl({ bean: true })], opts)), ['Shop.java:7 -> Mail.java di Sender fact']);
+  const r = pair([asks, impl()], opts);
+  assert.deepEqual([arrows(r), gaps(r), r.coverage.complete], [[], [], true]);
+  assert.deepEqual(arrows(pair([asks, impl({ bean: true })], { ...opts, together: () => false })), [], 'no program holds both');
+});

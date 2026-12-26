@@ -26,8 +26,9 @@ import { nestInjections } from './injections-nest.mjs';
  * @typedef {{type: string, line: number, by?: string, ifGiven?: true}} DiWant a type asked for; `by` the
  *   class whose constructor asks, which counts only when the container makes that class. With `ifGiven`
  *   a want that does not count so, counts when the type asked for is registered
- * @typedef {{makes: string[], returns?: string, as?: string, line: number}} DiGive a registration: the
- *   classes it writes out, and the type it declares to return; or `as`, the one type it registers for
+ * @typedef {{makes: string[], returns?: string, as?: string, settings?: true, line: number}} DiGive a registration:
+ *   the classes it writes out, and the type it declares to return; or `as`, the one type it registers for;
+ *   `settings` for a class filled from settings
  * @typedef {import('./injections-nest.mjs').Expr} Expr
  * @typedef {{line: number, token?: Expr, marks?: Expr[], type?: string, unread?: string, byType?: true, to?: string}} DiTokenWant
  *   a token asked for: written, or named by one of the decorators `marks` beside a declared `type`, or
@@ -102,7 +103,7 @@ function readType(n, pack, out) {
     name, line: line(n), ...((ABSTRACT.has(n.type) || words.has('abstract')) && { abstract: true }),
     ...(supers.length && { supers }), ...(bean && { bean }), ...(!bean && anns.length && { anns }),
   });
-  if (some(anns, pack.registers)) out.gives.push({ makes: [name], line: line(n) });
+  if (some(anns, pack.registers)) out.gives.push({ makes: [name], settings: true, line: line(n) });
 
   const want = (at, typeNode, by) => {
     const type = typeName(typeNode, pack.wrappers);

@@ -145,3 +145,22 @@ test('a registered class nobody asks for is told, unless it is registered as its
   assert.deepEqual((await graphOf(SETUP)).unasked.map((u) => u.name), ['Port']);
   assert.deepEqual((await graphOf(registering('services.AddHostedService<Port>();'))).unasked, []);
 });
+
+test('a type of a package is joined by its name and type parameters, among files one project holds', needsInstall, async () => {
+  const project = (...refs) => `<Project><ItemGroup>${refs.map((r) => `<ProjectReference Include="../${r}/${r}.csproj" />`).join('')}</ItemGroup></Project>`;
+  const src = {
+    'Core/Core.csproj': project(), 'Infra/Infra.csproj': project('Core'), 'Other/Other.csproj': project(),
+    'Core/A.cs': 'using Lib; namespace App.Core; class Handler(IRepo<Order> repo, IRepo plain, ILogger<Handler> log) {}',
+    'Infra/EfRepo.cs': 'using Lib; namespace App.Infra; class EfRepo<T> : IRepo<T> {}',
+    'Infra/Setup.cs': 'using Lib; namespace App.Infra; class Setup { void Go() { services.AddScoped(typeof(IRepo<>), typeof(EfRepo<>)); } }',
+    'Other/B.cs': 'using Lib; namespace Other; class Handler(IRepo<Order> repo) {}',
+  };
+  const facts = await extractFacts(Object.entries(src).filter(([p]) => p.endsWith('.cs')).map(([path, text]) => ({ path, text })), { grammars: await openGrammars(), forGraph: true });
+  const g = buildGraph(facts, makeContext(Object.keys(src), Object.fromEntries(Object.entries(src).filter(([p]) => p.endsWith('.csproj')))));
+  assert.deepEqual([di(g), missing(g), g.unasked], [['Core/A.cs -> Infra/EfRepo.cs IRepo fact'], [], []]);
+});
+
+test('a type parameter is no type of a package', needsInstall, async () => {
+  const helper = 'static class Setup { static void Add<TService>(IServiceCollection services) { services.AddScoped<TService, Port>(); } }';
+  assert.deepEqual(await from('class Handler<TService>(TService s) {}', { ...APP, 'Web/Setup.cs': `${USINGS} namespace App.Web; ${helper}` }), []);
+});

@@ -59,3 +59,14 @@ test('an injection point is told by the call that registers it', async () => {
   assert.deepEqual(points.filter((p) => p.file === 'Hub.cs').map((p) => p.how), ['constructor of an unregistered class']);
   assert.deepEqual(startupCalls(index), [{ from: 'Program.cs', to: 'Reg.cs', name: 'AddAll' }]);
 });
+
+test('a class registered for a type of a library is handed out where one project holds both', async () => {
+  const index = await indexOf({
+    'Core/Core.csproj': '<Project/>', 'Other/Other.csproj': '<Project/>', 'Infra/Infra.csproj': '<Project><ProjectReference Include="..\\Core\\Core.csproj" /></Project>',
+    'Core/A.cs': 'namespace N; class A(IRepo<int> r, IRepo plain) {}', 'Other/B.cs': 'namespace O; class BController(IRepo<int> r) {}',
+    'Infra/Ef.cs': 'namespace N; class Ef<T> : IRepo<T> { void Go<S>() { s.AddScoped(typeof(IRepo<>), typeof(Ef<>)); s.AddScoped<S, Ef<int>>(); } }',
+  });
+  const { points, forms } = aspnetInjections(index);
+  assert.deepEqual(points.map((p) => `${p.file} ${p.wants} ${p.class} ${p.impls}`), ['Core/A.cs IRepo one Infra/Ef.cs', 'Other/B.cs IRepo outside ']);
+  assert.equal(forms['service outside the repo'], 2);
+});

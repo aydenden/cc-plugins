@@ -85,9 +85,13 @@ function madeBy(n, pack) {
  */
 export function csharpInjections(pack, { nodes, types }) {
   const out = { types: [], wants: [], gives: [] };
+  // `T` of a generic helper names no type, though a package may have one of that name
+  const params = new Set(nodes.filter((_, i) => TYPES.has(types[i]) || types[i] === 'method_declaration')
+    .flatMap((n) => kids(kids(n, 'type_parameter_list')[0], 'type_parameter')).map((p) => p.childForFieldName('name')?.text));
+  const give = (g) => { if (!params.has(g.as)) out.gives.push(g); };
   const want = (at, typeNode, more) => {
     const type = typeName(typeNode, pack.wrappers);
-    if (type) out.wants.push({ type, line: line(at), ...more });
+    if (type && !params.has(type)) out.wants.push({ type, line: line(at), ...more });
   };
   const wantParams = (list, more) => { for (const p of kids(list, 'parameter')) want(p, p.childForFieldName('type'), more); };
 
@@ -121,10 +125,10 @@ export function csharpInjections(pack, { nodes, types }) {
       // a type registered alone is its own class, unless something else is handed over for it
       const alone = callee.args.length ? !args.length : args.length === 1;
       const makes = written[1] ? [written[1]] : made.length ? made : alone && as ? [as] : [];
-      if (as) out.gives.push({ as, makes, line: line(n) });
+      if (as) give({ as, makes, line: line(n) });
     } else if (pack.registerItself.test(name) && callee.args[0]) {
       const [as, make = as] = callee.args.map((a) => typeName(a));
-      if (as) out.gives.push({ as, makes: [make].filter(Boolean), line: line(n) });
+      if (as) give({ as, makes: [make].filter(Boolean), line: line(n) });
     }
     if (pack.locate.test(name)) want(n, callee.args[0]);
     if (pack.endpoint.test(name)) for (const a of args) {

@@ -995,6 +995,12 @@ export function buildGraph({ facts, extractors }, ctx, { env = {} } = {}) {
     const theirs = own && ctx.projects.projectOf(to);
     return !theirs || ctx.projects.sees(own).has(theirs);
   };
+  /** Whether some project holds both files, as the program one is registered in for the other. */
+  const together = (a, b) => {
+    const [one, other] = [a, b].map((f) => ctx.projects?.projectOf(f));
+    if (!one || !other) return true;
+    return Object.keys(ctx.projects.refs).some((p) => ctx.projects.sees(p).has(one) && ctx.projects.sees(p).has(other));
+  };
   // the barrel pass asks again about specifiers this loop resolves; resolving costs most of the build.
   // Keyed file → spec → files: a joined string key would be built and hashed anew on every ask
   const resolvedSpecs = new Map();
@@ -1073,7 +1079,7 @@ export function buildGraph({ facts, extractors }, ctx, { env = {} } = {}) {
   const barrelTargets = Object.fromEntries([...barrels.files].map((b) => [b, barrels.everything(b)]));
   return {
     files: facts.map((f) => f.path), edges: [...edges.values()], externals, langs, extractors, barrels: barrelTargets,
-    projects: ctx.projects?.refs ?? {}, ...integrationOf(facts, filesOf, env, typeFinder(facts, types, filesOf, unimported, { modules, sees }), declarationFinder(facts, filesOf)),
+    projects: ctx.projects?.refs ?? {}, ...integrationOf(facts, filesOf, env, typeFinder(facts, types, filesOf, unimported, { modules, sees }), declarationFinder(facts, filesOf), { packaged: packagedNames(facts, filesOf), together }),
   };
 }
 
@@ -1130,6 +1136,24 @@ function typeFinder(facts, types, filesOf, unimported, { modules, sees }) {
 }
 
 /**
+ * What tells a type of a package from every other. Java writes its whole name in the import; one that
+ * comes by a wildcard may be of any package. C# names no package, so the type's own name stands, with
+ * the count of its type parameters.
+ * @returns {(file: string, ref: string) => string|null} for a name typeFinder finds no file for
+ */
+function packagedNames(facts, filesOf) {
+  const byPath = new Map(facts.map((f) => [f.path, f]));
+  return (file, ref) => {
+    const fact = byPath.get(file);
+    if (fact.lang === 'js') return null;
+    if (narrowOf(file) === 'types') return ref.slice(ref.lastIndexOf('.') + 1);
+    const [head, ...rest] = ref.split('.');
+    const spec = fact.imports.find((s) => s.endsWith(`.${head}`));
+    return spec && !filesOf(fact, spec).length ? [spec, ...rest].join('.') : null;
+  };
+}
+
+/**
  * Where a name written in a JavaScript or TypeScript file is declared, through its import and the
  * modules that pass it on. Members written after it are kept: `Tokens.Repo` is `Repo` of `Tokens`.
  * @returns {(file: string, ref: string) => {file: string, name: string}|{outside: true}|null} outside for
@@ -1181,7 +1205,7 @@ function declarationFinder(facts, filesOf) {
  *   unasked: Array<{file: string, line: number, name: string}>}} an injected type not found has its name in
  *   `key` and its file in `of`; unasked lists the registered classes no file was found to ask for
  */
-function integrationOf(facts, filesOf, env, typeOf, declared) {
+function integrationOf(facts, filesOf, env, typeOf, declared, { packaged, together }) {
   const points = globalNames(facts, filesOf);
   const unread = facts.filter((f) => f.extractor === 'regex')
     .map((f) => ({ file: f.path, kinds: pointKinds(grammarOf(f.path)) }))
@@ -1192,7 +1216,7 @@ function integrationOf(facts, filesOf, env, typeOf, declared) {
   const isJs = new Map(facts.map((f) => [f.path, f.lang === 'js']));
   const declaredType = (file, ref) => { const at = declared(file, ref); return at && !('outside' in at) ? at : null; };
   const di = pairInjections(facts.filter((f) => f.di).map((f) => ({ file: f.path, space: (f.modules ?? []).join(','), ...f.di })), (file, ref) => (isJs.get(file) ? declaredType : typeOf)(file, ref), {
-    declared, unread: diUnread, reaches: (from, to) => inTests(from) || !inTests(to),
+    declared, packaged, together, unread: diUnread, reaches: (from, to) => inTests(from) || !inTests(to),
   });
   return {
     links: [...r.links, ...di.links].map((l) => ({

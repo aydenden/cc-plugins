@@ -143,6 +143,24 @@ halo 의 Java 파일 1,517개를 한 스레드로 추출하는 시간은 1.23~1.
 
 세 곳은 `di-baseline.json` 에 들어 있어 결과가 달라지면 `node --test` 가 실패한다.
 
+## 패키지의 타입을 이은 뒤
+
+`ccp-5ok.11` 에서 인터페이스가 라이브러리에 있는 구현을 이었다(0.15.0). 정답기에서 "외부 타입"으로 빼던 지점 가운데 저장소의 빈이 그 타입인 것을 쌍에 더했다.
+
+| 저장소 | 쌍 0.14.0 → 0.15.0 | 재현율 | 채점한 링크 | 정밀도 |
+|---|---|---|---|---|
+| spring-petclinic | 0 → 0 | - | 0 | - |
+| mall | 73 → 73 | 100 | 74 | 98.65 |
+| halo | 545 → 561 | 100 | 561 | 100 |
+
+halo 에서 늘어난 16쌍은 `ReactiveUserDetailsService`, `PluginManager`, `ServerRequestCache` 처럼 Spring Security 와 PF4J 의 인터페이스를 구현한 것이다.
+
+타입은 import 에 적힌 전체 이름으로 맞춘다. 이름만 맞추면 `jakarta.validation.Validator` 를 받는 `OAuth2RegistrationService` 가 `org.springframework.validation.Validator` 를 구현한 `HaloProperties` 에 이어진다. 와일드카드로 들어온 이름은 패키지를 알 수 없어 잇지 않는다.
+
+`HaloProperties` 는 전체 이름이 같아도 잇지 않는다. `@ConfigurationProperties` 클래스가 `Validator` 를 구현하면 Spring Boot 는 그것으로 설정값을 검증한다. `Validator` 를 주입받는 여덟 곳은 Spring Boot 가 만든 검증기를 받는다고 봤다. 실행해서 확인하지는 못했다.
+
+라이브러리도 같은 타입의 빈을 등록할 수 있다. 저장소만 읽어서는 알 수 없으므로 후보로 표시하지 않는다.
+
 ## 정답을 내는 방법
 
 이 컴퓨터에는 JDK 가 없고 저장소는 빌드하지 않는다. 그래서 `java-oracle.mjs` 가 Java 언어 규격의 순서로 타입 이름을 찾는다. 자기 타입 매개변수, 감싼 클래스의 중첩 타입(상속 포함), 같은 파일, 단일 import, 같은 패키지, 와일드카드 순이다. code-map 과는 구문 파서만 함께 쓰고 해석 코드는 나누지 않는다. 이 순서와 주입 판정은 `shared/test/java-oracle.test.mjs` 가 고정한다.

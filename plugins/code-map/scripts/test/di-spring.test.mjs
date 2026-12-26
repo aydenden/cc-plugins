@@ -117,3 +117,26 @@ test('without a grammar the Java files are named as unread', async () => {
   assert.deepEqual(di(g), []);
   assert.deepEqual(g.coverage.di.gaps.map((x) => `${x.file} ${x.why}`), ['p/A.java unread', 'p/impl/Impl.java unread', 'p/Port.java unread']);
 });
+
+test('a type of a package is told by the whole name its import writes', needsInstall, async () => {
+  const more = { 'p/impl/Mail.java': 'package p.impl; import org.lib.Sender; @Service class Mail implements Sender {}' };
+  const asking = (head) => from(`package p; ${head} @Service class A { A(Sender s) {} }`, more);
+  assert.deepEqual(await asking('import org.lib.Sender;'), ['p/A.java -> p/impl/Mail.java Sender fact']);
+  assert.deepEqual(await asking('import org.other.Sender;'), [], 'the same name in another package');
+  assert.deepEqual(await asking('import org.lib.*;'), [], 'a wildcard does not say the package');
+});
+
+test('a @Bean method returning a type of a package registers what it makes for that type', needsInstall, async () => {
+  const more = {
+    'p/impl/Mail.java': 'package p.impl; import org.lib.Base; import p.Port; public class Mail extends Base { public Mail(Port port) {} }',
+    'p/Conf.java': 'package p; import org.lib.Sender; import p.impl.Mail; @Configuration class Conf { @Bean Sender s(Port port) { return new Mail(port); } }',
+  };
+  const g = await graphOf({ ...APP, ...more, 'p/A.java': 'package p; import org.lib.Sender; @Service class A { A(Sender s) {} }' });
+  // the method makes Mail by hand, so it is the one handed the port
+  assert.deepEqual(di(g), ['p/A.java -> p/impl/Mail.java Sender fact', 'p/Conf.java -> p/impl/Impl.java Port fact']);
+});
+
+test('settings are handed out as themselves, not as the type of a package they implement', needsInstall, async () => {
+  const more = { 'p/impl/Props.java': 'package p.impl; import org.lib.Validator; @ConfigurationProperties public class Props implements Validator, p.Port {}' };
+  assert.deepEqual(await from('package p; import org.lib.Validator; @Service class A { A(Validator v) {} }', more), []);
+});

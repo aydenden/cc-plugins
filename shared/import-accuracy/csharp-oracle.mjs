@@ -220,6 +220,12 @@ export function csharpIndex(read, projects = new Map()) {
     return [...homes.get(to)].some((p) => visible.get(from).has(p));
   };
 
+  /** Whether some project compiles against both files, so one container can hold both. */
+  const together = (a, b) => {
+    const [x, y] = [homes.get(a), homes.get(b)];
+    return !x.size || !y.size || [...projects.keys()].some((p) => [x, y].every((of) => [...of].some((h) => reachOf(p).has(h))));
+  };
+
   // full name → its declarations: the parts of a partial type, or one name in several projects
   const byFull = new Map();
   const spaces = new Set();
@@ -328,7 +334,7 @@ export function csharpIndex(read, projects = new Map()) {
     seen.add(t.full);
     return (byFull.get(t.full) ?? [t]).some((p) => p.names.has(name) || supersOf(p).flat().some((s) => hasName(s, name, seen))) || hasName(t.outer, name, seen);
   };
-  return { read, types, lookup, supersOf, closed, hasName, parts: (t) => byFull.get(t.full), below, sees };
+  return { read, types, lookup, supersOf, closed, hasName, parts: (t) => byFull.get(t.full), below, sees, together };
 }
 
 /** File → the repo files whose types it names, and the ones a library's member could explain instead. */
@@ -368,13 +374,23 @@ export function csharpEdges(index) {
 /**
  * Every injection point and the classes registered for it, in the shape of java-oracle.mjs
  * springInjections. `config` means the type is registered but the call does not spell the class;
- * `none` that no call registers it (a scan, a library, or nothing).
+ * `none` that no call registers it (a scan, a library, or nothing). A type of a library is known by its
+ * name and type parameter count, among files one project holds together; unregistered it is `outside`.
  * @returns {{points: object[], forms: Record<string, number>}}
  */
 export function aspnetInjections(index, { skip = () => false } = {}) {
   const read = index.read.filter((r) => !skip(r.file));
   const types = read.flatMap((r) => r.types);
-  const find = (ref, at, file) => (ref ? index.lookup(ref.chain, at, file).types ?? null : null);
+  const library = new Map();
+  const libraryType = (chain) => {
+    const full = `library ${key(last(chain))}`;
+    if (!library.has(full)) library.set(full, { full, library: true, file: null, kind: null });
+    return library.get(full);
+  };
+  const find = (ref, at, file) => {
+    const hit = ref ? index.lookup(ref.chain, at, file) : { param: true };
+    return hit.types ?? (hit.param ? null : [libraryType(ref.chain)]);
+  };
   const reach = (t, seen = new Map()) => { if (!seen.has(t.full)) { seen.set(t.full, t); for (const p of index.parts(t)) index.supersOf(p).flat().forEach((s) => reach(s, seen)); } return seen; };
   // a partial class stands as the part with its constructor, else the one naming its base
   const homeOf = (t) => (index.parts(t).find((p) => p.ctor.length) ?? index.parts(t).find((p) => p.supers.length) ?? t).file;
@@ -385,9 +401,10 @@ export function aspnetInjections(index, { skip = () => false } = {}) {
   for (const { file, registers } of read) for (const { service, impl, at, form } of registers) {
     forms[form] = (forms[form] ?? 0) + 1;
     const s = find(service, at, file)?.[0];
-    const c = find(impl, at, file)?.[0];
+    const c = find(impl, at, file)?.find((t) => !t.library);
     if (c) beans.add(c.full);
-    if (!s) { forms['service outside the repo'] = (forms['service outside the repo'] ?? 0) + 1; continue; }
+    if (!s || s.library) forms['service outside the repo'] = (forms['service outside the repo'] ?? 0) + 1;
+    if (!s) continue;
     if (!provided.has(s.full)) provided.set(s.full, { classes: new Map(), configs: new Set() });
     const p = provided.get(s.full);
     p.configs.add(file);
@@ -416,8 +433,8 @@ export function aspnetInjections(index, { skip = () => false } = {}) {
     const ref = unwrap(type);
     const hit = find(ref, at, file)?.[0] ?? null;
     const p = hit && provided.get(hit.full);
-    const classes = [...(p?.classes.values() ?? [])];
-    const cls = !hit ? 'outside' : !p ? 'none' : !classes.length ? 'config' : classes.length > 1 ? 'many' : classes[0].full === hit.full ? 'itself' : 'one';
+    const classes = [...(p?.classes.values() ?? [])].filter((c) => !hit.library || index.together(file, c.file));
+    const cls = !hit || (hit.library && !classes.length) ? 'outside' : !p ? 'none' : !classes.length ? 'config' : classes.length > 1 ? 'many' : classes[0].full === hit.full ? 'itself' : 'one';
     return {
       file, bean, how, wants: last(ref.chain).name, type: hit?.file ?? null, typeKind: hit?.kind ?? null, class: cls,
       impls: [...new Set(classes.map(homeOf))], via: [...(p?.configs ?? [])], subtypes: [...(hit ? under.get(hit.full) ?? [] : [])],

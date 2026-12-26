@@ -213,6 +213,8 @@ export function javaEdges(index) {
  *   class: `outside` the type is no repo type · `itself` a concrete bean is asked for by its own type ·
  *   `one`/`many` classes behind an interface or base class · `config` only a @Bean method whose class
  *   is not written there · `none` nothing in the repo provides it (a generated proxy, a library)
+ *   A type of a library that a bean of the repo is one of is `one`/`many` too, told by the whole name its
+ *   import writes; what the library registers behind it is not known.
  */
 export function springInjections(index, { skip = () => false } = {}) {
   const types = index.types.filter((t) => !skip(t.file));
@@ -224,11 +226,28 @@ export function springInjections(index, { skip = () => false } = {}) {
     return stereotyped(t.anns, t.file, seen);
   });
   const beans = types.filter((t) => stereotyped(t.anns, t.file) && !t.kind.startsWith('annotation'));
-  const reach = (t, seen = new Set()) => { if (!seen.has(t)) { seen.add(t); index.supersOf(t).forEach((s) => reach(s, seen)); } return seen; };
   const scopeOf = (t) => ({ type: t, params: [] });
+  const imports = new Map(index.read.map((r) => [r.file, r.imports]));
+  const library = new Map(); // whole name → a type of a library
+  const typeOf = (chain, file, scope) => {
+    const hit = index.lookup(chain, file, scope);
+    const from = hit.outside && imports.get(file).find((i) => !i.all && !i.static && last(i.name.split('.')) === chain[0]);
+    if (!from) return hit.type ?? null;
+    const full = [from.name, ...chain.slice(1)].join('.');
+    if (!library.has(full)) library.set(full, { full, library: true, file: null, kind: null, supers: [] });
+    return library.get(full);
+  };
+  const reach = (t, seen = new Set()) => {
+    if (seen.has(t)) return seen;
+    seen.add(t);
+    for (const s of t.supers) { const up = typeOf(s.chain, t.file, { ...scopeOf(t), header: t }); if (up) reach(up, seen); }
+    return seen;
+  };
   const provides = new Map(); // type → {classes, configs}
-  const provide = (t, cls, config) => {
+  const provide = (t, cls, config, { settings } = {}) => {
     for (const s of reach(t)) {
+      // Spring Boot checks settings by the Validator they implement; what is injected as one is its own
+      if (settings && s.library) continue;
       if (!provides.has(s)) provides.set(s, { classes: new Set(), configs: new Set() });
       if (cls) provides.get(s).classes.add(cls);
       if (config) provides.get(s).configs.add(config);
@@ -236,11 +255,11 @@ export function springInjections(index, { skip = () => false } = {}) {
   };
   for (const b of beans) if (b.concrete) provide(b, b, null);
   // bound from settings and registered by a scan or @EnableConfigurationProperties: a bean nothing is injected into
-  for (const t of types) if (t.concrete && t.anns.includes('ConfigurationProperties')) provide(t, t, null);
+  for (const t of types) if (t.concrete && t.anns.includes('ConfigurationProperties')) provide(t, t, null, { settings: true });
   for (const t of types) for (const m of t.beans) {
-    const returns = m.returns && index.lookup(m.returns.chain, t.file, scopeOf(t)).type;
+    const returns = m.returns && typeOf(m.returns.chain, t.file, scopeOf(t));
     const made = m.makes.map((r) => index.lookup(r.chain, t.file, scopeOf(t)).type).filter(Boolean);
-    if (made.length) for (const c of made) provide(c, c, t.file);
+    if (made.length) for (const c of made) { provide(c, c, t.file); if (returns?.library) provide(returns, c, t.file); }
     else if (returns) provide(returns, returns.concrete ? returns : null, t.file);
   }
   const under = new Map(); // type → the classes that extend or implement it, bean or not
@@ -250,11 +269,11 @@ export function springInjections(index, { skip = () => false } = {}) {
   return points.map(({ type, how, at }) => {
     let ref = type;
     while (WRAPPERS.has(last(ref.chain)) && ref.args.length) ref = last(ref.args);
-    const hit = index.lookup(ref.chain, at.file, scopeOf(at)).type ?? null;
+    const hit = typeOf(ref.chain, at.file, scopeOf(at));
     const p = hit && provides.get(hit);
     const classes = [...(p?.classes ?? [])];
-    const cls = !hit ? 'outside' : !p ? 'none' : !classes.length ? 'config'
+    const cls = !hit || (hit.library && !classes.length) ? 'outside' : !p ? 'none' : !classes.length ? 'config'
       : classes.length > 1 ? 'many' : classes[0] === hit ? 'itself' : 'one';
-    return { file: at.file, bean: at.full, how, wants: last(ref.chain), type: hit?.file ?? null, typeKind: hit?.kind ?? null, impls: [...new Set(classes.map((c) => c.file))], via: [...(p?.configs ?? [])], class: cls, subtypes: [...new Set((under.get(hit) ?? []).map((c) => c.file))] };
+    return { file: at.file, bean: at.full, how, wants: last(ref.chain), type: hit?.file ?? null, typeKind: hit?.kind ?? null, impls: [...new Set(classes.map((c) => c.file))], via: [...(p?.configs ?? [])], class: cls, subtypes: cls === 'outside' ? [] : [...new Set((under.get(hit) ?? []).map((c) => c.file))] };
   });
 }
