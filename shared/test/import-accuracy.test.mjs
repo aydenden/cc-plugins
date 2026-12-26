@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { baselineFor, regressions, scoreRepo, summaryOf } from '../import-accuracy/score.mjs';
+import { UNJUDGED, baselineFor, differences, recordOf, scoreRepo, withReasons } from '../import-accuracy/score.mjs';
 
 const read = (resolved) => ({ imports: Object.keys(resolved), resolved });
 const one = (specs, resolved, tos) => scoreRepo({ 'a.ts': { specs } }, { 'a.ts': read(resolved) }, tos.map((to) => ({ from: 'a.ts', to })));
@@ -35,37 +36,66 @@ test('the .js written in the source counts where TypeScript prefers its .ts or .
   assert.equal(one({ './b.js': { target: 'b.ts' } }, { './b.js': ['c.js'] }, ['c.js']).fp, 1);
 });
 
-const sum = (precision, recall, extraSpecs = 0, edges = 10) => ({ precision, recall, edges, extraSpecs, unscored: 0 });
+const record = (disagreements = [], { edges = 10, unscored = 0 } = {}) => ({ edges, unscored, disagreements });
+const entry = (known = [], { edges = 10, unscored = 0 } = {}) => ({ edges, unscored, known: Object.fromEntries(known.map((k) => [k, 'why'])) });
 
-test('a drop within the tolerance passes and a larger one fails', () => {
-  assert.deepEqual(regressions({ r: sum(99.5, 100) }, { r: sum(100, 100) }, 0.5), []);
-  assert.deepEqual(regressions({ r: sum(99.4, 100) }, { r: sum(100, 100) }, 0.5), ['r: precision 100 → 99.4']);
-  assert.equal(regressions({ r: sum(100, 98) }, { r: sum(100, 100) }, 0.5).length, 1);
-  // 64.01 - 63.51 is 0.5000000000000071 in floating point
-  assert.deepEqual(regressions({ r: sum(63.51, 100) }, { r: sum(64.01, 100) }, 0.5), []);
+test('a record names each disagreement by kind, file, specifier and the file at the other end', () => {
+  const s = scoreRepo(
+    { 'a.ts': { specs: { './b': { target: 'b.ts' } } } },
+    { 'a.ts': read({ './b': ['c.ts'], use: [] }) },
+    [{ from: 'a.ts', to: 'c.ts' }],
+  );
+  assert.deepEqual(recordOf(s), {
+    edges: 1, unscored: 0, disagreements: ['extra a.ts: use', 'missed a.ts: ./b → b.ts', 'wrong a.ts: ./b → c.ts'],
+  });
 });
 
-test('more specifiers that are not imports fail', () => {
-  assert.equal(regressions({ r: sum(100, 100, 3) }, { r: sum(100, 100, 2) }, 0.5).length, 1);
+test('a run that matches its baseline has no differences', () => {
+  assert.deepEqual(differences({ r: record(['missed a.ts: ./b → b.ts']) }, { r: entry(['missed a.ts: ./b → b.ts']) }), []);
 });
 
-test('an empty or missing measurement fails instead of passing', () => {
-  assert.deepEqual(regressions({}, { r: sum(100, 100) }, 0.5), ['r: nothing was scored']);
-  assert.deepEqual(regressions({ r: summaryOf(one({}, {}, [])) }, { r: sum(100, 100) }, 0.5), ['r: nothing was scored']);
+test('one new disagreement of any kind is reported with its repo and file, however large the repo', () => {
+  for (const key of ['missed a.ts: ./b → b.ts', 'wrong a.ts: ./b → c.ts', 'extra a.ts: use']) {
+    assert.deepEqual(differences({ r: record([key], { edges: 100000 }) }, { r: entry([], { edges: 100000 }) }), [`r: new ${key}`]);
+  }
 });
 
-test('a repo without a baseline fails', () => {
-  assert.deepEqual(regressions({ r: sum(100, 100) }, {}, 0.5), ['r: not in the baseline']);
+test('a fixed disagreement that is still listed is reported', () => {
+  assert.deepEqual(differences({ r: record() }, { r: entry(['extra a.ts: use']) }), ['r: no longer happens, still listed: extra a.ts: use']);
+});
+
+test('a change in how much was scored is reported', () => {
+  assert.deepEqual(differences({ r: record([], { edges: 9 }) }, { r: entry() }), ['r: edges 10 → 9']);
+  assert.deepEqual(differences({ r: record([], { unscored: 3 }) }, { r: entry() }), ['r: unscored 0 → 3']);
+});
+
+test('an empty or missing measurement is reported instead of passing', () => {
+  assert.deepEqual(differences({}, { r: entry() }), ['r: nothing was scored']);
+  assert.deepEqual(differences({ r: recordOf(one({}, {}, [])) }, { r: entry([], { edges: 0 }) }), ['r: nothing was scored']);
 });
 
 test('one repo is held to its own baseline, and one the baseline lacks is reported', () => {
-  const base = { a: sum(100, 100), b: sum(100, 100) };
-  assert.deepEqual(regressions({ a: sum(100, 100) }, baselineFor(base, 'a'), 0.5), []);
-  assert.deepEqual(regressions({ c: sum(100, 100) }, baselineFor(base, 'c'), 0.5), ['c: not in the baseline']);
+  const base = { a: entry(), b: entry() };
+  assert.deepEqual(differences({ a: record() }, baselineFor(base, 'a')), []);
+  assert.deepEqual(differences({ c: record() }, baselineFor(base, 'c')), ['c: not in the baseline']);
   assert.equal(baselineFor(base), base);
 });
 
-test('a usage error exits 2, apart from the 1 that means worse', () => {
+test('an update keeps the reasons already written, drops what was fixed and marks what is new', () => {
+  const old = { edges: 1, unscored: 0, known: { 'extra a.ts: use': 'because', 'extra a.ts: gone': 'old' } };
+  assert.deepEqual(withReasons(record(['extra a.ts: use', 'extra b.ts: new']), old), {
+    edges: 10, unscored: 0, known: { 'extra a.ts: use': 'because', 'extra b.ts: new': UNJUDGED },
+  });
+});
+
+test('every committed disagreement has a written reason', () => {
+  const baseline = JSON.parse(fs.readFileSync(new URL('../import-accuracy/baseline.json', import.meta.url), 'utf8'));
+  for (const [repo, { known }] of Object.entries(baseline)) {
+    for (const [key, why] of Object.entries(known)) assert.ok(why && why !== UNJUDGED, `${repo}: ${key}`);
+  }
+});
+
+test('a usage error exits 2, apart from the 1 that means different', () => {
   const script = fileURLToPath(new URL('../import-accuracy/import-accuracy.mjs', import.meta.url));
   for (const args of [['--nope'], ['--repo', 'nope']]) {
     assert.equal(spawnSync(process.execPath, [script, ...args]).status, 2, args.join(' '));

@@ -55,42 +55,73 @@ export function scoreRepo(truth, read, edges) {
 
 const pct = (n, d) => (d ? Math.round((n / d) * 10000) / 100 : null);
 
-/** The numbers a baseline keeps for one repo. */
+/** The numbers shown for one repo. */
 export function summaryOf(s) {
   return { precision: pct(s.tp, s.tp + s.fp), recall: pct(s.tp, s.tp + s.fn), edges: s.tp + s.fn, extraSpecs: s.extraSpecs, unscored: s.unscored };
 }
 
+/** What a new entry of the baseline carries until somebody writes why it is accepted. */
+export const UNJUDGED = 'TODO: write why this is accepted, or fix it';
+
+/**
+ * What a run is compared by: how much was scored, and every disagreement by name. The corpus is
+ * pinned, so any change in these comes from code-map, its parser or the oracle.
+ * @param {ReturnType<typeof scoreRepo>} s
+ * @returns {{edges: number, unscored: number, disagreements: string[]}}
+ */
+export function recordOf(s) {
+  return {
+    edges: s.tp + s.fn,
+    unscored: s.unscored,
+    disagreements: [
+      ...s.missed.map((d) => `missed ${d.file}: ${d.spec} → ${d.target}`),
+      ...s.wrong.map((d) => `wrong ${d.file}: ${d.spec} → ${d.to}`),
+      ...s.extra.map((d) => `extra ${d.file}: ${d.spec}`),
+    ].sort(),
+  };
+}
+
+/** @typedef {{edges: number, unscored: number, known: Record<string, string>}} Entry a repo's baseline: each accepted disagreement with its reason */
+
 /**
  * The part of a baseline a run is held to: all of it, or the one repo that was asked for.
- * @param {Record<string, ReturnType<typeof summaryOf>>} baseline
+ * @param {Record<string, Entry>} baseline
  * @param {string} [repo]
- * @returns {Record<string, ReturnType<typeof summaryOf>>} empty when the baseline lacks that repo
+ * @returns {Record<string, Entry>} empty when the baseline lacks that repo
  */
 export function baselineFor(baseline, repo) {
   if (!repo) return baseline;
   return Object.hasOwn(baseline, repo) ? { [repo]: baseline[repo] } : {};
 }
 
-// percentages carry two decimals; without rounding, 64.01 - 63.51 comes out above 0.5
-const drop = (was, is) => Math.round((was - is) * 100) / 100;
-
 /**
- * What got worse than the baseline by more than the tolerance, in points. An empty measurement is a
- * failure: a check that scored nothing must not pass.
- * @param {Record<string, ReturnType<typeof summaryOf>>} now
- * @param {Record<string, ReturnType<typeof summaryOf>>} baseline
+ * Everything a run has that its baseline does not, and the reverse. A fixed disagreement counts too,
+ * so the list cannot drift from the code. An empty measurement is a difference: a check that scored
+ * nothing must not pass.
+ * @param {Record<string, ReturnType<typeof recordOf>>} now
+ * @param {Record<string, Entry>} baseline
  * @returns {string[]}
  */
-export function regressions(now, baseline, tolerance) {
+export function differences(now, baseline) {
   const out = [];
   for (const [repo, was] of Object.entries(baseline)) {
     const is = now[repo];
     if (!is?.edges) { out.push(`${repo}: nothing was scored`); continue; }
-    for (const key of ['precision', 'recall']) {
-      if (is[key] === null || drop(was[key], is[key]) > tolerance) out.push(`${repo}: ${key} ${was[key]} → ${is[key]}`);
-    }
-    if (is.extraSpecs > was.extraSpecs) out.push(`${repo}: specifiers that are not imports ${was.extraSpecs} → ${is.extraSpecs}`);
+    for (const key of ['edges', 'unscored']) if (is[key] !== was[key]) out.push(`${repo}: ${key} ${was[key]} → ${is[key]}`);
+    const seen = new Set(is.disagreements);
+    for (const d of seen) if (!Object.hasOwn(was.known, d)) out.push(`${repo}: new ${d}`);
+    for (const d of Object.keys(was.known)) if (!seen.has(d)) out.push(`${repo}: no longer happens, still listed: ${d}`);
   }
   for (const repo of Object.keys(now)) if (!Object.hasOwn(baseline, repo)) out.push(`${repo}: not in the baseline`);
   return out;
+}
+
+/**
+ * The baseline entry for a run, keeping the reasons already written.
+ * @param {ReturnType<typeof recordOf>} record
+ * @param {Entry} [old]
+ * @returns {Entry}
+ */
+export function withReasons({ edges, unscored, disagreements }, old) {
+  return { edges, unscored, known: Object.fromEntries(disagreements.map((d) => [d, old?.known?.[d] ?? UNJUDGED])) };
 }

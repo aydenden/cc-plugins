@@ -1,37 +1,66 @@
 {
   "hono": {
-    "precision": 100,
-    "recall": 100,
     "edges": 743,
-    "extraSpecs": 0,
-    "unscored": 34
+    "unscored": 34,
+    "known": {}
   },
   "nest": {
-    "precision": 100,
-    "recall": 100,
     "edges": 6541,
-    "extraSpecs": 0,
-    "unscored": 0
+    "unscored": 0,
+    "known": {}
   },
   "trpc": {
-    "precision": 100,
-    "recall": 100,
     "edges": 2543,
-    "extraSpecs": 0,
-    "unscored": 276
+    "unscored": 276,
+    "known": {}
   },
   "vite": {
-    "precision": 99.17,
-    "recall": 98.91,
     "edges": 1930,
-    "extraSpecs": 1,
-    "unscored": 9
+    "unscored": 9,
+    "known": {
+      "extra playground/import-attribute/dynamic-import-attributes.js: ./var\\u0069ant.js": "an escape inside a template string is kept as written",
+      "missed packages/vite/src/node/__tests__/fixtures/test-dep-conditions-app/entry-with-module.js: @vitejs/test-dep-conditions/with-module → packages/vite/src/node/__tests__/fixtures/test-dep-conditions/dir/index.default.js": "the package offers a different file per environment (`exports`/`imports` conditions); code-map takes the first one that exists",
+      "missed packages/vite/src/node/__tests__/fixtures/test-dep-conditions-app/entry.js: @vitejs/test-dep-conditions → packages/vite/src/node/__tests__/fixtures/test-dep-conditions/index.default.js": "the package offers a different file per environment (`exports`/`imports` conditions); code-map takes the first one that exists",
+      "missed packages/vite/src/node/__tests__/plugins/importGlob/fixture-a/index.ts: ../../../../../../types/importMeta → packages/vite/types/importMeta.d.ts": "only a type declaration (`.d.ts`) is there, which code-map does not look for behind an extensionless path",
+      "missed packages/vite/src/node/nodeResolve.ts: #module-sync-enabled → packages/vite/misc/false.d.ts": "the package offers a different file per environment (`exports`/`imports` conditions); code-map takes the first one that exists",
+      "missed packages/vite/src/node/ssr/runnerImport.ts: #module-sync-enabled → packages/vite/misc/false.d.ts": "the package offers a different file per environment (`exports`/`imports` conditions); code-map takes the first one that exists",
+      "missed playground/nested-deps/test-package-c/side.js: @vitejs/test-package-c → playground/nested-deps/test-package-c/index.js": "code-map prefers the `module` field a bundler reads; TypeScript reads `main`",
+      "missed playground/optimize-deps/dep-relative-to-main/entry.js: ./ → playground/optimize-deps/dep-relative-to-main/lib/main.js": "a folder import that relies on `main` in that folder's package.json is not followed",
+      "missed playground/optimize-deps/dep-with-subpath-imports/index.js: #mode → playground/optimize-deps/dep-with-subpath-imports/prod.js": "the package offers a different file per environment (`exports`/`imports` conditions); code-map takes the first one that exists",
+      "missed playground/optimize-deps/import-attributes/dep.js: ./asset-url.js → playground/optimize-deps/import-attributes/asset-url.js": "the grammar cannot parse import attributes on `export … from` (known-gaps.mjs)",
+      "missed playground/preserve-symlinks/src/main.js: @vitejs/test-module-a → playground/preserve-symlinks/module-a/linked.js": "`main` is a symbolic link, which code-map does not list as a file; it falls back to src/index",
+      "missed playground/resolve-tsconfig-paths/src/nested/b.ts: @imported → playground/resolve-tsconfig-paths/src/nested/b-imported.ts": "two tsconfig files own one folder through `include`; code-map does not read `include`",
+      "missed playground/resolve/browser-field/bare-import.js: @vitejs/test-resolve-browser-field-bare-import-fail → playground/resolve/browser-field-bare-import-fail/main.js": "code-map prefers the `module` field a bundler reads; TypeScript reads `main`",
+      "missed playground/resolve/exports-with-module-condition-required/index.cjs: @vitejs/test-resolve-exports-with-module-condition → playground/resolve/exports-with-module-condition/index.mjs": "the package offers a different file per environment (`exports`/`imports` conditions); code-map takes the first one that exists",
+      "missed playground/ssr-conditions/src/app.js: @vitejs/test-ssr-conditions-external/server → playground/ssr-conditions/external/default.js": "the package offers a different file per environment (`exports`/`imports` conditions); code-map takes the first one that exists",
+      "missed playground/ssr-conditions/src/app.js: @vitejs/test-ssr-conditions-no-external/server → playground/ssr-conditions/no-external/default.js": "the package offers a different file per environment (`exports`/`imports` conditions); code-map takes the first one that exists",
+      "missed playground/ssr-deps/src/app.js: @vitejs/test-module-condition → playground/ssr-deps/module-condition/import.mjs": "the package offers a different file per environment (`exports`/`imports` conditions); code-map takes the first one that exists",
+      "missed playground/ssr-noexternal/require-external-cjs/main.js: @vitejs/test-external-cjs → playground/ssr-noexternal/external-cjs/import.mjs": "the package offers a different file per environment (`exports`/`imports` conditions); code-map takes the first one that exists",
+      "missed playground/ssr-resolve/deep-import/index.js: ./bar → playground/ssr-resolve/deep-import/utils/bar.js": "a folder import that relies on `main` in that folder's package.json is not followed",
+      "missed playground/ssr-wasm/src/direct-light.js: ./imports.js → playground/ssr-wasm/src/imports.js": "the target is a symbolic link, which code-map does not list as a file",
+      "missed playground/ssr-webworker/src/entry-worker.jsx: @vitejs/test-browser-exports → playground/ssr-webworker/browser-exports/node.js": "the package offers a different file per environment (`exports`/`imports` conditions); code-map takes the first one that exists",
+      "missed playground/ssr-webworker/src/entry-worker.jsx: @vitejs/test-worker-exports → playground/ssr-webworker/worker-exports/node.js": "the package offers a different file per environment (`exports`/`imports` conditions); code-map takes the first one that exists",
+      "wrong packages/vite/src/node/__tests__/fixtures/test-dep-conditions-app/entry-with-module.js: @vitejs/test-dep-conditions/with-module → packages/vite/src/node/__tests__/fixtures/test-dep-conditions/dir/index.module.js": "the package offers a different file per environment (`exports`/`imports` conditions); code-map takes the first one that exists",
+      "wrong packages/vite/src/node/nodeResolve.ts: #module-sync-enabled → packages/vite/misc/true.js": "the package offers a different file per environment (`exports`/`imports` conditions); code-map takes the first one that exists",
+      "wrong packages/vite/src/node/ssr/runnerImport.ts: #module-sync-enabled → packages/vite/misc/true.js": "the package offers a different file per environment (`exports`/`imports` conditions); code-map takes the first one that exists",
+      "wrong playground/nested-deps/test-package-b/index.js: test-package-a → playground/nested-deps/test-package-b/node_modules/test-package-a/index.js": "a node_modules folder committed to the repo counts as repo files",
+      "wrong playground/nested-deps/test-package-c/side.js: @vitejs/test-package-c → playground/nested-deps/test-package-c/index-es.js": "code-map prefers the `module` field a bundler reads; TypeScript reads `main`",
+      "wrong playground/optimize-deps/dep-with-subpath-imports/index.js: #mode → playground/optimize-deps/dep-with-subpath-imports/dev.js": "the package offers a different file per environment (`exports`/`imports` conditions); code-map takes the first one that exists",
+      "wrong playground/preserve-symlinks/src/main.js: @vitejs/test-module-a → playground/preserve-symlinks/module-a/src/index.js": "`main` is a symbolic link, which code-map does not list as a file; it falls back to src/index",
+      "wrong playground/resolve-tsconfig-paths/src/nested/b.ts: @imported → playground/resolve-tsconfig-paths/src/nested/a-imported.ts": "two tsconfig files own one folder through `include`; code-map does not read `include`",
+      "wrong playground/resolve/browser-field/bare-import.js: @vitejs/test-resolve-browser-field-bare-import-fail → playground/resolve/browser-field-bare-import-fail/module.js": "code-map prefers the `module` field a bundler reads; TypeScript reads `main`",
+      "wrong playground/resolve/exports-with-module-condition-required/index.cjs: @vitejs/test-resolve-exports-with-module-condition → playground/resolve/exports-with-module-condition/index.esm.js": "the package offers a different file per environment (`exports`/`imports` conditions); code-map takes the first one that exists",
+      "wrong playground/ssr-conditions/src/app.js: @vitejs/test-ssr-conditions-external/server → playground/ssr-conditions/external/edge.js": "the package offers a different file per environment (`exports`/`imports` conditions); code-map takes the first one that exists",
+      "wrong playground/ssr-conditions/src/app.js: @vitejs/test-ssr-conditions-no-external/server → playground/ssr-conditions/no-external/edge.js": "the package offers a different file per environment (`exports`/`imports` conditions); code-map takes the first one that exists",
+      "wrong playground/ssr-deps/src/app.js: @vitejs/test-module-condition → playground/ssr-deps/module-condition/module.js": "the package offers a different file per environment (`exports`/`imports` conditions); code-map takes the first one that exists",
+      "wrong playground/ssr-noexternal/require-external-cjs/main.js: @vitejs/test-external-cjs → playground/ssr-noexternal/external-cjs/require.cjs": "the package offers a different file per environment (`exports`/`imports` conditions); code-map takes the first one that exists",
+      "wrong playground/ssr-webworker/src/entry-worker.jsx: @vitejs/test-browser-exports → playground/ssr-webworker/browser-exports/browser.js": "the package offers a different file per environment (`exports`/`imports` conditions); code-map takes the first one that exists",
+      "wrong playground/ssr-webworker/src/entry-worker.jsx: @vitejs/test-worker-exports → playground/ssr-webworker/worker-exports/worker.js": "the package offers a different file per environment (`exports`/`imports` conditions); code-map takes the first one that exists"
+    }
   },
   "zod": {
-    "precision": 100,
-    "recall": 100,
     "edges": 770,
-    "extraSpecs": 0,
-    "unscored": 28
+    "unscored": 28,
+    "known": {}
   }
 }

@@ -1,5 +1,4 @@
 {
-  "tolerance": 0.5,
   "repos": {
     "hono": { "url": "https://github.com/honojs/hono.git", "commit": "4e045df87f25992af6ec0be559f1e372ca10a382" },
     "nest": { "url": "https://github.com/nestjs/nest.git", "commit": "ae947f4d266fce1cc198a70fb145b73a69748d55" },
