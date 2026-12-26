@@ -8,6 +8,7 @@
 | 문서 | 상태 |
 |---|---|
 | [`2026-08-16-book-ingest-pipeline-design.md`](2026-08-16-book-ingest-pipeline-design.md) | 구현 완료 → `plugins/llm-wiki` 의 `ingest-book` |
+| [`2026-12-26-code-map-di-design.md`](2026-12-26-code-map-di-design.md) | 설계 완료, 구현 전 → 맵 `ccp-5ok` |
 
 ## 접은 설계
 
