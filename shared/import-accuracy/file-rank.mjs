@@ -75,11 +75,12 @@ function hopsFrom({ files, near }, start) {
 const folderOf = (f) => f.split('/').slice(0, -1).join('/');
 
 /** Every order for one start: file lists without the start itself. */
-function ordersFrom(index, graph, file) {
+function ordersFrom(index, linked, graph, file) {
   const { files, at } = index;
   const start = at.get(file);
   const rank = pageRank(index, start, 0.85);
   const close = pageRank(index, start, 0.5);
+  const joined = pageRank(linked, start, 0.5);
   const hops = hopsFrom(index, start);
   const all = files.map((_, i) => i).filter((i) => i !== start);
   const reached = all.filter((i) => rank[i] > 0);
@@ -92,6 +93,7 @@ function ordersFrom(index, graph, file) {
     'focus, by rank': by(focused.map((f) => at.get(f)), rank),
     'rank 0.85': by(reached, rank),
     'rank 0.5': by(reached, close),
+    'rank 0.5, with links': by(all.filter((i) => joined[i] > 0), joined),
     'hops, either way': by(reached, minusHops),
     'hops, then rank': by(reached, minusHops, rank),
     'same folder, by path': by(all.filter((i) => sameFolder[i])),
@@ -106,10 +108,11 @@ const mean = (list) => list.reduce((a, n) => a + n, 0) / (list.length || 1);
 /** One commit's score for every order, over the files it edited that were there before. */
 function replay(graph, edited) {
   const index = indexed(graph);
+  const linked = indexed({ ...graph, edges: [...graph.edges, ...graph.links] });
   const scores = {};
   for (const file of edited) {
     const wanted = new Set(edited.filter((f) => f !== file));
-    const orders = ordersFrom(index, graph, file);
+    const orders = ordersFrom(index, linked, graph, file);
     for (const [order, list] of Object.entries(orders)) {
       const s = (scores[order] ??= { ...Object.fromEntries(TOPS.map((n) => [n, []])), even: [], listed: [], length: [] });
       for (const n of TOPS) s[n].push(list.slice(0, n).filter((f) => wanted.has(f)).length / Math.min(wanted.size, n));
@@ -132,7 +135,7 @@ async function measure(name, commits) {
         const files = edited.filter(keep);
         if (files.length > MOST_FILES && kind === 'code') skipped += 1;
         if (files.length < 2 || files.length > MOST_FILES) continue;
-        const graph = { files: cur.graph.files.filter(keep), edges: cur.graph.edges.filter((e) => keep(e.from) && keep(e.to)) };
+        const graph = { files: cur.graph.files.filter(keep), edges: cur.graph.edges.filter((e) => keep(e.from) && keep(e.to)), links: (cur.graph.links ?? []).filter((e) => keep(e.from) && keep(e.to)) };
         out[kind].push({ sha: newer.sha, files, scores: replay(graph, files) });
       }
     }
