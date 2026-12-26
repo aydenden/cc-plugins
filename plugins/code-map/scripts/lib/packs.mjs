@@ -13,8 +13,9 @@ import path from 'node:path';
  * @property {Record<string, string|null>} exts extension → grammar; null when no grammar reads it yet
  * @property {string} [sep] joins `@import` segments and `@import.member`
  * @property {boolean} [keepQuotes] keep a specifier's quotes, for resolvers that read the delimiters
- * @property {string[]} [importCalls] the only functions whose call is an import, read only when the
- *   argument is a literal; without it every name syntax.mjs knows from any language counts
+ * @property {Record<string, 'module'|'path'|'literal'>} [importCalls] functions whose call is an import,
+ *   by what the argument names: a module, a file, or whatever a JS literal says (anything else is no
+ *   import); without it no call is one
  * @property {import('./resolve.mjs').ResolveRule} [resolve] for languages without a resolver in graph.mjs
  */
 
@@ -22,7 +23,7 @@ import path from 'node:path';
 export const PACKS = [
   {
     lang: 'js',
-    importCalls: ['import', 'require'],
+    importCalls: { import: 'literal', require: 'literal' },
     exts: {
       '.ts': 'typescript', '.mts': 'typescript', '.cts': 'typescript', '.tsx': 'tsx',
       '.js': 'javascript', '.jsx': 'javascript', '.mjs': 'javascript', '.cjs': 'javascript',
@@ -50,17 +51,17 @@ export const PACKS = [
     resolve: { sep: '.', exts: ['.cs'], index: true, std: ['System'], narrow: 'types' },
   },
   { lang: 'scala', exts: { '.scala': 'scala', '.sc': 'scala' }, sep: '.', resolve: { sep: '.', exts: ['.scala'], index: true, std: ['scala', 'java', 'javax'] } },
-  { lang: 'groovy', exts: { '.groovy': 'groovy', '.gradle': 'groovy' }, sep: '.', resolve: { sep: '.', exts: ['.groovy', '.java'], index: true, std: ['java', 'javax', 'groovy'] } },
+  { lang: 'groovy', importCalls: { load: 'path' }, exts: { '.groovy': 'groovy', '.gradle': 'groovy' }, sep: '.', resolve: { sep: '.', exts: ['.groovy', '.java'], index: true, std: ['java', 'javax', 'groovy'] } },
   { lang: 'php', exts: { '.php': 'php' }, sep: '\\', resolve: { sep: '\\', exts: ['.php'], index: true } },
-  { lang: 'ruby', exts: { '.rb': 'ruby', '.rake': 'ruby' }, resolve: { exts: ['.rb'] } },
-  { lang: 'lua', exts: { '.lua': 'lua' }, resolve: { sep: '.', exts: ['.lua', '/init.lua'] } },
+  { lang: 'ruby', importCalls: { require: 'module', require_relative: 'path', load: 'path' }, exts: { '.rb': 'ruby', '.rake': 'ruby' }, resolve: { exts: ['.rb'] } },
+  { lang: 'lua', importCalls: { require: 'module', dofile: 'path' }, exts: { '.lua': 'lua' }, resolve: { sep: '.', exts: ['.lua', '/init.lua'] } },
   {
     lang: 'perl',
     exts: { '.pl': 'perl', '.pm': 'perl', '.t': 'perl' },
     sep: '::',
     resolve: { sep: '::', exts: ['.pm', '.pl'], index: true, std: ['strict', 'warnings', 'utf8', 'lib', 'vars', 'constant', 'parent', 'base', 'feature', 'Carp', 'Exporter', 'POSIX', 'Data', 'File', 'Scalar', 'List', 'Getopt', 'Time', 'IO'] },
   },
-  { lang: 'r', exts: { '.r': 'r' }, resolve: { exts: ['.R', '.r'] } },
+  { lang: 'r', importCalls: { library: 'module', require: 'module', source: 'path' }, exts: { '.r': 'r' }, resolve: { exts: ['.R', '.r'] } },
   {
     lang: 'julia',
     exts: { '.jl': 'julia' },
@@ -76,6 +77,7 @@ export const PACKS = [
   { lang: 'ocaml', exts: { '.ml': 'ocaml', '.mli': 'ocaml_interface' }, resolve: { exts: ['.ml'], fileCase: 'uncap', external: false } },
   {
     lang: 'elixir',
+    importCalls: { alias: 'module', import: 'module', require: 'module', use: 'module' },
     exts: { '.ex': 'elixir', '.exs': 'elixir' },
     sep: '.',
     resolve: {
@@ -105,9 +107,10 @@ export const PACKS = [
     resolve: { sep: '/', exts: ['.nim'], std: ['std', 'system', 'strutils', 'sequtils', 'tables', 'os', 'strformat', 'times', 'json', 'math', 'options', 'sets', 'hashes', 'algorithm', 'unittest', 'asyncdispatch', 'streams', 're', 'parseutils', 'macros', 'typetraits'] },
   },
   { lang: 'd', exts: { '.d': 'd', '.di': 'd' }, sep: '.', resolve: { sep: '.', exts: ['.d', '.di', '/package.d'], index: true, std: ['std', 'core', 'etc'] } },
-  { lang: 'bash', exts: { '.sh': 'bash', '.bash': 'bash' }, resolve: { exts: ['.sh', '.bash'], external: false } },
+  { lang: 'bash', importCalls: { source: 'path', '.': 'path' }, exts: { '.sh': 'bash', '.bash': 'bash' }, resolve: { exts: ['.sh', '.bash'], external: false } },
   {
     lang: 'powershell',
+    importCalls: { '.': 'path' },
     exts: { '.ps1': 'powershell', '.psm1': 'powershell' },
     resolve: { exts: ['.ps1', '.psm1'], std: ['Microsoft'], rewrite: [['^path:\\$PSScriptRoot', 'path:.'], ['\\\\', '/']] },
   },

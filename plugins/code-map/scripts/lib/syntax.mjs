@@ -28,12 +28,6 @@ const BODY = /block|body|function|method|lambda|arrow|closure|class|struct|impl|
 
 // --- Tables: what no naming convention reveals ---
 
-/** Functions whose call is an import; `path` when the argument names a file, `module` when a module. */
-const CALL_IMPORTS = {
-  require: 'module', import: 'module', alias: 'module', use: 'module', library: 'module',
-  require_relative: 'path', load: 'path', source: 'path', '.': 'path', dofile: 'path',
-};
-
 /** Node types read by a rule of their own. */
 const SPECIAL = {
   // `mod x;` loads x.rs; an inline `mod x { … }` does not
@@ -545,8 +539,8 @@ function visit(n, t, k, top, out, { pack, raw, sep, asPath, heads }) {
 
   if (k & K.CALL) {
     const name = callee(n);
-    const kind = !pack.importCalls || pack.importCalls.includes(name) ? own(CALL_IMPORTS, name) : undefined;
-    if (kind && pack.importCalls) {
+    const kind = own(pack.importCalls ?? {}, name);
+    if (kind === 'literal') {
       const target = name === 'import' && inTypeSlot(n) ? null : literalTarget(n.childForFieldName('arguments'));
       if (target) out.imports.push(...stringsIn(target, raw));
     } else if (kind) {
