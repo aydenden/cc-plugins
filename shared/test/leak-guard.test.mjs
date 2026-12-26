@@ -149,6 +149,63 @@ test('claude 모드는 원격에 없는 커밋을 push 전에 본다', () => {
   assert.equal(decision(r)?.hookSpecificOutput?.permissionDecision, 'deny');
 });
 
+/** main 은 깨끗하고, 원격에 없는 회사 신원 커밋이 other 브랜치에만 있는 저장소. */
+function sandboxWithOtherBranch() {
+  const s = sandbox();
+  const bare = path.join(s.root, 'remote.git');
+  s.git(s.root, 'init', '-q', '--bare', bare);
+  s.git(s.repo, 'remote', 'add', 'github', bare);
+  s.git(s.repo, 'push', '-q', 'github', 'main');
+  s.git(s.repo, 'switch', '-q', '-c', 'other');
+  s.git(s.repo, '-c', `user.email=${WORK}`, 'commit', '-q', '--allow-empty', '-m', 'work');
+  s.git(s.repo, 'switch', '-q', 'main');
+  s.git(s.repo, 'commit', '-q', '--allow-empty', '-m', 'mine');
+  const verdict = (command) => decision(s.run(['claude'], { input: hookInput(command, s.repo) }))?.hookSpecificOutput?.permissionDecision ?? 'pass';
+  return { ...s, verdict };
+}
+
+test('🚨 claude 모드는 올리지 않는 브랜치의 커밋 때문에 push 를 막지 않는다', () => {
+  const { verdict } = sandboxWithOtherBranch();
+  for (const c of ['git push github main', 'git push', 'git push -u github HEAD', 'git push github main:refs/heads/x 2>&1 | tail -3', 'git push github --delete other', 'git push github :other']) {
+    assert.equal(verdict(c), 'pass', c);
+  }
+});
+
+test('🚨 claude 모드는 회사 신원 커밋이 있는 브랜치의 push 를 막는다', () => {
+  const { verdict } = sandboxWithOtherBranch();
+  for (const c of ['git push github other', 'git push github main other', 'git push github +other:main', 'git push --all github']) {
+    assert.equal(verdict(c), 'deny', c);
+  }
+});
+
+test('claude 모드는 무엇을 올리는지 알 수 없으면 모든 브랜치를 본다', () => {
+  const s = sandboxWithOtherBranch();
+  for (const c of ['git push github "$BRANCH"', 'git push github $(git branch --show-current)', 'git push github no-such-branch', 'git switch other && git push github HEAD']) {
+    assert.equal(s.verdict(c), 'deny', c);
+  }
+  s.git(s.repo, 'config', 'push.default', 'matching');
+  assert.equal(s.verdict('git push github'), 'deny');
+});
+
+test('🚨 claude 모드는 다른 명령에 이어 붙인 push 도 본다', () => {
+  const { verdict, repo } = sandboxWithOtherBranch();
+  for (const c of ['cd . && git push github other', 'echo hi; git push github other', 'FOO=1 git push github other', 'echo hi\ngit push github other', `cd / && cd "${repo}" && git push github other`]) {
+    assert.equal(verdict(c), 'deny', c);
+  }
+});
+
+test('🚨 claude 모드는 같은 명령에서 add 할 내용까지 commit 전에 본다', () => {
+  const s = sandbox();
+  fs.writeFileSync(path.join(s.repo, 'bad.txt'), 'measured on wumpus\n');
+  fs.writeFileSync(path.join(s.repo, 'good.txt'), 'plain\n');
+  const verdict = (c) => decision(s.run(['claude'], { input: hookInput(c, s.repo) }))?.hookSpecificOutput?.permissionDecision ?? 'pass';
+  assert.equal(verdict('git add bad.txt && git commit -m "x"'), 'deny');
+  assert.equal(verdict('git add -A && git commit -m "x"'), 'deny');
+  assert.equal(verdict('git add "$FILES" && git commit -m "x"'), 'deny');
+  assert.equal(verdict('git add good.txt && git commit -m "x"'), 'pass');
+  assert.equal(s.git(s.repo, 'diff', '--cached', '--name-only'), '', '검사가 실제 인덱스를 바꾸지 않는다');
+});
+
 test('claude 모드는 commit·push 가 아닌 명령과 다른 도구에 아무것도 내지 않는다', () => {
   const s = sandbox();
   assert.equal(s.run(['claude'], { input: hookInput('git status', s.repo) }).stdout, '');

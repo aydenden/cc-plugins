@@ -7,6 +7,7 @@
 
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -21,13 +22,14 @@ const isolatedEnv = () => Object.fromEntries(Object.entries(process.env).filter(
  * git 을 돌려 stdout 을 낸다. 실패하면 null.
  * @param {string} cwd
  * @param {string[]} args
- * @param {{isolated?: boolean}} [opts] isolated 면 물려받은 저장소 지정 환경변수를 지운다
+ * @param {{isolated?: boolean, env?: Record<string, string>}} [opts] isolated 면 물려받은 저장소 지정
+ *   환경변수를 지운다. env 는 덧붙일 환경변수다
  */
-export function git(cwd, args, { isolated = false } = {}) {
+export function git(cwd, args, { isolated = false, env = {} } = {}) {
   try {
     return execFileSync('git', ['-c', 'core.quotepath=false', ...args], {
       cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 256 * 1024 * 1024,
-      env: isolated ? isolatedEnv() : process.env,
+      env: { ...(isolated ? isolatedEnv() : process.env), ...env },
     });
   } catch {
     return null;
@@ -112,10 +114,52 @@ export function readIdentity(root) {
   };
 }
 
-/** 커밋될 변경의 diff. all 이면 `commit -a` 처럼 작업 트리의 추적 파일 변경까지. */
-export function readPendingDiff(root, { all = false } = {}) {
-  const base = ['diff', '--no-color', '--no-ext-diff', '-U0'];
-  return git(root, all ? [...base, 'HEAD'] : [...base, '--cached']) ?? '';
+/**
+ * 커밋될 변경의 diff.
+ * @param {string} root
+ * @param {{all?: boolean, adds?: Array<{cwd: string, args: string[]}>}} [opts] all 이면 `commit -a` 처럼
+ *   작업 트리의 추적 파일 변경까지. adds 는 커밋보다 먼저 돌 `git add` 들로, 인덱스 사본에 미리 돌려 본다
+ */
+export function readPendingDiff(root, { all = false, adds = [] } = {}) {
+  const args = ['diff', '--no-color', '--no-ext-diff', '-U0', all ? 'HEAD' : '--cached'];
+  if (!adds.length) return git(root, args) ?? '';
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'leak-guard-index-'));
+  try {
+    const env = { GIT_INDEX_FILE: path.join(tmp, 'index') };
+    const index = path.resolve(root, git(root, ['rev-parse', '--git-path', 'index'])?.trim() ?? '');
+    if (fs.existsSync(index)) fs.copyFileSync(index, env.GIT_INDEX_FILE);
+    for (const add of adds) {
+      // 셸 변수처럼 여기서 풀 수 없는 인자면 add 가 실패한다. 무엇이 들어갈지 모르니 전부 본다.
+      if (git(add.cwd, ['add', ...add.args], { env }) === null) git(root, ['add', '-A'], { env });
+    }
+    return git(root, args, { env }) ?? '';
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+const EVERY_BRANCH = ['--branches', '--tags', '--not', '--remotes'];
+
+/**
+ * push 명령이 올릴 커밋의 범위. 무엇을 올리는지 확정하지 못하면 원격에 없는 모든 브랜치·태그다.
+ * @param {string} root
+ * @param {import('./git-command.mjs').PushCommand} push
+ * @returns {string[] | null} `git log` 에 넘길 범위 인자. 올릴 커밋이 없으면 null
+ */
+export function readPushRange(root, { remote, refs, wide }) {
+  if (wide) return EVERY_BRANCH;
+  if (refs && !refs.length) return null;
+  const config = (key) => git(root, ['config', '--get', key])?.trim() || null;
+  const branch = git(root, ['symbolic-ref', '--short', '-q', 'HEAD'])?.trim();
+  const target = remote
+    ?? ((branch && config(`branch.${branch}.pushRemote`)) || config('remote.pushDefault')
+      || (branch && config(`branch.${branch}.remote`)) || 'origin');
+  if (!refs && (config('push.default') === 'matching' || config(`remote.${target}.push`) || config(`remote.${target}.mirror`))) return EVERY_BRANCH;
+
+  const shas = (refs ?? ['HEAD']).map((ref) => git(root, ['rev-parse', '--verify', '-q', '--end-of-options', `${ref}^{commit}`])?.trim());
+  if (!shas.every(Boolean)) return EVERY_BRANCH;
+  return [...shas, '--not', `--remotes=${target}`];
 }
 
 /**

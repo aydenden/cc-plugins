@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
  * leak-guard — 이 공개 저장소에 직장 쪽 식별자(회사 신원·저장소 이름·티켓 ID·사내 호스트)가
- * 커밋되거나 push 되기 전에 막는다. 규칙은 `lib/leak-rules.mjs`, 이 기기에서 읽는 재료는
- * `lib/leak-env.mjs` 가 맡는다.
+ * 커밋되거나 push 되기 전에 막는다. 규칙은 `lib/leak-rules.mjs`, Bash 명령의
+ * 해석은 `lib/git-command.mjs`, 이 기기에서 읽는 재료는 `lib/leak-env.mjs` 가 맡는다.
  *
  * 사용법:
  *   node shared/leak-guard/leak-guard.mjs pre-commit            git pre-commit 훅
@@ -15,11 +15,14 @@
  */
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
-import { addedText, checkIdentity, deriveTerms, parseGitCommand, scanText } from './lib/leak-rules.mjs';
+import { addedText, checkIdentity, deriveTerms, scanText } from './lib/leak-rules.mjs';
+import { parseGitCommands } from './lib/git-command.mjs';
 import {
-  loadPolicy, readCommits, readGlobalEmails, readIdentity, readLocalWords, readPendingDiff, readSiblings, repoRoot,
+  loadPolicy, readCommits, readGlobalEmails, readIdentity, readLocalWords, readPendingDiff, readPushRange,
+  readSiblings, repoRoot,
 } from './lib/leak-env.mjs';
 
 const ZERO = /^0+$/;
@@ -71,10 +74,10 @@ function report(ctx, findings, title) {
 
 // --- 수집 ---
 
-function pendingCommitFindings(ctx, root, { all = false, messageText = '' } = {}) {
+function pendingCommitFindings(ctx, root, { all = false, adds = [], messageText = '' } = {}) {
   return [
     ...identityFindings(ctx, '다음 커밋의 신원', readIdentity(root)),
-    ...inspect(ctx, '추가되는 내용', addedText(readPendingDiff(root, { all }))),
+    ...inspect(ctx, '추가되는 내용', addedText(readPendingDiff(root, { all, adds }))),
     ...(messageText ? inspect(ctx, '커밋 메시지', messageText) : []),
   ];
 }
@@ -114,6 +117,29 @@ function prePush(root, remote, stdin) {
 
 // --- Claude Code 훅 모드 ---
 
+/** 찾은 git 명령 하나를 검사한다. 저장소 밖이면 null. */
+function commandFindings(parsed, base, command) {
+  const at = (dir) => path.resolve(base, (dir ?? '.').replace(/^~(?=$|[\\/])/, os.homedir()));
+  const cwd = at(parsed.dir);
+  const root = repoRoot(cwd);
+  if (!root) return null;
+  const ctx = context(root);
+  if (parsed.action === 'push') {
+    const range = readPushRange(root, parsed);
+    return { ctx, findings: range ? rangeFindings(ctx, root, range) : [] };
+  }
+
+  // -m 메시지는 명령 문자열 안에 있다. -F 면 파일만 본다 — 명령에 든 파일 경로까지 보면 홈 경로 경고가 매번 뜬다.
+  let messageText = command;
+  if (parsed.messageFile) {
+    try {
+      messageText = fs.readFileSync(path.resolve(cwd, parsed.messageFile), 'utf8');
+    } catch { /* 메시지 파일을 못 읽으면 명령 문자열을 본다 — 같은 명령이 곧 만들 파일일 수 있다 */ }
+  }
+  const adds = parsed.adds.map(({ dir, args }) => ({ cwd: at(dir), args })).filter((a) => repoRoot(a.cwd) === root);
+  return { ctx, findings: pendingCommitFindings(ctx, root, { all: parsed.all, adds, messageText }) };
+}
+
 function claudeHook(input) {
   let event;
   try {
@@ -122,32 +148,16 @@ function claudeHook(input) {
     return null;
   }
   if (event.tool_name !== 'Bash') return null;
-  const parsed = parseGitCommand(event.tool_input?.command);
-  if (!parsed) return null;
-  const cwd = path.resolve(event.cwd || process.cwd(), parsed.dir ?? '.');
-  const root = repoRoot(cwd);
-  if (!root) return null;
-  const ctx = context(root);
-
-  let findings;
-  if (parsed.action === 'commit') {
-    // -m 메시지는 명령 문자열 안에 있다. -F 면 파일만 본다 — 명령에 든 파일 경로까지 보면 홈 경로 경고가 매번 뜬다.
-    let messageText = event.tool_input.command;
-    if (parsed.messageFile) {
-      try {
-        messageText = fs.readFileSync(path.resolve(cwd, parsed.messageFile), 'utf8');
-      } catch { /* 메시지 파일을 못 읽으면 명령 문자열을 본다 — 커밋 자체도 실패할 것이다 */ }
+  const command = event.tool_input?.command;
+  const warnings = [];
+  for (const parsed of parseGitCommands(command)) {
+    const { ctx, findings } = commandFindings(parsed, event.cwd || process.cwd(), command) ?? { findings: [] };
+    if (findings.some((f) => f.severity === 'block')) {
+      return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: report(ctx, findings, `git ${parsed.action} 를 막았다`) } };
     }
-    findings = pendingCommitFindings(ctx, root, { all: parsed.all, messageText });
-  } else {
-    findings = rangeFindings(ctx, root, ['--branches', '--not', '--remotes']);
+    if (findings.length) warnings.push(report(ctx, findings, `git ${parsed.action} 경고 — 막지는 않았다`));
   }
-
-  if (findings.some((f) => f.severity === 'block')) {
-    return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: report(ctx, findings, `git ${parsed.action} 를 막았다`) } };
-  }
-  if (findings.length) return { systemMessage: report(ctx, findings, `git ${parsed.action} 경고 — 막지는 않았다`) };
-  return null;
+  return warnings.length ? { systemMessage: warnings.join('\n') } : null;
 }
 
 // --- 진입점 ---

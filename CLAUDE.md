@@ -88,7 +88,9 @@ collide with a term from those projects.
 
 `shared/leak-guard/` enforces this at commit and push: the Claude Code hook in
 `.claude/settings.json` applies on its own; git hooks need `git config core.hooksPath
-.githooks` once per clone. It holds no word list. The names are derived at run time
+.githooks` once per clone. Where beads has set `core.hooksPath` to `.beads/hooks`, leave it
+and call `.githooks/{pre-commit,commit-msg,pre-push}` from the same-named files there,
+outside the beads markers (`pre-push` must pass stdin on). It holds no word list. The names are derived at run time
 from this machine (sibling folders that commit under a non-personal identity, the
 global git email, `.git/info/leak-words`), so never write the real names into this
 repo, its tests, or this file. `node shared/leak-guard/leak-guard.mjs explain` shows

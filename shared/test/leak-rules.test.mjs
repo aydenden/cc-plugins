@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { addedText, checkIdentity, deriveTerms, parseGitCommand, scanText } from '../leak-guard/lib/leak-rules.mjs';
+import { addedText, checkIdentity, deriveTerms, scanText } from '../leak-guard/lib/leak-rules.mjs';
 
 // 실제 회사 이름은 테스트에도 적지 않는다 — 전부 가상의 이름이다.
 const policy = {
@@ -136,23 +136,4 @@ test('작성자·커미터는 개인 신원이어야 한다', () => {
 
 test('github noreply 는 커미터로만 허용된다', () => {
   assert.deepEqual(checkIdentity({ author: 'noreply@github.com', committer: 'noreply@github.com' }, policy).map((f) => f.rule), ['author']);
-});
-
-// --- parseGitCommand ---
-
-test('commit 명령에서 메시지 파일과 -a 를 읽는다', () => {
-  assert.deepEqual(parseGitCommand('git commit -F /tmp/msg.txt'), { action: 'commit', messageFile: '/tmp/msg.txt', all: false, dir: null });
-  assert.deepEqual(parseGitCommand('git commit --file=m.txt -a'), { action: 'commit', messageFile: 'm.txt', all: true, dir: null });
-  assert.equal(parseGitCommand('git commit -am "x"').all, true);
-});
-
-test('-C 로 다른 저장소를 가리키면 그 경로를 낸다', () => {
-  assert.deepEqual(parseGitCommand('git -C "C:/a b/repo" push origin main'), { action: 'push', messageFile: null, all: false, dir: 'C:/a b/repo' });
-});
-
-test('commit·push 가 아닌 git 명령과 다른 명령은 무시한다', () => {
-  assert.equal(parseGitCommand('git status'), null);
-  assert.equal(parseGitCommand('git log --grep commit'), null);
-  assert.equal(parseGitCommand('echo git commit'), null);
-  assert.equal(parseGitCommand('npm test'), null);
 });
