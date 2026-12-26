@@ -38,6 +38,8 @@ function makeWorld({ second = false } = {}) {
   roots.push(root);
   const remote = path.join(root, 'remote.git');
   execFileSync('git', ['init', '--bare', '-b', 'main', remote], { stdio: 'ignore' });
+  // a push starts a detached maintenance run here, and a clone fails when its lock file vanishes mid-copy
+  git(remote, 'config', 'receive.autogc', 'false');
 
   const a = path.join(root, 'a');
   execFileSync('git', ['clone', remote, a], { stdio: 'ignore' });
