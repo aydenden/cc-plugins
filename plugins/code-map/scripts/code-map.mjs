@@ -33,6 +33,7 @@ import { fromMachine, loadXstate } from './lib/machine.mjs';
 import { openGrammars } from './lib/grammars.mjs';
 import { assignFiles, buildView, busiestBoxes, DEFAULT_MAX_EDGES, foldChanges, groupsWithChanges, validateModel, viewWarnings } from './lib/model.mjs';
 import { DEFAULT_NEIGHBOUR_DEPTH, query } from './lib/query.mjs';
+import { relatedFiles } from './lib/related.mjs';
 import { renderSequence, renderStates, renderStructure } from './lib/render.mjs';
 import { subfolderOf } from './lib/repo.mjs';
 import { DEFAULT_SKELETON_DEPTH, skeletonOf } from './lib/skeleton.mjs';
@@ -105,6 +106,15 @@ const HELP = {
       ['--depth N', `hops of importers to follow (default ${DEFAULT_FOCUS_DEPTH})`],
       ['--model FILE', 'a model.json other than the cached one, for group names'],
       KINDS_OPTION, ...FILTER_OPTIONS, COLLAPSE_OPTION, ...OUTPUT_OPTIONS, ...GRAPH_SOURCE,
+    ],
+  },
+  related: {
+    does: 'files to look at next from one file: the ones most closely joined to it by imports, either way',
+    options: [
+      ['--file PATH', 'a repo-relative file to start from'],
+      ['--top N', `how many to list, most related first (default ${DEFAULT_TOP})`],
+      ['--model FILE', 'a model.json other than the cached one, for group names'],
+      ...FILTER_OPTIONS, ...OUTPUT_OPTIONS, ...GRAPH_SOURCE,
     ],
   },
   path: { does: 'the shortest chain of edges between two files, across integration links too', options: [['--from PATH', ''], ['--to PATH', ''], KINDS_OPTION, ...FILTER_OPTIONS, ...OUTPUT_OPTIONS, ...GRAPH_SOURCE] },
@@ -963,6 +973,27 @@ async function cmdFocus(args) {
   throw new UsageError('focus needs --file PATH or --symbol NAME');
 }
 
+async function cmdRelated(args) {
+  if (typeof args.file !== 'string') throw new UsageError('related needs --file PATH');
+  const top = intArg(args.top, 'top');
+  const { cache, graph } = await extract(args.repo ?? process.cwd(), envArg(args));
+  if (!graph.files.includes(args.file)) throw new UsageError(`${args.file} is not a source file in the graph (paths are repo-relative)`);
+  const view = filtered(graph, args);
+  requireFile(view, args.file);
+  const { groupName } = modelGroups(cache, args, graph.files);
+  const { files, between, edges, reached } = relatedFiles(view, args.file, top);
+  const nodes = [{ file: args.file, role: 'focus', hop: 0 }, ...files, ...between].map(({ file, role, hop }) => ({ id: file, role, group: groupName(file), hop }));
+  const title = reached ? `Files to look at next from ${args.file}` : `No file is joined to ${args.file} by imports`;
+  const { text, dropped } = output({ title, nodes, edges }, args, provenanceOf(args, graph.stamp, graph.builtAt), { defaultFormat: 'text' });
+  const notes = [];
+  if (dropped) notes.push(`${dropped} file(s) left off the chart`);
+  if (reached > files.length) notes.push(`${files.length} of ${reached} files reached by imports, most related first — --top N lists more`);
+  const kept = new Set(view.files);
+  const links = reached ? 0 : (view.links ?? []).filter((l) => l.from !== l.to && [l.from, l.to].includes(args.file) && kept.has(l.from) && kept.has(l.to)).length;
+  if (links) notes.push(`${links} integration link(s) join it to other files — focus --file ${args.file} shows them`);
+  return { text, notes };
+}
+
 /** A link as a chart edge: labelled by its kind and key, `?` when another end tied with it. */
 const shownLink = ({ from, to, kind, key, conf, lines, ambiguous }) => ({
   from, to, label: `${kind} ${key}${ambiguous ? ' ?' : ''}`, kind, key, conf, lines, ...(ambiguous && { ambiguous }),
@@ -1213,6 +1244,7 @@ async function main(argv) {
     case 'map': print(await cmdMap(args)); return 0;
     case 'changes': print(await cmdChanges(args)); return 0;
     case 'focus': print(await cmdFocus(args)); return 0;
+    case 'related': print(await cmdRelated(args)); return 0;
     case 'path': print(await cmdPath(args)); return 0;
     case 'hubs': print(await cmdHubs(args)); return 0;
     case 'cycles': print(await cmdCycles(args)); return 0;
