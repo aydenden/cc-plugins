@@ -43,7 +43,8 @@ describe('import edges match the baseline', { concurrency: true }, () => {
 });
 
 describe('a check that cannot run fails and names the command to run', { concurrency: true }, () => {
-  const [repo] = Object.keys(repos);
+  const repoOf = (lang) => Object.keys(repos).find((r) => repos[r].lang === lang);
+  const repo = repoOf(undefined);
 
   test('no clone, and nothing is fetched', async (t) => {
     const cache = scratch(t);
@@ -54,8 +55,7 @@ describe('a check that cannot run fails and names the command to run', { concurr
   });
 
   test('no go', async (t) => {
-    const goRepo = Object.keys(repos).find((r) => repos[r].lang === 'go');
-    const { code, stderr } = await measure(ROOT, goRepo, { PATH: scratch(t) });
+    const { code, stderr } = await measure(ROOT, repoOf('go'), { PATH: scratch(t) });
     assert.equal(code, 2);
     assert.match(stderr, /go is missing: install it from https:\/\/go\.dev\/dl/);
   });

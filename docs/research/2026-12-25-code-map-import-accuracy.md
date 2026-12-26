@@ -149,7 +149,15 @@ code-map 이 `svelte.config` 를 읽어 SvelteKit 이 만드는 설정을 대신
 - **`vendor` 폴더를 보지 않는다 (2건):** 모듈의 `vendor` 에 커밋된 패키지를 외부 패키지로 본다.
 - **`load(path)` 를 import 로 읽는다 (이름 2개):** 다른 언어의 불러오기 함수 이름을 Go 에서도 찾는다. JS 에서 고친 결함 B 와 같다.
 
-cli 는 이 셋을 고친 뒤 테스트에 넣는다.
+### 셋을 고친 뒤 (code-map 0.10.2)
+
+cli 의 정밀도와 재현율이 모두 100% 가 됐다. 엣지 3,884개에 불일치가 없고 import 가 아닌데 읽은 이름도 없다. cli 도 테스트에 넣었다. 전체 node 테스트는 20.6초였다.
+
+- 모듈 이름이 겹치면 묻는 파일이 속한 모듈을 먼저 본다. 거기 없으면 저장소 루트에 가까운 모듈에서 찾는다.
+- 묻는 파일이 속한 모듈의 `vendor` 를 가장 먼저 본다. 다른 모듈의 `vendor` 는 보지 않는다.
+- 호출을 import 로 읽는 이름은 언어마다 `packs.mjs` 에 적는다. 적지 않은 언어에서는 어떤 호출도 import 가 아니다.
+
+마지막 결함은 Go 만의 것이 아니었다. 같은 호출을 언어마다 넣어 보니 Python, Java, Kotlin, C, C++, Rust, Swift, C#, Scala, PHP 등도 `load(path)` 나 `source(x)` 를 import 로 읽었다. 지금은 JS, Ruby, Lua, R, Elixir, Bash, PowerShell, Groovy 만 호출을 import 로 읽는다. Ruby 의 `require(x)` 처럼 인자가 변수인 호출을 읽는 문제는 그대로이고 `known-gaps.mjs` 에 적혀 있다.
 
 ### 정답을 내는 방법
 
