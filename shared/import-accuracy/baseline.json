@@ -33,6 +33,11 @@
     "unscored": 0,
     "known": {}
   },
+  "shadcn-svelte": {
+    "edges": 7199,
+    "unscored": 18,
+    "known": {}
+  },
   "taxonomy": {
     "edges": 270,
     "unscored": 0,

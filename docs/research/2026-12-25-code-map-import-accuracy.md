@@ -104,7 +104,7 @@ import 가 아닌데 읽은 이름은 286개에서 17개로 줄었지만 목표�
 | element-plus | Vue 컴포넌트 1,023개 | 100 | 100 | 3,840 | 30 |
 | eslint | CommonJS | 99.87 | 99.28 | 1,525 | 0 |
 | taxonomy | 경로 별칭을 쓰는 Next.js 앱 | 100 | 95.93 | 270 | 0 |
-| shadcn-svelte | Svelte 컴포넌트 2,191개 | 100 | **35.53** | 7,199 | 18 |
+| shadcn-svelte | Svelte 컴포넌트 2,191개 | 100 | **35.53** (고친 뒤 100) | 7,199 | 18 |
 
 놓친 엣지의 원인은 넷이다.
 
@@ -123,4 +123,10 @@ TypeScript 는 `.vue` 와 `.svelte` 를 모른다. `<script>` 블록만 뽑아 �
 
 vite 에도 컴포넌트 파일이 있어 정답 엣지가 1,930개에서 1,962개로 늘었다. 불일치 목록은 그대로다.
 
-element-plus, eslint, taxonomy 는 테스트에 넣었다. shadcn-svelte 는 `$lib` 을 고친 뒤 넣는다. 세 곳을 더한 뒤 전체 node 테스트는 18.8초였다.
+element-plus, eslint, taxonomy 는 테스트에 넣었다. 세 곳을 더한 뒤 전체 node 테스트는 18.8초였다.
+
+### `$lib` 을 고친 뒤 (code-map 0.10.1)
+
+code-map 이 `svelte.config` 를 읽어 SvelteKit 이 만드는 설정을 대신한다. shadcn-svelte 의 재현율이 35.53% 에서 100% 가 됐고 불일치는 남지 않았다. 다른 여덟 곳의 결과는 그대로다. shadcn-svelte 도 테스트에 넣었고, 전체 node 테스트는 19.5초였다.
+
+`alias` 의 값은 문자열로 적힌 것만 읽는다. `path.resolve(…)` 처럼 계산하는 값과 `kit.files.lib` 로 옮긴 `$lib` 은 풀지 못한다. 정답 쪽도 이 둘을 모르므로 이 측정으로는 드러나지 않는다.
