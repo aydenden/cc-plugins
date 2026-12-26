@@ -1,4 +1,28 @@
 {
+  "element-plus": {
+    "edges": 3840,
+    "unscored": 30,
+    "known": {}
+  },
+  "eslint": {
+    "edges": 1525,
+    "unscored": 0,
+    "known": {
+      "missed Makefile.js: ./packages/js → packages/js/types/index.d.ts": "a folder import that relies on `main` in that folder's package.json is not followed",
+      "missed lib/types/rules.d.ts: ./index → lib/types/index.d.ts": "only a type declaration (`.d.ts`) is there, which code-map does not look for behind an extensionless path",
+      "missed lib/types/universal.d.ts: ./index → lib/types/index.d.ts": "only a type declaration (`.d.ts`) is there, which code-map does not look for behind an extensionless path",
+      "missed lib/types/use-at-your-own-risk.d.ts: ./index.js → lib/types/index.d.ts": "only a type declaration (`.d.ts`) is there, which code-map does not look for behind an extensionless path",
+      "missed packages/eslint-config-eslint/base.js: @eslint/js → packages/js/types/index.d.ts": "TypeScript answers with the `types` file of the package; code-map follows `main`, which is what runs",
+      "missed packages/js/tests/types/types.test.mts: @eslint/js → packages/js/types/index.d.ts": "TypeScript answers with the `types` file of the package; code-map follows `main`, which is what runs",
+      "missed tests/conf/eslint-all.js: ../../packages/js → packages/js/types/index.d.ts": "a folder import that relies on `main` in that folder's package.json is not followed",
+      "missed tests/conf/eslint-recommended.js: ../../packages/js → packages/js/types/index.d.ts": "a folder import that relies on `main` in that folder's package.json is not followed",
+      "missed tests/tools/eslint-fuzzer.js: ../.. → lib/types/index.d.ts": "a folder import that relies on `main` in that folder's package.json is not followed",
+      "missed tools/fuzzer-runner.js: .. → lib/types/index.d.ts": "a folder import that relies on `main` in that folder's package.json is not followed",
+      "missed tools/generate-formatter-examples.js: ../packages/js → packages/js/types/index.d.ts": "a folder import that relies on `main` in that folder's package.json is not followed",
+      "wrong packages/eslint-config-eslint/base.js: @eslint/js → packages/js/src/index.js": "TypeScript answers with the `types` file of the package; code-map follows `main`, which is what runs",
+      "wrong packages/js/tests/types/types.test.mts: @eslint/js → packages/js/src/index.js": "TypeScript answers with the `types` file of the package; code-map follows `main`, which is what runs"
+    }
+  },
   "hono": {
     "edges": 743,
     "unscored": 34,
@@ -9,13 +33,30 @@
     "unscored": 0,
     "known": {}
   },
+  "taxonomy": {
+    "edges": 270,
+    "unscored": 0,
+    "known": {
+      "missed components/billing-form.tsx: types → types/index.d.ts": "an import from `baseUrl` (no `paths` entry) is not followed, and only an index.d.ts is there",
+      "missed components/main-nav.tsx: types → types/index.d.ts": "an import from `baseUrl` (no `paths` entry) is not followed, and only an index.d.ts is there",
+      "missed components/mobile-nav.tsx: types → types/index.d.ts": "an import from `baseUrl` (no `paths` entry) is not followed, and only an index.d.ts is there",
+      "missed components/nav.tsx: types → types/index.d.ts": "an import from `baseUrl` (no `paths` entry) is not followed, and only an index.d.ts is there",
+      "missed components/sidebar-nav.tsx: types → types/index.d.ts": "an import from `baseUrl` (no `paths` entry) is not followed, and only an index.d.ts is there",
+      "missed config/dashboard.ts: types → types/index.d.ts": "an import from `baseUrl` (no `paths` entry) is not followed, and only an index.d.ts is there",
+      "missed config/docs.ts: types → types/index.d.ts": "an import from `baseUrl` (no `paths` entry) is not followed, and only an index.d.ts is there",
+      "missed config/marketing.ts: types → types/index.d.ts": "an import from `baseUrl` (no `paths` entry) is not followed, and only an index.d.ts is there",
+      "missed config/site.ts: types → types/index.d.ts": "an import from `baseUrl` (no `paths` entry) is not followed, and only an index.d.ts is there",
+      "missed config/subscriptions.ts: types → types/index.d.ts": "an import from `baseUrl` (no `paths` entry) is not followed, and only an index.d.ts is there",
+      "missed lib/subscription.ts: types → types/index.d.ts": "an import from `baseUrl` (no `paths` entry) is not followed, and only an index.d.ts is there"
+    }
+  },
   "trpc": {
     "edges": 2543,
     "unscored": 276,
     "known": {}
   },
   "vite": {
-    "edges": 1930,
+    "edges": 1962,
     "unscored": 9,
     "known": {
       "extra playground/import-attribute/dynamic-import-attributes.js: ./var\\u0069ant.js": "an escape inside a template string is kept as written",

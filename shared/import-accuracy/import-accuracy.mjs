@@ -23,7 +23,7 @@ import { baselineFor, differences, recordOf, scoreRepo, summaryOf, withReasons }
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const LIB = new URL('../../plugins/code-map/scripts/lib/', import.meta.url);
 const CACHE = process.env.IMPORT_ACCURACY_CACHE ?? path.join(os.homedir(), '.cache', 'code-map-accuracy');
-const JS = /\.[cm]?[jt]sx?$/;
+const JS = /\.([cm]?[jt]sx?|vue|svelte)$/;
 const MAX_BYTES = 1024 * 1024;
 const json = (name) => JSON.parse(fs.readFileSync(path.join(HERE, name), 'utf8'));
 const git = (dir, ...args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'inherit'] });
@@ -73,7 +73,7 @@ async function measure(name, entry, fetch) {
     resolved: Object.fromEntries(f.imports.map((s) => [s, resolve(f.lang, f.path, s, ctx)?.files ?? []])),
   }]));
   const truth = truthOf(root, files, sources);
-  // both sides are held to JS/TS files: a stylesheet or JSON import is no edge here
+  // both sides are held to JS/TS and component files: a stylesheet or JSON import is no edge here
   for (const { specs } of Object.values(truth)) {
     for (const [s, a] of Object.entries(specs)) if (a.target && !JS.test(a.target)) specs[s] = { external: true };
   }

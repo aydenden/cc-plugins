@@ -52,7 +52,7 @@ import 정확도 테스트는 공개 저장소를 받아 둔 채로 돈다. 처�
 
 ```bash
 (cd shared/import-accuracy && npm ci --ignore-scripts)
-node shared/import-accuracy/import-accuracy.mjs   # ~/.cache/code-map-accuracy 에 약 110MB
+node shared/import-accuracy/import-accuracy.mjs   # ~/.cache/code-map-accuracy 에 약 170MB
 ```
 
 추출 결과가 달라지면 이 테스트가 파일 이름을 대며 실패한다. 의도한 변화면 `--update` 로 `baseline.json` 을

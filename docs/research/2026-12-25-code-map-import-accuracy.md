@@ -94,3 +94,33 @@ import 가 아닌데 읽은 이름은 286개에서 17개로 줄었지만 목표�
 | 타입만 가져오는 문장 빼기 | 다섯 곳 모두 |
 
 전체 node 테스트는 두 번씩 재서 16.4초에서 18.2~18.7초로 늘었다.
+
+## 저장소 종류 넓히기 (2026-12-26)
+
+다섯 저장소는 모두 TypeScript 라이브러리나 도구였다. 종류가 다른 네 곳을 더 쟀다.
+
+| 저장소 | 종류 | 정밀도 | 재현율 | 정답 엣지 | 채점 제외 |
+|---|---|---|---|---|---|
+| element-plus | Vue 컴포넌트 1,023개 | 100 | 100 | 3,840 | 30 |
+| eslint | CommonJS | 99.87 | 99.28 | 1,525 | 0 |
+| taxonomy | 경로 별칭을 쓰는 Next.js 앱 | 100 | 95.93 | 270 | 0 |
+| shadcn-svelte | Svelte 컴포넌트 2,191개 | 100 | **35.53** | 7,199 | 18 |
+
+놓친 엣지의 원인은 넷이다.
+
+- **SvelteKit 의 `$lib` (4,641건):** 이 별칭은 `.svelte-kit/tsconfig.json` 에 있고, 그 파일은 빌드할 때 생겨 저장소에 없다. code-map 은 별칭을 커밋된 설정에서만 읽으므로 모두 외부 패키지로 본다. Nuxt 의 `~/` 와 `@/` 도 설정을 `.nuxt` 에 만드는 같은 구조다. 아직 재지 않았다.
+- **폴더 `package.json` 의 `main` (6건):** 앞에서는 시험용 폴더에서만 나와 그대로 두었는데, eslint 는 실제 코드에서 `require("../packages/js")` 처럼 쓴다.
+- **`baseUrl` 만으로 쓰는 import (11건):** taxonomy 의 `import … from "types"` 다. 가리키는 폴더에는 `index.d.ts` 만 있다.
+- **선언 파일만 있는 경로 (3건):** eslint 의 `lib/types` 안에서 `./index` 가 `index.d.ts` 를 가리킨다.
+
+`package.json` 의 `types` 와 `main` 이 서로 다른 파일이면 TypeScript 는 `types` 를 답으로 낸다. eslint 의 `@eslint/js` 2건이 그렇고, 실행되는 파일을 고른 code-map 이 틀린 것은 아니다.
+
+### 정답을 내는 방법
+
+TypeScript 는 `.vue` 와 `.svelte` 를 모른다. `<script>` 블록만 뽑아 읽히고, `./X.vue` 는 `X.vue.ts` 라는 이름으로 있는 것처럼 답해 해석기를 그대로 쓴다. SvelteKit 이 만드는 설정은 문서에 적힌 기본값(`$lib` → `src/lib`)과 `svelte.config.js` 의 `alias` 에 글자로 적힌 값으로 대신한다. 새 라이브러리는 쓰지 않았다.
+
+정규식으로 따로 센 import 와 대조했다. element-plus 는 차이가 없었다. shadcn-svelte 는 정규식에만 잡힌 것이 26건이고 모두 화면에 보여 줄 예제 코드가 든 `registry/examples` 의 파일 여덟 개에 있다.
+
+vite 에도 컴포넌트 파일이 있어 정답 엣지가 1,930개에서 1,962개로 늘었다. 불일치 목록은 그대로다.
+
+element-plus, eslint, taxonomy 는 테스트에 넣었다. shadcn-svelte 는 `$lib` 을 고친 뒤 넣는다. 세 곳을 더한 뒤 전체 node 테스트는 18.8초였다.
