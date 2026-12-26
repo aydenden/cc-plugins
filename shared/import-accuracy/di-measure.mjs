@@ -12,7 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { diRecordOf, scoreDi } from './di-score.mjs';
+import { diRecordOf, scoreDi, statesOf } from './di-score.mjs';
 import { baselineFor, differences, withReasons } from './score.mjs';
 
 const LIB = new URL('../../plugins/code-map/scripts/lib/', import.meta.url);
@@ -110,7 +110,7 @@ async function measure(name, repo, oracle, fetch, { grammars, extractFacts, buil
   const covers = (p) => p.impls.every((i) => p.subtypes.includes(i));
   const same = (p) => p.subtypes.length === p.impls.length && covers(p);
   return {
-    broken, refs, missed, wrong, points, pairs, extra, di: scoreDi(points, graph.links ?? [], drawn, oracle.isTest),
+    broken, refs, missed, wrong, points, pairs, extra, di: scoreDi(points, graph.links ?? [], drawn, oracle.isTest), states: statesOf(graph.links ?? [], graph.unresolved ?? [], oracle.isTest),
     summary: { files: sources.length, edges: wanted, precision: pct(tp, tp + wrong.length), recall: pct(tp, wanted), unscored: outside.length - wrong.length },
     injections: count(points, (p) => p.class), how: count(points, (p) => p.how),
     guess: {

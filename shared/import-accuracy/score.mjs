@@ -114,7 +114,7 @@ export function recordOf(s) {
   };
 }
 
-/** @typedef {{edges: number, unscored: number, known: Record<string, string>}} Entry a repo's baseline: each accepted disagreement with its reason, and every count it is held to */
+/** @typedef {{edges: number, unscored: number, known: Record<string, string>, states?: Record<string, string>}} Entry a repo's baseline: each accepted disagreement with its reason, every count it is held to, and what each file is told where that is held too */
 
 /**
  * The part of a baseline a run is held to: all of it, or the one repo that was asked for.
@@ -140,7 +140,11 @@ export function differences(now, baseline) {
   for (const [repo, was] of Object.entries(baseline)) {
     const is = now[repo];
     if (!is?.edges) { out.push(`${repo}: nothing was scored`); continue; }
-    for (const key of Object.keys(was)) if (key !== 'known' && is[key] !== was[key]) out.push(`${repo}: ${key} ${was[key]} → ${is[key]}`);
+    for (const key of Object.keys(was)) if (!['known', 'states'].includes(key) && is[key] !== was[key]) out.push(`${repo}: ${key} ${was[key]} → ${is[key]}`);
+    for (const f of new Set([...Object.keys(was.states ?? {}), ...Object.keys(is.states ?? {})])) {
+      const [then, today] = [was, is].map((x) => (x.states && Object.hasOwn(x.states, f) ? x.states[f] : 'nothing'));
+      if (then !== today) out.push(`${repo}: ${f} was told ${then} → ${today}`);
+    }
     const seen = new Set(is.disagreements);
     for (const d of seen) if (!Object.hasOwn(was.known, d)) out.push(`${repo}: new ${d}`);
     for (const d of Object.keys(was.known)) if (!seen.has(d)) out.push(`${repo}: no longer happens, still listed: ${d}`);

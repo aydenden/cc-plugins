@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { diRecordOf, scoreDi } from '../import-accuracy/di-score.mjs';
+import { diRecordOf, scoreDi, statesOf } from '../import-accuracy/di-score.mjs';
+import { differences } from '../import-accuracy/score.mjs';
 
 const point = (over) => ({ file: 'use', type: 'port', impls: ['impl'], class: 'one', ...over });
 const link = (to, over) => ({ from: 'use', to, kind: 'di', conf: 'fact', ...over });
@@ -37,7 +38,21 @@ test('where no class is written, a guess is right by the classes under the type,
 });
 
 test('a repo guarded for its imports alone records no injected class', () => {
-  const r = { summary: { edges: 3, unscored: 0 }, missed: [{ from: 'a', to: 'b', how: 'import' }], wrong: [], di: score([point()], [link('fake')]) };
+  const r = { summary: { edges: 3, unscored: 0 }, missed: [{ from: 'a', to: 'b', how: 'import' }], wrong: [], di: score([point()], [link('fake')]), states: { use: 'fact 1' } };
   assert.deepEqual(diRecordOf(r, 'import'), { edges: 3, unscored: 0, disagreements: ['missed a → b'] });
-  assert.deepEqual(diRecordOf(r, 'all'), { edges: 3, unscored: 0, pairs: 1, links: 1, disagreements: ['di missed use → impl', 'di wrong fact use → fake', 'missed a → b'] });
+  assert.deepEqual(diRecordOf(r, 'all'), { edges: 3, unscored: 0, pairs: 1, links: 1, states: { use: 'fact 1' }, disagreements: ['di missed use → impl', 'di wrong fact use → fake', 'missed a → b'] });
+});
+
+test('a right link that turns into a guess, a candidate or nothing found is a difference naming the file', () => {
+  const isTest = (f) => f.startsWith('test');
+  const record = (links, unresolved = []) => ({ repo: { edges: 1, unscored: 0, states: statesOf(links, unresolved, isTest), disagreements: [] } });
+  const asked = { file: 'use', kind: 'di', why: 'no-class' };
+  const { disagreements, ...was } = record([link('a'), link('b'), link('c', { from: 'test/x' })], [asked]).repo;
+  assert.deepEqual(was.states, { use: 'fact 2, no-class 1' });
+  const against = (links, unresolved) => differences(record(links, unresolved), { repo: { ...was, known: {} } });
+  assert.deepEqual(against([link('a'), link('b')], [asked]), []);
+  assert.deepEqual(against([link('a'), link('b', { conf: 'inferred' })], [asked]), ['repo: use was told fact 2, no-class 1 → fact 1, inferred 1, no-class 1']);
+  assert.deepEqual(against([link('a', { ambiguous: true }), link('b', { ambiguous: true })], [asked]), ['repo: use was told fact 2, no-class 1 → fact ? 2, no-class 1']);
+  assert.deepEqual(against([link('a'), link('b')], []), ['repo: use was told fact 2, no-class 1 → fact 2']);
+  assert.deepEqual(against([], []), ['repo: use was told fact 2, no-class 1 → nothing']);
 });

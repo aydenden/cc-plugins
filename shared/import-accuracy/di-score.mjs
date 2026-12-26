@@ -44,14 +44,31 @@ export function scoreDi(points, links, drawn, isTest) {
 }
 
 /**
- * What a run is compared by: the scored counts and every disagreement by name.
- * @param {{summary: {edges: number, unscored: number}, missed: object[], wrong: object[], di: ReturnType<typeof scoreDi>}} r
+ * What each file is told about what it is handed: how many of its links are facts and how many guesses,
+ * `?` where there are several candidates, and how many it asks for in vain, by reason. A right link that
+ * turns from a fact into a guess is no disagreement, so this is what shows it.
+ * @param {Array<{from: string, to: string, kind: string, conf: string, ambiguous?: true}>} links
+ * @param {Array<{file: string, kind: string, why: string}>} unresolved
+ * @param {(f: string) => boolean} isTest
+ * @returns {Record<string, string>} file → as `fact 2, inferred ? 3, no-class 1`
+ */
+export function statesOf(links, unresolved, isTest) {
+  const files = new Map();
+  const count = (file, state) => { const of = files.get(file) ?? files.set(file, new Map()).get(file); of.set(state, (of.get(state) ?? 0) + 1); };
+  for (const l of links) if (l.kind === 'di' && !isTest(l.from) && !isTest(l.to)) count(l.from, l.ambiguous ? `${l.conf} ?` : l.conf);
+  for (const u of unresolved) if (u.kind === 'di' && !isTest(u.file)) count(u.file, u.why);
+  return Object.fromEntries([...files].sort(([a], [b]) => (a < b ? -1 : 1)).map(([f, of]) => [f, [...of].sort().map(([s, n]) => `${s} ${n}`).join(', ')]));
+}
+
+/**
+ * What a run is compared by: the scored counts, the states of each file and every disagreement by name.
+ * @param {{summary: {edges: number, unscored: number}, missed: object[], wrong: object[], di: ReturnType<typeof scoreDi>, states: Record<string, string>}} r
  * @param {'import'|'all'} guard whether the injected classes are held to the baseline too
  */
-export function diRecordOf({ summary, missed, wrong, di }, guard) {
+export function diRecordOf({ summary, missed, wrong, di, states }, guard) {
   const line = (what) => ({ from, to, conf }) => `${what}${conf ? ` ${conf}` : ''} ${from} → ${to}`;
   return {
-    edges: summary.edges, unscored: summary.unscored, ...(guard === 'all' && { pairs: di.summary.pairs, links: di.summary.links }),
+    edges: summary.edges, unscored: summary.unscored, ...(guard === 'all' && { pairs: di.summary.pairs, links: di.summary.links, states }),
     disagreements: [
       ...missed.map(line('missed')), ...wrong.map(line('wrong')),
       ...(guard === 'all' ? [...di.missed.map(line('di missed')), ...di.wrong.map(line('di wrong'))] : []),
