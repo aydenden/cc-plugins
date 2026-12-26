@@ -50,8 +50,8 @@ function typesOf(units) {
  *   that may ask or register but were not read; reaches: whether a file can be handed a class of another;
  *   declared: as `find`, for a value as much as a type, and `{outside: true}` for a name of a package;
  *   packaged: what tells a type of a package from every other, null where the file does not say; together:
- *   whether one program can hold both files. A type of a package joins only by a registration: what else
- *   could be behind it is not in the repo, so nothing is guessed and nothing is missing
+ *   whether one program can hold both files. A type of a package joins only by a registration of the repo:
+ *   a class of the repo is guessed where that writes no class, and what is not found is not missing
  * @returns {{links: Array<{from: Site, to: Site, kind: string, key: string, conf: 'fact'|'inferred', ambiguous?: true}>,
  *   unresolved: Array<{point: Site & {kind: string, key: string, of: string}, why: 'no-binding'|'no-class'|'dynamic-token'}>,
  *   unasked: Array<Site & {name: string}>, coverage: {complete: boolean, gaps: Array<{file: string, why: string}>}}}
@@ -101,9 +101,10 @@ export function pairInjections(units, find, { unread = [], reaches = () => true,
   const standsFor = new Map(); // token → the tokens it is another name of
   const read = tokenReader(units, declared, (at) => types.get(keyOf(at)));
   const offered = new Set(); // the classes registered as something other than themselves alone
+  const filled = new Set(); // the classes filled from settings
   const made = new Set(); // the classes a registration by call has the container make
   // settings are handed out as themselves: a library's interface on them, as Validator, is for their own checks
-  const register = (c, { settings } = {}) => { offered.add(c); for (const t of upwards(c)) if (!(settings && t.outside)) push(registered, keyOf(t), c); };
+  const register = (c, { settings } = {}) => { offered.add(c); if (settings) filled.add(c); for (const t of upwards(c)) if (!(settings && t.outside)) push(registered, keyOf(t), c); };
   /** One registered for the type written and no other; false when no class of the repo is behind it. */
   const registerAs = (service, classes) => {
     for (const c of classes) {
@@ -135,14 +136,15 @@ export function pairInjections(units, find, { unread = [], reaches = () => true,
       if (as) {
         const service = typeAt(file, as);
         const classes = written.length || !service || service.abstract ? written : [service];
-        if (!registerAs(service, classes) && service) push(opaque, keyOf(service), file);
+        // a class of a package written for a type of a package leaves nothing to guess
+        if (!registerAs(service, classes) && service && !(service.outside && makes.length)) push(opaque, keyOf(service), file);
         continue;
       }
       const service = returns ? typeAt(file, returns) : null;
       // the class may be one only through a type of a package, whose own supertypes are not known
       if (service?.outside) for (const c of written) push(registered, keyOf(service), c);
       const back = written.length ? null : service;
-      if (back?.abstract) for (const t of upwards(back)) push(opaque, keyOf(t), file);
+      if (back?.abstract && !(back.outside && makes.length)) for (const t of upwards(back)) push(opaque, keyOf(t), file);
       for (const c of back && !back.abstract ? [back] : written) register(c, { settings });
     }
   }
@@ -167,11 +169,14 @@ export function pairInjections(units, find, { unread = [], reaches = () => true,
   const ask = (from, wanted, { itself = false } = {}) => {
     const { file } = from;
     const near = (classes) => [...classes ?? []].filter((c) => reaches(file, c.file));
-    const facts = near(behind(wanted)).filter((c) => !wanted.outside || together(file, c.file));
-    if (!facts.length && wanted.outside) return;
+    const joined = (f) => !wanted.outside || together(file, f);
+    const facts = near(behind(wanted)).filter((c) => joined(c.file));
     if (!facts.length && itself && !wanted.abstract) return;
-    const found = facts.length ? facts : near(under.get(keyOf(wanted)));
-    if (!found.length) missing(from, wanted, [...opaque.get(keyOf(wanted)) ?? []].some((f) => reaches(file, f)) ? 'no-class' : 'no-binding');
+    const unwritten = !facts.length && [...opaque.get(keyOf(wanted)) ?? []].some((f) => reaches(file, f) && joined(f));
+    if (!facts.length && wanted.outside && !unwritten) return;
+    const found = facts.length ? facts : near(under.get(keyOf(wanted))).filter((c) => joined(c.file) && !(wanted.outside && filled.has(c)));
+    if (!found.length && wanted.outside) return;
+    if (!found.length) missing(from, wanted, unwritten ? 'no-class' : 'no-binding');
     const tie = new Set(found.map((c) => c.file)).size > 1;
     for (const c of found) {
       asked.add(c);

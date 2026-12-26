@@ -54,7 +54,7 @@
     "edges": 7055,
     "unscored": 0,
     "pairs": 561,
-    "links": 561,
+    "links": 566,
     "known": {
       "missed application/src/main/java/run/halo/app/content/CategoryPostCountUpdater.java → api/src/main/java/run/halo/app/extension/controller/Reconciler.java": "상위 타입의 중첩 타입을 이름만으로 쓴다. 상속을 따라가야 알 수 있어 읽지 않는다",
       "missed application/src/main/java/run/halo/app/content/PostHideFromListStateUpdater.java → api/src/main/java/run/halo/app/extension/controller/Reconciler.java": "상위 타입의 중첩 타입을 이름만으로 쓴다. 상속을 따라가야 알 수 있어 읽지 않는다",

@@ -151,13 +151,15 @@ halo 의 Java 파일 1,517개를 한 스레드로 추출하는 시간은 1.23~1.
 |---|---|---|---|---|
 | spring-petclinic | 0 → 0 | - | 0 | - |
 | mall | 73 → 73 | 100 | 74 | 98.65 |
-| halo | 545 → 561 | 100 | 561 | 100 |
+| halo | 545 → 561 | 100 | 566 | 100 |
 
 halo 에서 늘어난 16쌍은 `ReactiveUserDetailsService`, `PluginManager`, `ServerRequestCache` 처럼 Spring Security 와 PF4J 의 인터페이스를 구현한 것이다.
 
 타입은 import 에 적힌 전체 이름으로 맞춘다. 이름만 맞추면 `jakarta.validation.Validator` 를 받는 `OAuth2RegistrationService` 가 `org.springframework.validation.Validator` 를 구현한 `HaloProperties` 에 이어진다. 와일드카드로 들어온 이름은 패키지를 알 수 없어 잇지 않는다.
 
 `HaloProperties` 는 전체 이름이 같아도 잇지 않는다. `@ConfigurationProperties` 클래스가 `Validator` 를 구현하면 Spring Boot 는 그것으로 설정값을 검증한다. `Validator` 를 주입받는 여덟 곳은 Spring Boot 가 만든 검증기를 받는다고 봤다. 실행해서 확인하지는 못했다.
+
+채점한 링크 566개 중 5개는 추정이다(`ccp-5ok.12`). `@Bean` 메서드 `inMemorySessionRepository` 는 Spring Session 의 두 인터페이스를 묶은 저장소의 인터페이스를 돌려준다. `return` 에는 변수만 있어 만드는 클래스를 읽지 못하고, 구현인 `InMemoryReactiveIndexedSessionRepository` 를 추정으로 잇는다. 원문을 보면 그 변수가 이 클래스다. 세 저장소에서 추정 링크가 나온 것은 이때가 처음이다.
 
 라이브러리도 같은 타입의 빈을 등록할 수 있다. 저장소만 읽어서는 알 수 없으므로 후보로 표시하지 않는다.
 

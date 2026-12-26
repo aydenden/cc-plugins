@@ -164,3 +164,11 @@ test('a type parameter is no type of a package', needsInstall, async () => {
   const helper = 'static class Setup { static void Add<TService>(IServiceCollection services) { services.AddScoped<TService, Port>(); } }';
   assert.deepEqual(await from('class Handler<TService>(TService s) {}', { ...APP, 'Web/Setup.cs': `${USINGS} namespace App.Web; ${helper}` }), []);
 });
+
+test('a type of a package registered without its class is guessed among the classes of the repo', needsInstall, async () => {
+  const asking = (line, repo = 'class MyRepo : IRepo {}') => from('class Handler(IRepo r) {}', { 'Infra/MyRepo.cs': `using Lib; namespace App.Infra; ${repo}`, ...registering(line) });
+  assert.deepEqual(await asking('services.AddSingleton<IRepo>(repo);'), ['Web/A.cs -> Infra/MyRepo.cs IRepo inferred']);
+  assert.deepEqual(await asking('services.AddSingleton<IRepo, LibRepo>();'), [], 'the class written is of the package');
+  const g = await graphOf({ ...registering('services.AddSingleton<IRepo>(repo);'), 'Web/A.cs': 'class Handler(IRepo r) {}' });
+  assert.deepEqual(missing(g), [], 'no class of the repo to be the one');
+});

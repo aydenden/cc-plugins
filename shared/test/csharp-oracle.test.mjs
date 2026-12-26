@@ -70,3 +70,10 @@ test('a class registered for a type of a library is handed out where one project
   assert.deepEqual(points.map((p) => `${p.file} ${p.wants} ${p.class} ${p.impls}`), ['Core/A.cs IRepo one Infra/Ef.cs', 'Other/B.cs IRepo outside ']);
   assert.equal(forms['service outside the repo'], 2);
 });
+
+test('a type of a library is `config` where a call registers it and writes no class', async () => {
+  const of = async (call) => aspnetInjections(await indexOf({
+    'Mail.cs': 'namespace N; class Mail : ISender {}', 'Reg.cs': `namespace N; class Reg { void Go() { ${call} } }`, 'A.cs': 'namespace N; class AController(ISender s) {}',
+  })).points.map((p) => `${p.class} ${p.subtypes}`);
+  assert.deepEqual([await of('s.AddSingleton<ISender>(mail);'), await of('s.AddSingleton<ISender, LibSender>();')], [['config Mail.cs'], ['outside ']]);
+});

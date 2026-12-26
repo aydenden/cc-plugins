@@ -70,3 +70,12 @@ test('a bean behind a type of a library is told by the whole name, and settings 
   assert.deepEqual(springInjections(index).map((p) => `${p.file} ${p.wants} ${p.class} ${p.impls}`),
     ['A.java Sender one Mail.java', 'A.java Validator outside ', 'A.java Clock one Tick.java', 'B.java Sender outside ', 'C.java Sender outside ']);
 });
+
+test('a type of a library is `config` where a method returns it and writes no class', async () => {
+  const of = async (made) => springInjections(await indexOf({
+    'Mail.java': 'package p; import org.lib.Sender; class Mail implements Sender {}',
+    'Conf.java': `package p; import org.lib.Sender; import org.lib.LibSender; @Configuration class Conf { @Bean Sender s() { return ${made}; } }`,
+    'A.java': 'package p; import org.lib.Sender; @Service class A { A(Sender a) {} }',
+  })).map((p) => `${p.class} ${p.subtypes}`);
+  assert.deepEqual([await of('make()'), await of('new LibSender()')], [['config Mail.java'], ['outside ']]);
+});

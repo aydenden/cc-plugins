@@ -140,3 +140,11 @@ test('settings are handed out as themselves, not as the type of a package they i
   const more = { 'p/impl/Props.java': 'package p.impl; import org.lib.Validator; @ConfigurationProperties public class Props implements Validator, p.Port {}' };
   assert.deepEqual(await from('package p; import org.lib.Validator; @Service class A { A(Validator v) {} }', more), []);
 });
+
+test('a @Bean method returning a type of a package without its class leaves the classes of the repo as a guess', needsInstall, async () => {
+  const conf = (made) => ({ 'p/Conf.java': `package p; import org.lib.Sender; import org.lib.LibSender; @Configuration class Conf { @Bean Sender s() { return ${made}; } }` });
+  const more = { 'p/impl/Mail.java': 'package p.impl; import org.lib.Sender; class Mail implements Sender {}', 'p/impl/Props.java': 'package p.impl; import org.lib.Sender; @ConfigurationProperties class Props implements Sender {}' };
+  const ask = 'package p; import org.lib.Sender; @Service class A { A(Sender s) {} }';
+  assert.deepEqual(await from(ask, { ...more, ...conf('Factory.build()') }), ['p/A.java -> p/impl/Mail.java Sender inferred']);
+  assert.deepEqual(await from(ask, { ...more, ...conf('new LibSender()') }), [], 'the class written is of the package');
+});

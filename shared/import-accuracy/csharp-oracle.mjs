@@ -375,7 +375,8 @@ export function csharpEdges(index) {
  * Every injection point and the classes registered for it, in the shape of java-oracle.mjs
  * springInjections. `config` means the type is registered but the call does not spell the class;
  * `none` that no call registers it (a scan, a library, or nothing). A type of a library is known by its
- * name and type parameter count, among files one project holds together; unregistered it is `outside`.
+ * name and type parameter count, among files one project holds together; it is `outside` unless a call
+ * registers a class of the repo for it, or no class at all.
  * @returns {{points: object[], forms: Record<string, number>}}
  */
 export function aspnetInjections(index, { skip = () => false } = {}) {
@@ -391,7 +392,16 @@ export function aspnetInjections(index, { skip = () => false } = {}) {
     const hit = ref ? index.lookup(ref.chain, at, file) : { param: true };
     return hit.types ?? (hit.param ? null : [libraryType(ref.chain)]);
   };
-  const reach = (t, seen = new Map()) => { if (!seen.has(t.full)) { seen.set(t.full, t); for (const p of index.parts(t)) index.supersOf(p).flat().forEach((s) => reach(s, seen)); } return seen; };
+  const reach = (t, seen = new Map()) => {
+    if (seen.has(t.full)) return seen;
+    seen.set(t.full, t);
+    for (const p of t.library ? [] : index.parts(t)) for (const s of p.supers) {
+      const at = { type: p, params: [], scope: p.scope };
+      const hit = index.lookup(s.chain, at, p.file, { header: true });
+      for (const up of hit.types ?? (hit.param ? [] : [libraryType(s.chain)])) reach(up, seen);
+    }
+    return seen;
+  };
   // a partial class stands as the part with its constructor, else the one naming its base
   const homeOf = (t) => (index.parts(t).find((p) => p.ctor.length) ?? index.parts(t).find((p) => p.supers.length) ?? t).file;
 
@@ -405,9 +415,10 @@ export function aspnetInjections(index, { skip = () => false } = {}) {
     if (c) beans.add(c.full);
     if (!s || s.library) forms['service outside the repo'] = (forms['service outside the repo'] ?? 0) + 1;
     if (!s) continue;
-    if (!provided.has(s.full)) provided.set(s.full, { classes: new Map(), configs: new Set() });
+    if (!provided.has(s.full)) provided.set(s.full, { classes: new Map(), configs: new Set(), unwritten: new Set() });
     const p = provided.get(s.full);
     p.configs.add(file);
+    if (!impl) p.unwritten.add(file);
     if (c?.concrete) p.classes.set(c.full, c);
   }
   const under = new Map();
@@ -434,10 +445,10 @@ export function aspnetInjections(index, { skip = () => false } = {}) {
     const hit = find(ref, at, file)?.[0] ?? null;
     const p = hit && provided.get(hit.full);
     const classes = [...(p?.classes.values() ?? [])].filter((c) => !hit.library || index.together(file, c.file));
-    const cls = !hit || (hit.library && !classes.length) ? 'outside' : !p ? 'none' : !classes.length ? 'config' : classes.length > 1 ? 'many' : classes[0].full === hit.full ? 'itself' : 'one';
+    const cls = !hit || (hit.library && !classes.length && ![...(p?.unwritten ?? [])].some((f) => index.together(file, f))) ? 'outside' : !p ? 'none' : !classes.length ? 'config' : classes.length > 1 ? 'many' : classes[0].full === hit.full ? 'itself' : 'one';
     return {
       file, bean, how, wants: last(ref.chain).name, type: hit?.file ?? null, typeKind: hit?.kind ?? null, class: cls,
-      impls: [...new Set(classes.map(homeOf))], via: [...(p?.configs ?? [])], subtypes: [...(hit ? under.get(hit.full) ?? [] : [])],
+      impls: [...new Set(classes.map(homeOf))], via: [...(p?.configs ?? [])], subtypes: cls === 'outside' ? [] : [...(under.get(hit.full) ?? [])],
     };
   });
   return { points, forms };

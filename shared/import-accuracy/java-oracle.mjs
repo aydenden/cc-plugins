@@ -214,7 +214,7 @@ export function javaEdges(index) {
  *   `one`/`many` classes behind an interface or base class · `config` only a @Bean method whose class
  *   is not written there · `none` nothing in the repo provides it (a generated proxy, a library)
  *   A type of a library that a bean of the repo is one of is `one`/`many` too, told by the whole name its
- *   import writes; what the library registers behind it is not known.
+ *   import writes, and `config` where a @Bean method returns it without writing any class.
  */
 export function springInjections(index, { skip = () => false } = {}) {
   const types = index.types.filter((t) => !skip(t.file));
@@ -260,10 +260,10 @@ export function springInjections(index, { skip = () => false } = {}) {
     const returns = m.returns && typeOf(m.returns.chain, t.file, scopeOf(t));
     const made = m.makes.map((r) => index.lookup(r.chain, t.file, scopeOf(t)).type).filter(Boolean);
     if (made.length) for (const c of made) { provide(c, c, t.file); if (returns?.library) provide(returns, c, t.file); }
-    else if (returns) provide(returns, returns.concrete ? returns : null, t.file);
+    else if (returns && !(returns.library && m.makes.length)) provide(returns, returns.concrete ? returns : null, t.file);
   }
   const under = new Map(); // type → the classes that extend or implement it, bean or not
-  for (const t of types) if (t.concrete) for (const s of reach(t)) if (s !== t) under.set(s, [...(under.get(s) ?? []), t]);
+  for (const t of types) if (t.concrete) for (const s of reach(t)) if (s !== t && !(s.library && t.anns.includes('ConfigurationProperties'))) under.set(s, [...(under.get(s) ?? []), t]);
   const points = [...beans.flatMap((b) => b.injects.map((i) => ({ ...i, at: b }))),
     ...types.flatMap((t) => t.beans.flatMap((m) => m.params.map((type) => ({ type, how: 'bean-method', at: t }))))];
   return points.map(({ type, how, at }) => {
@@ -272,7 +272,7 @@ export function springInjections(index, { skip = () => false } = {}) {
     const hit = typeOf(ref.chain, at.file, scopeOf(at));
     const p = hit && provides.get(hit);
     const classes = [...(p?.classes ?? [])];
-    const cls = !hit || (hit.library && !classes.length) ? 'outside' : !p ? 'none' : !classes.length ? 'config'
+    const cls = !hit || (hit.library && !p) ? 'outside' : !p ? 'none' : !classes.length ? 'config'
       : classes.length > 1 ? 'many' : classes[0] === hit ? 'itself' : 'one';
     return { file: at.file, bean: at.full, how, wants: last(ref.chain), type: hit?.file ?? null, typeKind: hit?.kind ?? null, impls: [...new Set(classes.map((c) => c.file))], via: [...(p?.configs ?? [])], class: cls, subtypes: cls === 'outside' ? [] : [...new Set((under.get(hit) ?? []).map((c) => c.file))] };
   });
