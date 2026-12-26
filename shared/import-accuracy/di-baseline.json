@@ -2,26 +2,36 @@
   "nestjs-boilerplate": {
     "edges": 446,
     "unscored": 0,
+    "pairs": 12,
+    "links": 12,
     "known": {}
   },
   "domain-driven-hexagon": {
     "edges": 210,
     "unscored": 0,
+    "pairs": 3,
+    "links": 3,
     "known": {}
   },
   "typescript-clean-architecture": {
     "edges": 1049,
     "unscored": 0,
+    "pairs": 47,
+    "links": 47,
     "known": {}
   },
   "docmost": {
     "edges": 8047,
     "unscored": 202,
+    "pairs": 6,
+    "links": 6,
     "known": {}
   },
   "amplication": {
     "edges": 10030,
     "unscored": 0,
+    "pairs": 1,
+    "links": 1,
     "known": {}
   },
   "spring-petclinic": {

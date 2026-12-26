@@ -6,11 +6,11 @@
     "CleanArchitecture": {"framework": "aspnet", "url": "https://github.com/ardalis/CleanArchitecture.git", "commit": "871e44bb1733ccd087d1ae4d825d1894ab326b09", "guard": "all"},
     "eShop": {"framework": "aspnet", "url": "https://github.com/dotnet/eShop.git", "commit": "f75cb1d7f56b6a65dbe0eb578a3e8317a542d6bd", "guard": "all"},
     "jellyfin": {"framework": "aspnet", "url": "https://github.com/jellyfin/jellyfin.git", "commit": "ffe846719ecd80449edb51ad0aaf67dbea139534", "guard": "all"},
-    "nestjs-boilerplate": {"framework": "nest", "url": "https://github.com/brocoders/nestjs-boilerplate.git", "commit": "9620f159eefe38f47747d02ab162852367c5472c", "guard": "import"},
-    "domain-driven-hexagon": {"framework": "nest", "url": "https://github.com/Sairyss/domain-driven-hexagon.git", "commit": "5c2d15a7e2d69e83dfddf28468ee9f30e02c30de", "guard": "import"},
-    "docmost": {"framework": "nest", "url": "https://github.com/docmost/docmost.git", "commit": "b2157aeb82430f4ebc21abcef5cf147b97b945d0", "guard": "import"},
-    "typescript-clean-architecture": {"framework": "nest", "url": "https://github.com/pvarentsov/typescript-clean-architecture.git", "commit": "5c29c39e402c67105ca66ec4dd2a4cf84b285e39", "guard": "import"},
+    "nestjs-boilerplate": {"framework": "nest", "url": "https://github.com/brocoders/nestjs-boilerplate.git", "commit": "9620f159eefe38f47747d02ab162852367c5472c", "guard": "all"},
+    "domain-driven-hexagon": {"framework": "nest", "url": "https://github.com/Sairyss/domain-driven-hexagon.git", "commit": "5c2d15a7e2d69e83dfddf28468ee9f30e02c30de", "guard": "all"},
+    "docmost": {"framework": "nest", "url": "https://github.com/docmost/docmost.git", "commit": "b2157aeb82430f4ebc21abcef5cf147b97b945d0", "guard": "all"},
+    "typescript-clean-architecture": {"framework": "nest", "url": "https://github.com/pvarentsov/typescript-clean-architecture.git", "commit": "5c29c39e402c67105ca66ec4dd2a4cf84b285e39", "guard": "all"},
     "teable": {"framework": "nest", "url": "https://github.com/teableio/teable.git", "commit": "bb28f8e767ddda75fe4a8a2e8170a94bcfc61b30"},
-    "amplication": {"framework": "nest", "url": "https://github.com/amplication/amplication.git", "commit": "7656495d27f0dceff89657590c3f14149e45c7a6", "guard": "import"}
+    "amplication": {"framework": "nest", "url": "https://github.com/amplication/amplication.git", "commit": "7656495d27f0dceff89657590c3f14149e45c7a6", "guard": "all"}
   }
 }
