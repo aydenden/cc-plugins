@@ -126,41 +126,53 @@ function packageFolders(manifests) {
 
 const TS_CONFIG = /^(ts|js)config(\..+)?\.json$/;
 const KIT_CONFIG = /^svelte\.config\.[cm]?[jt]s$/;
+const NUXT_CONFIG = /^nuxt\.config\.[cm]?[jt]s$/;
 
 // comments, strings and names are whole tokens. A quoted string ends with its line, so a quote inside
 // a regex literal misreads that line at most
 const JS_TOKEN = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\[\s\S])*`|[\w$]+|\S/g;
 
+const tokensOf = (text) => (text.match(JS_TOKEN) ?? []).filter((t) => !/^\/[/*]/.test(t));
+const literalOf = (t) => (/^(["'`]).*\1$/s.test(t ?? '') && t.length > 1 && !(t[0] === '`' && t.includes('${')) ? t.slice(1, -1) : null);
+const keyOf = (t) => literalOf(t) ?? (/^[\w$]+$/.test(t) ? t : null);
+
 /**
- * The `alias` entries of a svelte.config whose value is a plain string. The file is code and is not
- * run, so a computed value, a spread or a variable is left out.
- * @returns {Record<string, string>}
+ * The `key: value` entries of the object literal that opens at one token. A config file is code and is
+ * not run, so `text` is set only where the value is a plain string: not a computed value or a variable.
+ * @returns {Array<{key: string, at: number, text: string | null}>} `at` is the value's first token
  */
+function entriesAt(tokens, open) {
+  const out = [];
+  for (let j = open + 1, depth = 1; j < tokens.length && depth > 0; j++) {
+    const t = tokens[j];
+    const starts = depth === 1 && (j === open + 1 || tokens[j - 1] === ',');
+    if (starts && tokens[j + 1] === ':' && keyOf(t)) {
+      out.push({ key: keyOf(t), at: j + 2, text: /^[,}]$/.test(tokens[j + 3] ?? '') ? literalOf(tokens[j + 2]) : null });
+    }
+    if (/^[{[(]$/.test(t)) depth++;
+    else if (/^[}\])]$/.test(t)) depth--;
+  }
+  return out;
+}
+
+const literalEntries = (tokens, open) => Object.fromEntries(entriesAt(tokens, open).filter((e) => e.text !== null).map((e) => [e.key, e.text]));
+
+/** The `alias` entries of a svelte.config whose value is a plain string. */
 function kitAliases(text) {
-  const tokens = (text.match(JS_TOKEN) ?? []).filter((t) => !/^\/[/*]/.test(t));
-  const literal = (t) => (/^(["'`]).*\1$/s.test(t ?? '') && t.length > 1 && !(t[0] === '`' && t.includes('${')) ? t.slice(1, -1) : null);
-  const name = (t) => literal(t) ?? (/^[\w$]+$/.test(t) ? t : null);
+  const tokens = tokensOf(text);
   const out = {};
   for (let i = 0; i < tokens.length; i++) {
-    if (name(tokens[i]) !== 'alias' || tokens[i + 1] !== ':' || tokens[i + 2] !== '{') continue;
-    for (let j = i + 3, depth = 1; j < tokens.length && depth > 0; j++) {
-      const t = tokens[j];
-      const starts = depth === 1 && (j === i + 3 || tokens[j - 1] === ',');
-      const value = starts && tokens[j + 1] === ':' && /^[,}]$/.test(tokens[j + 3] ?? '') ? literal(tokens[j + 2]) : null;
-      if (value !== null && name(t)) out[name(t)] = value;
-      if (/^[{[(]$/.test(t)) depth++;
-      else if (/^[}\])]$/.test(t)) depth--;
-    }
+    if (keyOf(tokens[i]) === 'alias' && tokens[i + 1] === ':' && tokens[i + 2] === '{') Object.assign(out, literalEntries(tokens, i + 2));
   }
   return out;
 }
 
 /**
- * The `paths` SvelteKit writes into .svelte-kit/tsconfig.json when it builds, relative to that folder.
+ * Aliases as the `paths` of a tsconfig in a folder one below the app, where the frameworks generate it.
  * A name without `/*` also covers what is under it, unless the config says where that is.
+ * @param {Record<string, string>} aliases name → path relative to the app folder
  */
-function kitPaths(text) {
-  const aliases = { $lib: 'src/lib', ...kitAliases(text) };
+function generatedPaths(aliases) {
   const out = {};
   for (const [key, value] of Object.entries(aliases)) {
     const to = path.posix.join('..', value.replace(/\/\*$/, ''));
@@ -174,22 +186,65 @@ function kitPaths(text) {
 }
 
 /**
+ * The aliases of a Nuxt 4 app: its defaults and the literal entries of the config's own `alias`. The
+ * source folder is `srcDir`, else `app` when that folder holds an app, else the app root.
+ * @param {string} text the nuxt.config
+ * @param {string[]} files the app's files, relative to its folder
+ */
+function nuxtAliases(text, files) {
+  const tokens = tokensOf(text);
+  const exported = tokens.findIndex((t, i) => t === 'export' && tokens[i + 1] === 'default');
+  const open = exported < 0 ? -1 : [exported + 2, exported + 4].find((i) => tokens[i] === '{') ?? -1;
+  const own = open < 0 ? [] : entriesAt(tokens, open);
+  const holdsApp = files.some((f) => f.startsWith('app/') && !/^app\/(spa-loading-template\.html$|router\.options)/.test(f));
+  const src = own.find((e) => e.key === 'srcDir')?.text ?? (holdsApp ? 'app' : '.');
+  const roots = { '~': src, '@': src, '~~': '.', '@@': '.' };
+  const out = { ...roots, '#shared': 'shared', '#server': 'server' };
+  const given = own.find((e) => e.key === 'alias');
+  for (const [name, value] of Object.entries(given && tokens[given.at] === '{' ? literalEntries(tokens, given.at) : {})) {
+    const [first, ...rest] = value.split('/');
+    out[name] = Object.hasOwn(roots, first) ? path.posix.join(roots[first], ...rest) : value;
+  }
+  return out;
+}
+
+const NUXT_GENERATED = ['tsconfig.json', 'tsconfig.app.json', 'tsconfig.server.json', 'tsconfig.shared.json', 'tsconfig.node.json'];
+
+/**
+ * The app folders whose framework writes its aliases into a tsconfig at build time, with those files
+ * (the one that holds for the whole app first) and the `paths` they would carry.
+ * @returns {Array<{dir: string, generated: string[], paths: Record<string, string[]>}>}
+ */
+function generatedConfigs(manifests, files) {
+  const out = [];
+  for (const [p, text] of Object.entries(manifests)) {
+    const dir = dirOf(p);
+    if (KIT_CONFIG.test(path.posix.basename(p))) {
+      out.push({ dir, generated: [path.posix.join(dir, '.svelte-kit/tsconfig.json')], paths: generatedPaths({ $lib: 'src/lib', ...kitAliases(text) }) });
+    } else if (NUXT_CONFIG.test(path.posix.basename(p))) {
+      const under = dir ? files.filter((f) => f.startsWith(`${dir}/`)).map((f) => f.slice(dir.length + 1)) : files;
+      out.push({ dir, generated: NUXT_GENERATED.map((name) => path.posix.join(dir, '.nuxt', name)), paths: generatedPaths(nuxtAliases(text, under)) });
+    }
+  }
+  return out;
+}
+
+/**
  * Path-alias scopes from tsconfig/jsconfig files, deepest folder first. A config without its own
  * `paths` or `baseUrl` takes it from a repo config it `extends`; the targets are relative to baseUrl,
  * or without one to the folder of the config that wrote them. baseUrl is itself a last rule: any
- * bare name may be a path under it. The config SvelteKit generates is rarely committed,
+ * bare name may be a path under it. The config SvelteKit or Nuxt generates is rarely committed,
  * so a missing one is stood in for; its aliases hold in the app folder even when no tsconfig extends
  * it, since the bundler applies them too.
  * @returns {Array<{dir: string, rules: Array<{pre: string, post: string, star: boolean, targets: string[]}>}>}
  */
-function aliasScopes(manifests) {
+function aliasScopes(manifests, files) {
   const configs = new Map(Object.entries(manifests)
     .filter(([p]) => TS_CONFIG.test(path.posix.basename(p)))
     .map(([p, text]) => [p, parseJsonc(text)]));
-  const kits = Object.entries(manifests).filter(([p]) => KIT_CONFIG.test(path.posix.basename(p)))
-    .map(([p, text]) => ({ dir: dirOf(p), text, generated: path.posix.join(dirOf(p), '.svelte-kit/tsconfig.json') }));
-  for (const { generated, text } of kits) {
-    if (!configs.has(generated)) configs.set(generated, { compilerOptions: { paths: kitPaths(text) } });
+  const apps = generatedConfigs(manifests, files);
+  for (const { generated, paths } of apps) {
+    for (const p of generated) if (!configs.has(p)) configs.set(p, { compilerOptions: { paths } });
   }
   const effective = (p, seen) => {
     const cfg = configs.get(p);
@@ -208,7 +263,7 @@ function aliasScopes(manifests) {
   };
   const byDir = new Map();
   // the app folder's own configs come first, so their rules win over the generated ones
-  for (const [p, dir] of [...[...configs.keys()].map((p) => [p, dirOf(p)]), ...kits.map((k) => [k.generated, k.dir])]) {
+  for (const [p, dir] of [...[...configs.keys()].map((p) => [p, dirOf(p)]), ...apps.map((a) => [a.generated[0], a.dir])]) {
     const found = effective(p, new Set());
     if (!found?.paths && found?.baseUrl === undefined) continue;
     const base = found.baseUrl ?? found.pathsDir;
@@ -229,12 +284,12 @@ function aliasScopes(manifests) {
 }
 
 /**
- * Whether resolution needs a file's text: go.mod, package.json, tsconfig/jsconfig, svelte.config, a C# project.
+ * Whether resolution needs a file's text: go.mod, package.json, tsconfig/jsconfig, svelte.config, nuxt.config, a C# project.
  * @param {string} file repo-relative
  */
 export function isManifest(file) {
   const base = path.posix.basename(file);
-  return base === 'go.mod' || base === 'package.json' || TS_CONFIG.test(base) || KIT_CONFIG.test(base) || base.endsWith('.csproj');
+  return base === 'go.mod' || base === 'package.json' || TS_CONFIG.test(base) || KIT_CONFIG.test(base) || NUXT_CONFIG.test(base) || base.endsWith('.csproj');
 }
 
 /**
@@ -325,7 +380,7 @@ export function makeContext(files, manifests = {}) {
   };
   return {
     set: new Set(files), files, byDir, goModules, cargoDirs, index,
-    packages: workspacePackages(manifests), packageFolders: packageFolders(manifests), aliases: aliasScopes(manifests), projects: dotnetProjects(manifests),
+    packages: workspacePackages(manifests), packageFolders: packageFolders(manifests), aliases: aliasScopes(manifests, files), projects: dotnetProjects(manifests),
   };
 }
 

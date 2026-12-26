@@ -192,6 +192,58 @@ test('a committed .svelte-kit/tsconfig.json is believed over svelte.config', () 
   assert.deepEqual(resolve('js', 'src/app.js', '$x', ctx), { external: '$x' });
 });
 
+test('Nuxt names the source folder ~ and @, the app root ~~ and @@, whether or not a tsconfig extends the generated one', () => {
+  const files = [
+    'a/nuxt.config.ts', 'a/tsconfig.json', 'a/app/app.vue', 'a/app/utils/date.ts', 'a/config/env.ts', 'a/shared/types.ts',
+    'a/server/utils/db.ts', 'a/server/api/x.ts', 'a/sw/tsconfig.json', 'a/sw/sw.ts',
+    'b/nuxt.config.js', 'b/app/router.options.ts', 'b/app.vue', 'b/utils/date.ts',
+    'c/nuxt.config.ts', 'c/src/app.vue', 'c/src/utils/date.ts', 'c/app/utils/date.ts',
+    'other/utils/date.ts', 'other/main.ts',
+  ];
+  const ctx = ctxOf(files, {
+    'a/nuxt.config.ts': 'export default defineNuxtConfig({ modules: [] })',
+    'a/tsconfig.json': '{ "files": [], "references": [{ "path": "./.nuxt/tsconfig.app.json" }] }',
+    'a/sw/tsconfig.json': '{ "extends": "../.nuxt/tsconfig.app.json" }',
+    'b/nuxt.config.js': 'export default {}',
+    'c/nuxt.config.ts': "export default defineNuxtConfig({ srcDir: 'src/' })",
+  });
+  const page = 'a/app/app.vue';
+  for (const spec of ['~/utils/date', '@/utils/date', '~~/app/utils/date', '@@/app/utils/date']) {
+    assert.deepEqual(resolve('js', page, spec, ctx), { files: ['a/app/utils/date.ts'] }, spec);
+  }
+  assert.deepEqual(resolve('js', 'a/server/api/x.ts', '~~/config/env', ctx), { files: ['a/config/env.ts'] });
+  assert.deepEqual(resolve('js', page, '#shared/types', ctx), { files: ['a/shared/types.ts'] });
+  assert.deepEqual(resolve('js', 'a/server/api/x.ts', '#server/utils/db', ctx), { files: ['a/server/utils/db.ts'] });
+  assert.deepEqual(resolve('js', 'a/sw/sw.ts', '~/utils/date', ctx), { files: ['a/app/utils/date.ts'] });
+  assert.equal(resolve('js', page, '#imports', ctx), null, 'a file Nuxt generates is not in the repo');
+  assert.deepEqual(resolve('js', 'b/app.vue', '~/utils/date', ctx), { files: ['b/utils/date.ts'] }, 'an app folder with only router options is no source folder');
+  assert.deepEqual(resolve('js', 'c/src/app.vue', '~/utils/date', ctx), { files: ['c/src/utils/date.ts'] });
+  assert.deepEqual(resolve('js', 'other/main.ts', '~/utils/date', ctx), { external: '~' }, 'a folder without nuxt.config has no ~');
+});
+
+test('Nuxt aliases written as literals at the top of nuxt.config resolve; computed and nested ones are left alone', () => {
+  const ctx = ctxOf(['nuxt.config.ts', 'app/app.vue', 'app/ui/a.ts', 'mocks/b.ts', 'lib/c.ts'], {
+    'nuxt.config.ts': `const { resolve } = createResolver(import.meta.url)
+      export default defineNuxtConfig({
+        nitro: { alias: { inner: './mocks/b.ts' }, srcDir: 'lib' },
+        alias: { ui: '~/ui', '#mocks': './mocks', top: '~~/lib', 'change-case': 'scule', computed: resolve('./lib/c') },
+      })`,
+  });
+  const at = (spec) => resolve('js', 'app/app.vue', spec, ctx);
+  assert.deepEqual(at('ui/a'), { files: ['app/ui/a.ts'] });
+  assert.deepEqual(at('#mocks/b'), { files: ['mocks/b.ts'] });
+  assert.deepEqual(at('top/c'), { files: ['lib/c.ts'] });
+  for (const spec of ['inner', 'change-case', 'computed']) assert.deepEqual(at(spec), { external: spec });
+});
+
+test('a committed .nuxt/tsconfig.json is believed over nuxt.config', () => {
+  const ctx = ctxOf(['nuxt.config.ts', '.nuxt/tsconfig.json', 'app/app.vue', 'app/x.ts', 'kept/x.ts'], {
+    'nuxt.config.ts': 'export default defineNuxtConfig({})',
+    '.nuxt/tsconfig.json': '{ "compilerOptions": { "paths": { "~/*": ["../kept/*"] } } }',
+  });
+  assert.deepEqual(resolve('js', 'app/app.vue', '~/x', ctx), { files: ['kept/x.ts'] });
+});
+
 test('a JS path written .jsx finds the .tsx source, the file as written first', () => {
   const ctx = ctxOf(['src/a.tsx', 'src/b.jsx', 'src/b.tsx', 'src/main.ts']);
   assert.deepEqual(resolve('js', 'src/main.ts', './a.jsx', ctx), { files: ['src/a.tsx'] });

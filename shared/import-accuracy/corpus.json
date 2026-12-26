@@ -2,6 +2,7 @@
   "repos": {
     "cli": { "lang": "go", "url": "https://github.com/cli/cli.git", "commit": "0c8853fe5d5b5ec65e967daaf026b1f8ea130771" },
     "element-plus": { "url": "https://github.com/element-plus/element-plus.git", "commit": "e15833238d36609eb9a2065103edc57bfb977969" },
+    "elk": { "url": "https://github.com/elk-zone/elk.git", "commit": "8b6ffc779891afa4282fd50545e90719a5e575b7" },
     "eslint": { "url": "https://github.com/eslint/eslint.git", "commit": "5290c35d52d94dc10106ee2e987ffc35a2181e1c" },
     "etcd": { "lang": "go", "url": "https://github.com/etcd-io/etcd.git", "commit": "f85a0b355cd1fc7a80dd6bc58e0ecde7e41262c1" },
     "fsnotify": { "lang": "go", "url": "https://github.com/fsnotify/fsnotify.git", "commit": "20b1e15ef3c70caeb37ea2bd184f48ef8382669e" },

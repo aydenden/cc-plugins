@@ -47,9 +47,7 @@
   "trpc": {
     "edges": 2544,
     "unscored": 276,
-    "known": {
-      "missed examples/nuxt/server/api/trpc/[trpc].ts: ~/server/trpc/init → examples/nuxt/server/trpc/init.ts": "the alias is in the tsconfig Nuxt generates under .nuxt, which is not committed; code-map does not stand in for it"
-    }
+    "known": {}
   },
   "vite": {
     "edges": 1962,
@@ -95,6 +93,11 @@
   "zod": {
     "edges": 770,
     "unscored": 28,
+    "known": {}
+  },
+  "elk": {
+    "edges": 105,
+    "unscored": 0,
     "known": {}
   }
 }
