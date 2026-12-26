@@ -1,6 +1,6 @@
 # code-map — import 없는 참조와 DI 바인딩
 
-- 상태: **8절의 3단계(Spring)까지 구현했다.** 맵 `ccp-5ok` 의 구현 티켓이 이 문서를 따른다
+- 상태: **8절의 4단계(C# 의 `global using` 과 속성 이름)까지 구현했다.** 맵 `ccp-5ok` 의 구현 티켓이 이 문서를 따른다
 - 작성일: 2026-12-26
 - 대상 플러그인: `plugins/code-map` 0.10.4
 - 근거 수치: [`spring`](../research/2026-12-26-code-map-spring-di.md) · [`aspnet`](../research/2026-12-26-code-map-aspnet-di.md) · [`nestjs`](../research/2026-12-26-code-map-nestjs-di.md)

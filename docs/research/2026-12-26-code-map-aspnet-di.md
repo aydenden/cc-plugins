@@ -113,6 +113,27 @@ node shared/import-accuracy/aspnet-di.mjs --details /tmp/aspnet.json   # 저장�
 | eShop | 108 | 6.48 |
 | jellyfin | 1,065 | 1.78 |
 
+## `global using` 과 속성 이름을 고친 뒤
+
+`ccp-5ok.8` 에서 고쳤다(0.12.0). 같은 커밋의 저장소를 「타입 참조」와 같은 방법으로 쟀다.
+
+| 저장소 | 정밀도 0.10.4 → 0.12.0 | 재현율 0.10.4 → 0.12.0 | `global using` | `Attribute` 를 뺀 속성 | 채점 제외 |
+|---|---|---|---|---|---|
+| CleanArchitecture | 98.26 → 98.43 | 94.16 → 95.83 | 0 → 12 / 12 | - | 79 |
+| eShop | 96.24 → 97.4 | 53.8 → 97.4 | 0 → 429 / 429 | 0 → 7 / 7 | 15 → 29 |
+| jellyfin | 98.06 → 98.09 | 98.46 → 99.36 | - | 0 → 103 / 114 | 530 |
+
+jellyfin 에서 남은 속성 11개는 모두 `[Common.RequiresSourceSerialisation]` 이다. 네임스페이스를 줄여 적은 이름이라 "네임스페이스를 붙여 적음"과 같은 이유로 놓친다.
+
+파일이 직접 선언한 타입은 using 에서 찾지 않게 했다. eShop 의 두 `ErrorViewModel` 처럼 이름이 같은 다른 클래스로 이어지던 엣지가 없어진다. 대신 jellyfin 에서 네임스페이스를 붙여 적은 이름 하나를 더 놓친다(18 → 17). 자기 타입과 이름이 같아서 우연히 맞던 엣지다.
+
+다음은 읽지 않는다.
+
+- `global using static`. 쓰는 파일에 타입 이름이 나오지 않아 어느 파일이 쓰는지 알 수 없다.
+- `Directory.Build.props` 의 `<Using>`. 세 저장소에서 놓친 `global using` 은 없다.
+
+DI 쌍의 재현율은 eShop 만 6.48 에서 7.41 로 올랐고 나머지는 그대로다. 인터페이스 뒤의 구현은 `di` 링크로 이어야 한다.
+
 ## 정답을 내는 방법
 
 이 컴퓨터에는 `dotnet` 이 없고 저장소는 빌드하지 않는다. `csharp-oracle.mjs` 가 C# 언어 규격의 순서로 타입 이름을 찾는다. 안쪽 네임스페이스에서 바깥으로 나가며 각 단계의 using 을 보고, 마지막에 프로젝트의 global using 을 본다. 타입 매개변수 개수로 타입을 구별하고 `.csproj` 의 프로젝트 참조 밖은 보지 않는다. `shared/test/csharp-oracle.test.mjs` 가 이 순서와 등록 판정을 고정한다.

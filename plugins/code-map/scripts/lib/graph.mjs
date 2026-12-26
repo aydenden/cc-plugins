@@ -298,15 +298,19 @@ export function isManifest(file) {
  * C# projects and the projects each references. An SDK-style project compiles every .cs file
  * under its folder, so a file belongs to the nearest project above it, and it sees the types of
  * its own project and of the projects that one references, transitively.
- * @returns {{refs: Record<string, string[]>, projectOf: (file: string) => string|null, sees: (project: string) => Set<string>}}
+ * A `<Using>` of the project holds for all its files, as a `global using` of one of them does.
+ * @returns {{refs: Record<string, string[]>, usings: Record<string, Array<{spec: string, as?: string}>>, projectOf: (file: string) => string|null, sees: (project: string) => Set<string>}}
  */
 function dotnetProjects(manifests) {
   const refs = {};
+  const usings = {};
   for (const [p, text] of Object.entries(manifests)) {
     if (!p.endsWith('.csproj')) continue;
     // a path built from MSBuild properties, `$(Root)\X.csproj`, cannot be read without evaluating them
     refs[p] = [...text.matchAll(/<ProjectReference\s[^>]*?Include\s*=\s*["']([^"'$]+)["']/g)]
       .map((m) => norm(path.posix.join(dirOf(p), m[1].replaceAll('\\', '/'))));
+    usings[p] = [...text.matchAll(/<Using\s[^>]*?Include\s*=\s*["']([^"'$]+)["'][^>]*>/g)].filter(([tag]) => !/\sStatic\s*=\s*["']true/i.test(tag))
+      .flatMap(([tag, names]) => names.split(';').map((s) => ({ spec: s.trim(), as: /\sAlias\s*=\s*["']([^"']+)/.exec(tag)?.[1] })));
   }
   const dirs = Object.keys(refs).map((p) => ({ p, dir: dirOf(p) })).sort((a, b) => b.dir.length - a.dir.length);
   const owner = new Map();
@@ -325,7 +329,7 @@ function dotnetProjects(manifests) {
     }
     return seen.get(project);
   };
-  return { refs, projectOf, sees };
+  return { refs, usings, projectOf, sees };
 }
 
 /**
@@ -750,6 +754,22 @@ function moduleIndex(facts) {
 
 const stemOf = (file) => path.posix.basename(file).replace(/\.[^.]+$/, '');
 
+/**
+ * The global usings of each C# project, from its sources and its project file. Files outside every
+ * project are taken as one.
+ * @returns {(file: string) => Array<{spec: string, as?: string}>}
+ */
+function globalUsings(facts, projects) {
+  const projectOf = (file) => projects?.projectOf(file) ?? null;
+  const byProject = new Map(Object.entries(projects?.usings ?? {}).map(([p, us]) => [p, [...us]]));
+  for (const { path: file, globals } of facts) {
+    if (!globals) continue;
+    const p = projectOf(file);
+    byProject.set(p, [...(byProject.get(p) ?? []), ...globals]);
+  }
+  return (file) => byProject.get(projectOf(file)) ?? [];
+}
+
 /** File → the type names it declares. */
 function typeIndex(facts) {
   return new Map(facts.map((f) => [f.path, (f.defs ?? []).filter((d) => d.kind === 'type').map((d) => d.name)]));
@@ -773,10 +793,13 @@ function enclosing(modules = [], sep = '.') {
  * @param {Array<{spec: string, files: string[]}>} reached what each using and enclosing namespace resolved to
  * @param {string[]} around the enclosing namespaces, innermost first
  * @param {Set<string>} names the names the file writes where a type stands
+ * @param {string[]} attributes names written as attributes, whose class may carry the suffix they lack
+ * @param {string[]} own the types the file declares, which win over any using
  * @param {{types: Map<string, string[]>, spaces: Map<string, string>, modules?: Map<string, string[]>, sep: string}} index
  * @returns {{targets: Set<string>, ambiguous: Set<string>}}
  */
-function typeTargets(reached, around, names, { types, spaces, modules, sep }) {
+function typeTargets(reached, around, names, attributes, own, { types, spaces, modules, sep }) {
+  const suffixed = new Map(attributes.map((a) => [`${a}Attribute`, a]));
   const targets = new Set();
   const clear = new Set();
   const byName = new Map();
@@ -793,15 +816,18 @@ function typeTargets(reached, around, names, { types, spaces, modules, sep }) {
         continue;
       }
       for (const t of types.get(to) ?? []) {
-        if (!names.has(t)) continue;
+        if (!names.has(t) && !suffixed.has(t)) continue;
         if (!byName.has(t)) byName.set(t, []);
         byName.get(t).push({ to, level });
       }
     }
   }
+  // `[Foo]` is Foo where there is one, else FooAttribute
+  for (const [long, short] of suffixed) if (!names.has(long) && (byName.has(short) || own.includes(short))) byName.delete(long);
   const ambiguous = new Set();
-  for (const found of byName.values()) {
+  for (const [name, found] of byName) {
     const best = Math.min(...found.map((f) => f.level));
+    if (best === Infinity && own.includes(name)) continue;
     const chosen = found.filter((f) => f.level === best);
     // parts of one partial type, or one file reached twice, share a namespace
     const torn = best === Infinity && new Set(chosen.map((f) => spaces.get(f.to))).size > 1;
@@ -970,6 +996,7 @@ export function buildGraph({ facts, extractors }, ctx, { env = {} } = {}) {
   const resolvedSpecs = new Map();
   // file → type name → its file, where the language finds types without an import
   const unimported = new Map();
+  const globalsOf = globalUsings(facts, ctx.projects);
   for (const fact of facts) {
     const { path: from, lang, imports } = fact;
     langs[lang] = (langs[lang] ?? 0) + 1;
@@ -1002,7 +1029,12 @@ export function buildGraph({ facts, extractors }, ctx, { env = {} } = {}) {
     if (declared) for (const to of new Set([...declared.names.values()].flat())) add(from, to, 'import');
     if (narrow) {
       const names = new Set(fact.typeRefs ?? fact.refs);
-      const { targets, ambiguous } = typeTargets(reached, around, names, { types, spaces, modules: langCtx.modules, sep });
+      for (const { spec, as } of globalsOf(from)) {
+        // an alias names a type, whose file it reaches where it is used; any other names a namespace
+        if (as ? !names.has(as) : !langCtx.modules?.has(spec) || specs.includes(spec)) continue;
+        reached.push({ spec, files: (resolve(lang, from, spec, langCtx)?.files ?? []).filter((to) => sees(from, to)) });
+      }
+      const { targets, ambiguous } = typeTargets(reached, around, names, fact.attributes ?? [], types.get(from) ?? [], { types, spaces, modules: langCtx.modules, sep });
       for (const to of targets) {
         add(from, to, 'import');
         const edge = edges.get(`${from}\0${to}`);

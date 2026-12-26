@@ -323,6 +323,10 @@ function defName(n) {
  * @property {string[]} refs
  * @property {string[]} [typeRefs] the refs where a type can stand — not a member after a dot, a
  *   namespace piece or a name being declared; only for a pack that narrows imports to types
+ * @property {Array<{spec: string, as?: string}>} globals the imports that hold for every file of the
+ *   project (C# `global using`), with the alias they give; one of a type's static members is left out,
+ *   since the files using them name no type
+ * @property {string[]} attributes attribute names written without the suffix their class may carry (C#)
  * @property {Array<[string, string]>} binds
  * @property {Array<{grammar: string, text: string, at: number}>} embeds code of another language the tree carries
  * @property {Array<{name: string, from?: string, orig?: string}>} exports names the file makes public,
@@ -339,7 +343,7 @@ function defName(n) {
  * @returns {SyntaxFacts}
  */
 export function readSyntax(root, pack = {}, walk = walkTree(root, pack)) {
-  const out = { imports: [], modules: [], uses: [], tags: [], defs: [], refs: [], binds: [], embeds: [], exports: [] };
+  const out = { imports: [], modules: [], uses: [], tags: [], defs: [], refs: [], globals: [], attributes: [], binds: [], embeds: [], exports: [] };
   // The C side finds the nodes of the types any rule reads, in document order (parents before
   // their children); visiting only those, rather than every node from JS, is most of the speed.
   // What a walk from the root would skip — the inside of an import — is skipped by its span, and a
@@ -367,6 +371,11 @@ export function readSyntax(root, pack = {}, walk = walkTree(root, pack)) {
     // a keyword token can share its name with a node type: `import` the word, `import` the statement
     if (twins.has(t) && !n.isNamed) continue;
     const k = kindOf(t);
+    if (heads && t === ATTRIBUTE) {
+      const name = attributeName(n);
+      if (name && !name.endsWith('Attribute')) out.attributes.push(name);
+      continue;
+    }
     if (heads && NOT_HEAD.has(t)) {
       notHead(n, t, heads);
       continue;
@@ -392,6 +401,22 @@ export function readSyntax(root, pack = {}, walk = walkTree(root, pack)) {
 // `a.B`, `a?.B`: the member is no type; `A.B.C` written as a type: the qualifier is a namespace or
 // an outer type, the last piece the type
 const NOT_HEAD = new Set(['member_access_expression', 'member_binding_expression', 'qualified_name', 'field_access', 'scoped_type_identifier']);
+
+const ATTRIBUTE = 'attribute';
+
+/** The last name of a C# attribute: `Foo` of `[A.Foo<T>(1)]`. */
+function attributeName(n) {
+  let name = n.childForFieldName('name');
+  if (name?.type === 'qualified_name') name = name.childForFieldName('name');
+  return (name?.type === 'generic_name' ? name.namedChildren[0] : name)?.text;
+}
+
+/** A `global using` as SyntaxFacts.globals; null for any other import and for a static one. */
+function globalOf(n, specs) {
+  const words = n.children.filter((c) => !c.isNamed).map((c) => c.type);
+  if (words[0] !== 'global' || words.includes('static') || specs.length !== 1) return null;
+  return { spec: specs[0], ...(words.includes('=') && { as: n.childForFieldName('name')?.text }) };
+}
 
 function notHead(n, t, heads) {
   let span;
@@ -482,7 +507,7 @@ function typesOf(language, narrow) {
       const name = language.types[id];
       if (name) (language.nodeTypeIsNamed(id) ? named : anonymous).add(name);
     }
-    const wanted = [...named].filter((t) => kindOf(t) & READ || ROLE_TYPES.has(t) || (narrow && NOT_HEAD.has(t)));
+    const wanted = [...named].filter((t) => kindOf(t) & READ || ROLE_TYPES.has(t) || (narrow && (NOT_HEAD.has(t) || t === ATTRIBUTE)));
     // per array of extra types walkTree() is asked for, the type list it walks, with and without plain names
     tables.set(language, { wanted: TypeList.of(wanted), twins: new Set(wanted.filter((t) => anonymous.has(t))), unions: [new Map(), new Map()] });
   }
@@ -534,6 +559,8 @@ function visit(n, t, k, top, out, { pack, raw, sep, asPath, heads }) {
     } else {
       const specs = modulePaths(n, sep).flatMap((x) => expand(x, sep)).map(squash);
       out.imports.push(...specs);
+      const global = heads && globalOf(n, specs);
+      if (global) out.globals.push(global);
       // `pub use a::B` passes B on to whoever imports this module
       if (isPublic(n)) {
         const wildcard = WILDCARD.test(n.childForFieldName('argument')?.type ?? '');

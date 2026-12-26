@@ -64,6 +64,8 @@ function injectionMatches(query, root) {
  *   absent from facts read for the graph where it does not read them
  * @property {string[]} [typeRefs] of the refs, those where a type can stand, unique; only for a
  *   language whose namespace imports are narrowed to types (syntax.mjs SyntaxFacts)
+ * @property {Array<{spec: string, as?: string}>} [globals] imports that hold for the whole project, and
+ * @property {string[]} [attributes] attributes written without their suffix (syntax.mjs SyntaxFacts)
  * @property {Record<string, string>} binds local name → the import specifier that brings it in
  * @property {Array<{name: string, from?: string, orig?: string}>} exports names the file makes public;
  *   a re-export carries the specifier it passes on (syntax.mjs SyntaxFacts). Empty when regex read it
@@ -147,6 +149,8 @@ export async function extractFacts(sources, { grammars = null, forGraph = false 
       defs,
       ...((!forGraph || readsRefs({ path, extractor, defs })) && { refs: unique(read.refs) }),
       ...(read.typeRefs && { typeRefs: unique(read.typeRefs) }),
+      ...(read.globals?.length && { globals: read.globals }),
+      ...(read.attributes?.length && { attributes: unique(read.attributes) }),
       binds: Object.fromEntries(read.binds),
       exports: read.exports,
       ...(read.points?.length && { points: read.points }),
