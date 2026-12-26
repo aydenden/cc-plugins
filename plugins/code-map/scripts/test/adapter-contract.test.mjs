@@ -17,10 +17,12 @@ const mapRules = (rules, see) => rules && Object.fromEntries(Object.entries(rule
 /** Each adapter, given a lone statechart whose rules read its snapshot. */
 const ADAPTERS = {
   machine: (xstate, def) => fromMachine(xstate, def),
-  channels: (xstate, { machine, implementations, events, invariants, premises, ...rest }) => fromChannels(xstate, {
+  channels: (xstate, { machine, implementations, events, invariants, alwaysReachable, premises, ...rest }) => fromChannels(xstate, {
     ...rest,
     machines: { m: { machine, implementations, events, outside: [...new Set(Object.values(machine.states ?? {}).flatMap((st) => Object.keys(st.on ?? {})))] } },
     invariants: mapRules(invariants, (s) => s.m),
+    // a goal written in the wrong shape is handed over as it is, for the adapter to refuse
+    alwaysReachable: typeof alwaysReachable === 'function' ? alwaysReachable : mapRules(alwaysReachable, (s) => s.m),
     premises: mapRules(premises, (s) => s.m),
   }),
 };
@@ -49,6 +51,21 @@ const late = {
   machine: { initial: 'waiting', states: { waiting: { after: { 30000: 'gaveUp' }, on: { REPLY: 'shown' } }, gaveUp: { type: 'final' }, shown: { type: 'final' } } },
   invariants: { NeverGivesUp: (s) => !s.matches('gaveUp') },
 };
+
+// gives up for good after one retry
+const retrying = ({ assign }) => ({
+  machine: {
+    initial: 'running',
+    context: { tries: 0 },
+    states: {
+      running: { on: { OK: 'done', FAIL: 'failed' } },
+      failed: { on: { RETRY: { guard: ({ context }) => context.tries < 1, target: 'running', actions: assign({ tries: ({ context }) => context.tries + 1 }) } } },
+      done: { type: 'final' },
+    },
+  },
+  checkDeadlock: false,
+  alwaysReachable: { CanFinish: (s) => s.context.tries >= 0 && s.matches('done') },
+});
 
 for (const [name, adapt] of Object.entries(ADAPTERS)) {
   test(`[${name}] a counterexample that needs a timer to fire says so, since real timing may rule that order out`, needsInstall, async () => {
@@ -90,5 +107,16 @@ for (const [name, adapt] of Object.entries(ADAPTERS)) {
     const xstate = await loadXstate(installed);
     const model = adapt(xstate, idle);
     assert.match(report(model, explore(model)), /Never: holds — vacuously/);
+  });
+
+  test(`[${name}] a goal rule reads the snapshot, and its path shows the context it read`, needsInstall, async () => {
+    const xstate = await loadXstate(installed);
+    const model = adapt(xstate, retrying(xstate));
+    assert.match(report(model, explore(model)), /CanFinish: BREAKS in 3 step\(s\)\n(?: {2}\d\..*\n)* {2}3\. .*FAIL → .*failed \{(?:m\.)?tries: 1\}\n {2}stuck: every transition out of it is blocked by a guard/);
+  });
+
+  test(`[${name}] 🚨 a goal given as a bare function is refused, not read as no rules`, needsInstall, async () => {
+    const xstate = await loadXstate(installed);
+    assert.throws(() => adapt(xstate, { ...retrying(xstate), alwaysReachable: (s) => s.matches('done') }), /alwaysReachable must be an object/);
   });
 }

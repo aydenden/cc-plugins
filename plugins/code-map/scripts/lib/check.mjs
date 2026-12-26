@@ -12,6 +12,7 @@
  *     actions: {name: (s) => State|State[]|null}   steps whose names are known up front,
  *     steps?: (s) => Array<{action, state}>          steps named from the state (a message in flight),
  *     invariants?: {name: (s) => boolean}, premises?: {rule: (s) => boolean},
+ *     alwaysReachable?: {name: (s) => boolean}         a goal some path must still lead to, from every state,
  *     moves?: (s) => Array<{action, enabled, waits?}>  every way out the state defines, to tell why it is stuck,
  *     send?: (s, event) => State|null                  a recorded event with its own payload, for replay,
  *     timer?: (action) => string|null                  the wait a step stands for, when it is a timer firing,
@@ -42,6 +43,23 @@ export function stateLabel(model, s) {
 }
 
 /**
+ * The goal rules a model declares. A shape that would be skipped, or a name whose verdict another
+ * rule already holds, is refused: either would read as a pass.
+ * @param {{alwaysReachable?: Record<string, (s: object) => boolean>, invariants?: object}} def
+ * @returns {Record<string, (s: object) => boolean>}
+ */
+export function goalRules(def) {
+  const goals = def.alwaysReachable ?? {};
+  if (typeof goals !== 'object' || Array.isArray(goals)) throw new RangeError('alwaysReachable must be an object of named goals: { CanFinish: (s) => … }');
+  for (const [rule, goal] of Object.entries(goals)) {
+    if (typeof goal !== 'function') throw new RangeError(`alwaysReachable.${rule} must be a function of the state`);
+    if (rule === 'NoDeadlock') throw new RangeError('NoDeadlock is the deadlock check\'s name; call the alwaysReachable goal something else');
+    if (Object.hasOwn(def.invariants ?? {}, rule)) throw new RangeError(`${rule} is in both alwaysReachable and invariants; each rule needs its own name`);
+  }
+  return goals;
+}
+
+/**
  * Explore every reachable state.
  *
  * Every state that breaks a rule is counted; the first one found under each state label is kept as
@@ -51,11 +69,13 @@ export function stateLabel(model, s) {
  * @returns {{nodes: Array<{state: object, depth: number}>, edges: Array<{from: number, to: number, action: string}>,
  *           starts: number[], parent: Array<{from: number, action: string}|null>, broken: Map<string, number>,
  *           counterexamples: Map<string, {examples: Array<{id: number, label: string}>, total: number}>,
- *           deadlocks: number[], limitReached: boolean}}
+ *           trapped: Map<string, {ids: Set<number>, goalSeen: boolean}>, deadlocks: number[], limitReached: boolean}}
+ *   `trapped` holds, for each goal rule, the states no path leads from to the goal
  */
 export function explore(model, { maxStates = model.maxStates ?? DEFAULT_MAX_STATES, perRule = DEFAULT_PER_RULE } = {}) {
   if (!model || typeof model.actions !== 'object') throw new Error('model.actions must be an object of functions');
   const invariants = Object.entries(model.invariants ?? {});
+  const goalsByRule = Object.entries(goalRules(model));
   const premises = Object.entries(model.premises ?? {});
   const vacuity = new Map(premises.map(([rule]) => [rule, { premiseSeen: false }]));
   const index = new Map();
@@ -65,6 +85,7 @@ export function explore(model, { maxStates = model.maxStates ?? DEFAULT_MAX_STAT
   const broken = new Map();
   const counterexamples = new Map();
   const deadlocks = [];
+  const cut = [];
   const queue = [];
   let head = 0;
   let limitReached = false;
@@ -110,21 +131,41 @@ export function explore(model, { maxStates = model.maxStates ?? DEFAULT_MAX_STAT
       for (const next of asList(step(s))) {
         moved = true;
         const to = visit(next, from, action);
-        if (to != null) edges.push({ from, to, action });
+        if (to == null) cut.push(from); else edges.push({ from, to, action });
       }
     }
     for (const { action, state: next } of model.steps?.(s) ?? []) {
       moved = true;
       const to = visit(next, from, action);
-      if (to != null) edges.push({ from, to, action });
+      if (to == null) cut.push(from); else edges.push({ from, to, action });
     }
     if (!moved && !model.terminal?.(s)) deadlocks.push(from);
   }
   // BFS takes states in depth order, so deadlocks are already shallowest first
   if (model.checkDeadlock !== false && !Object.hasOwn(model.invariants ?? {}, 'NoDeadlock')) for (const id of deadlocks) record('NoDeadlock', id);
+  const trapped = new Map();
+  // a step dropped at the limit may have led to the goal, so states that can get to one are left undecided
+  const undecided = walk(cut, edges, 'to', 'from');
+  for (const [rule, goal] of goalsByRule) {
+    const goals = nodes.flatMap((n, id) => (goal(n.state) ? [id] : []));
+    const canReach = walk(goals, edges, 'to', 'from');
+    const ids = new Set(nodes.flatMap((_, id) => (canReach.has(id) || undecided.has(id) ? [] : [id])));
+    trapped.set(rule, { ids, goalSeen: goals.length > 0 });
+    for (const id of ids) record(rule, id);
+  }
   for (const ce of counterexamples.values()) delete ce.seen;
   const deadlockKinds = new Map(deadlocks.map((id) => [id, deadlockKind(model, nodes[id].state)]));
-  return { nodes, edges, starts, parent, broken, counterexamples, deadlocks, deadlockKinds, vacuity, limitReached };
+  return { nodes, edges, starts, parent, broken, counterexamples, deadlocks, deadlockKinds, vacuity, trapped, limitReached };
+}
+
+/** Every node id met from `seeds` along the edges, forwards ('from', 'to') or backwards ('to', 'from'). */
+function walk(seeds, edges, near, far) {
+  const next = new Map();
+  for (const e of edges) (next.get(e[near]) ?? next.set(e[near], []).get(e[near])).push(e[far]);
+  const seen = new Set(seeds);
+  // a Set visits what is added while it is being iterated
+  for (const id of seen) for (const to of next.get(id) ?? []) seen.add(to);
+  return seen;
 }
 
 /**
@@ -297,7 +338,7 @@ export function chartOf(model, result) {
     // a rule breaks at every model state that fails it, not only the first one found
     const holds = model.invariants?.[rule];
     for (const mid of keep) {
-      const fails = rule === 'NoDeadlock' ? deadlocked.has(mid) : holds && !holds(result.nodes[mid].state);
+      const fails = rule === 'NoDeadlock' ? deadlocked.has(mid) : result.trapped.has(rule) ? result.trapped.get(rule).ids.has(mid) : holds && !holds(result.nodes[mid].state);
       if (fails || mid === id) (brokenAt.get(mid) ?? brokenAt.set(mid, new Set()).get(mid)).add(rule);
     }
   }
@@ -331,13 +372,15 @@ export function chartOf(model, result) {
  */
 export function report(model, result) {
   const lines = [`Explored ${result.nodes.length} state(s)${result.limitReached ? ` — stopped at the limit; rules below hold only for the states explored` : ''}.`];
-  const rules = [...Object.keys(model.invariants ?? {}), ...(result.broken.has('NoDeadlock') ? ['NoDeadlock'] : [])];
+  const rules = [...Object.keys(model.invariants ?? {}), ...Object.keys(model.alwaysReachable ?? {}), ...(result.broken.has('NoDeadlock') ? ['NoDeadlock'] : [])];
   for (const rule of rules) {
     const id = result.broken.get(rule);
+    const trap = result.trapped.get(rule);
+    const noGoal = trap && !trap.goalSeen ? ['  goal: no state explored meets it — check the goal before the model'] : [];
     if (id === undefined) {
       const verdict = result.limitReached ? `not broken in the ${result.nodes.length} state(s) explored — not proven` : 'holds';
       const vacuous = result.vacuity?.get(rule)?.premiseSeen === false ? ' — vacuously: its premise never held in any state explored' : '';
-      lines.push(`- ${rule}: ${verdict}${vacuous}`);
+      lines.push(`- ${rule}: ${verdict}${vacuous}`, ...noGoal);
       continue;
     }
     const ce = result.counterexamples?.get(rule);
@@ -349,8 +392,10 @@ export function report(model, result) {
     // a timer may fire at any point of the search; the system's real timing may never allow that order
     const timers = [...new Set(steps.map((st) => (st.action == null ? null : model.timer?.(st.action))).filter(Boolean))];
     if (timers.length) lines.push(`  timer: this path needs ${timers.join(', ')} to fire — if real timing rules that order out, write the timing as a guard`);
-    const stuck = (sid) => (rule === 'NoDeadlock' && result.deadlockKinds?.has(sid) ? stuckText(model, result.deadlockKinds.get(sid)) : null);
+    const stuck = (sid) => ((rule === 'NoDeadlock' || trap) && result.deadlockKinds?.has(sid) ? stuckText(model, result.deadlockKinds.get(sid)) : null);
     if (stuck(id)) lines.push(`  stuck: ${stuck(id)}`);
+    else if (trap) lines.push(`  trapped: ${walk([id], result.edges, 'from', 'to').size} state(s) can still be reached from here, and none meets the goal`);
+    lines.push(...noGoal);
     for (const e of ce?.examples ?? []) {
       if (e.id !== id) lines.push(`  also: ${e.label} in ${result.nodes[e.id].depth} step(s)${stuck(e.id) ? ` — ${stuck(e.id)}` : ''}`);
     }
@@ -368,7 +413,7 @@ export function report(model, result) {
  * @returns {{total: number, mismatches: string[]}} one sentence per verdict that differs
  */
 export function compareExpect(model, result, expected) {
-  const rules = new Set([...Object.keys(model.invariants ?? {}), ...(model.checkDeadlock === false ? [] : ['NoDeadlock'])]);
+  const rules = new Set([...Object.keys(model.invariants ?? {}), ...Object.keys(model.alwaysReachable ?? {}), ...(model.checkDeadlock === false ? [] : ['NoDeadlock'])]);
   const mismatches = [];
   for (const [rule, want] of Object.entries(expected)) {
     if (!rules.has(rule)) { mismatches.push(`${rule} is not a rule of this model`); continue; }
@@ -389,7 +434,7 @@ export function compareExpect(model, result, expected) {
 function shownReads(model, rules, s) {
   const read = {};
   for (const rule of rules) {
-    const holds = model.invariants?.[rule];
+    const holds = model.invariants?.[rule] ?? model.alwaysReachable?.[rule];
     if (!holds) continue;
     if (model.view?.reads) Object.assign(read, model.view.reads(rule, s));
     else if (s && typeof s === 'object') {
@@ -425,5 +470,6 @@ export function replayReport(model, result, length) {
     const b = result.broken.find((x) => x.rule === rule);
     lines.push(b ? `- ${rule}: BREAKS at step ${b.at}` : `- ${rule}: holds along the trace`);
   }
+  for (const rule of Object.keys(model.alwaysReachable ?? {})) lines.push(`- ${rule}: not judged — one trace cannot show whether a way to the goal remains`);
   return lines.join('\n');
 }

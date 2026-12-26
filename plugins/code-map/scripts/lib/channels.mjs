@@ -8,7 +8,7 @@
  * Stateright `Network` design. xstate still decides what one event does to one machine.
  */
 
-import { canonical } from './check.mjs';
+import { canonical, goalRules } from './check.mjs';
 import { eventLabel, isTimer, machineOf, needXstate, valueLabel, watchContext } from './machine.mjs';
 
 const NET = 'net';
@@ -24,7 +24,7 @@ const ORDERINGS = ['ordered', 'unordered'];
  * @param {object|null} xstate from loadXstate
  * @param {object|((helpers: object) => object)} spec the model file's default export:
  *   `{machines: {name: {machine, implementations?, events?, outside?: string[]}}, ordering?, lossy?,
- *     invariants?, premises?, view?, maxStates?, checkDeadlock?}`. A rule gets `{<name>: snapshot, net}`.
+ *     invariants?, alwaysReachable?, premises?, view?, maxStates?, checkDeadlock?}`. A rule gets `{<name>: snapshot, net}`.
  * @returns {object} a model for check.mjs explore()
  */
 export function fromChannels(xstate, spec) {
@@ -95,7 +95,7 @@ export function fromChannels(xstate, spec) {
   };
   const onSeen = (fns) => Object.fromEntries(Object.entries(fns ?? {}).map(([rule, fn]) => [rule, (s) => fn(seen(s))]));
   const reads = (rule, s) => {
-    const holds = def.invariants?.[rule];
+    const holds = def.invariants?.[rule] ?? def.alwaysReachable?.[rule];
     if (!holds) return {};
     const read = {};
     const all = seen(s);
@@ -128,6 +128,7 @@ export function fromChannels(xstate, spec) {
       return e && isTimer(e.type) ? eventLabel(e.type) : null;
     },
     invariants: onSeen(def.invariants),
+    alwaysReachable: onSeen(goalRules(def)),
     premises: onSeen(def.premises),
     view: {
       title: view.title,

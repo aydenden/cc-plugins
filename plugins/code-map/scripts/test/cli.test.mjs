@@ -382,6 +382,35 @@ test('the search model of machines in states-model.md breaks the way the text sh
   assert.match(fixed.stderr, /ShowsLatest: holds\n/);
 });
 
+test('the job model in states-model.md is trapped the way the text shows, and the way out the text names frees it', (t) => {
+  const doc = fs.readFileSync(new URL('../../skills/code-map/references/states-model.md', import.meta.url), 'utf8');
+  const section = doc.slice(doc.indexOf('## 목표로 갈 길이 남아 있는가'));
+  const code = /```js\n([\s\S]*?)```/.exec(section)[1];
+  const shown = /```text\n([\s\S]*?)```/.exec(section)[1];
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  writeTree(tmp, {
+    'job.model.mjs': code,
+    'fixed.model.mjs': code.replace('retrying: { on: { ', "retrying: { on: { GIVE_UP: 'idle', "),
+    'bare.model.mjs': code.replace('{ CanFinish: (s) => s.matches({ job: \'done\' }) }', "(s) => s.matches({ job: 'done' })"),
+  });
+  const run = (name) => cm(['check', path.join(tmp, name), '--out', path.join(tmp, 'out'), '--repo', tmp], path.join(tmp, 'cache'));
+  const r = run('job.model.mjs');
+  assert.equal(r.status, 1, r.stderr);
+  assert.ok(r.stderr.includes(shown), `report:\n${r.stderr}\ndoc shows:\n${shown}`);
+  assert.doesNotMatch(r.stderr, /NoDeadlock/);
+  assert.ok(fs.existsSync(path.join(tmp, 'out', 'sequence-CanFinish.mmd')));
+
+  const fixed = run('fixed.model.mjs');
+  assert.equal(fixed.status, 0, fixed.stderr);
+  assert.match(fixed.stderr, /CanFinish: holds\n/);
+
+  // a goal that is not named is an input error, not a model with no rules
+  const bare = run('bare.model.mjs');
+  assert.equal(bare.status, 2, bare.stderr);
+  assert.match(bare.stderr, /alwaysReachable must be an object/);
+});
+
 test('🚨 check rejects a model without a machine and names the shape it wants', (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));

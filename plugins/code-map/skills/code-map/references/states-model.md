@@ -25,6 +25,7 @@ export default ({ assign }) => ({
   implementations: { guards: { canRetry: ({ context }) => context.charges < 2 } },  // 선택, createMachine 둘째 인자
   events: { PAY: [{}] },                           // 선택 — 데이터를 싣는 이벤트의 후보 값들
   invariants: { ChargedOnce: (s) => s.context.charges <= 1 },   // 독자가 동의한 규칙 — 이름은 그대로 보고에 나온다
+  alwaysReachable: { CanStop: (s) => s.status === 'done' },     // 선택 — 어느 상태에서든 이 상태로 갈 길이 남아 있는가
   premises: { ChargedOnce: (s) => s.context.charges > 0 },      // 선택 — 규칙이 말하는 일이 실제로 일어나는가(공허한 통과 검사)
   maxStates: 50000,                                // 선택, 기본 50,000
   view: {                                          // 선택 — 그림을 독자의 말로
@@ -54,6 +55,56 @@ export default ({ assign }) => ({
 - 교착은 이유와 함께 나온다(`stuck:` 줄). **전이가 정의돼 있지 않음**(`no transition is defined out of this state`)은 모델에서 빠뜨린 전이를 의심하고, **모든 전이가 가드에 막힘**(`every transition out of it is blocked by a guard`)은 가드 조건의 조합을 의심한다. XState 의 `getNextTransitions`(가드를 평가하지 않음)와 `snapshot.can`(가드를 평가함)으로 가른다. `machines` 모델에서 **메시지를 기다리는데 전송 중인 것이 없음**(`every way out waits for a message, and none is in flight`)은 잃은 메시지나 보내지 않은 응답을 의심한다.
 - 규칙에 전제가 있으면("요청이 오면 응답이 맞다") `premises: { 규칙이름: (s) => 전제 }` 를 적는다. 탐색한 어느 상태에서도 전제가 참이 아니면 그 규칙의 통과는 `holds — vacuously: its premise never held in any state explored` 로 나온다.
 
+## 목표로 갈 길이 남아 있는가 (`alwaysReachable`)
+
+`NoDeadlock` 은 나갈 길이 하나도 없는 상태만 잡는다. 병렬 영역이나 다른 머신이 계속 움직이면, 정작 할 일이 멈춰 버려도 통과한다. 이럴 때 `alwaysReachable: { 규칙이름: (s) => 목표 }` 를 적는다. 닿을 수 있는 모든 상태에서 목표가 참인 상태로 가는 길이 남아 있어야 성립한다. 지금 목표가 참인 상태는 그대로 성립한다.
+
+```js
+// job.model.mjs — 재시도를 다 쓴 작업은 멈추지만 옆의 시계는 계속 간다
+export default ({ assign }) => ({
+  machine: {
+    type: 'parallel',
+    context: { tries: 0 },
+    states: {
+      job: {
+        initial: 'idle',
+        states: {
+          idle: { on: { START: 'running' } },
+          running: { on: { OK: 'done', FAIL: 'retrying' } },
+          retrying: { on: { RETRY: { guard: ({ context }) => context.tries < 2, target: 'running', actions: assign({ tries: ({ context }) => context.tries + 1 }) } } },
+          done: {},
+        },
+      },
+      clock: { initial: 'fresh', states: { fresh: { on: { TICK: 'old' } }, old: { on: { TICK: 'fresh' } } } },
+    },
+  },
+  alwaysReachable: { CanFinish: (s) => s.matches({ job: 'done' }) },
+});
+```
+
+```text
+- CanFinish: BREAKS in 6 step(s)
+  0. start → job.idle / clock.fresh
+  1. START → job.running / clock.fresh
+  2. FAIL → job.retrying / clock.fresh
+  3. RETRY → job.running / clock.fresh
+  4. FAIL → job.retrying / clock.fresh
+  5. RETRY → job.running / clock.fresh
+  6. FAIL → job.retrying / clock.fresh
+  trapped: 2 state(s) can still be reached from here, and none meets the goal
+  also: job.retrying / clock.old in 7 step(s)
+  2 breaking state(s) in all
+```
+
+`retrying` 에 `GIVE_UP: 'idle'` 을 더하면 성립한다.
+
+- 목표도 규칙처럼 독자에게 받는다. 검사기는 기본 목표를 두지 않는다. 이름은 invariants 와 겹치지 않게 짓고 `NoDeadlock` 은 쓰지 않는다.
+- `trapped:` 줄의 수는 첫 갇힌 상태에서 더 갈 수 있는 상태의 수다(자기 포함). 그 상태가 교착이면 이 줄 대신 `stuck:` 이유가 나온다.
+- `goal: no state explored meets it` 이 나오면 목표 식부터 확인한다. 상태 이름을 잘못 적었을 때 흔히 나온다.
+- 상한에서 멈추면 탐색하지 못한 쪽에 길이 있을 수 있는 상태는 판정하지 않는다. 그 뒤를 전부 탐색하고도 목표가 없던 상태만 BREAKS 로 나오고, 그런 상태가 없으면 `not proven` 이다.
+- 할 일을 마치고 쉬는 상태까지 교착으로 잡히는 모델이면 `checkDeadlock: false` 로 끄고, 돌아와야 할 상태를 목표로 적는다.
+- 재생(`--replay`)에서는 `not judged` 로 나온다. 경로 하나만 보고는 다른 길이 남았는지 알 수 없다.
+
 ## 모델이 증거가 되려면
 
 검사기는 모델이 말하는 것만 검사한다. 아래를 어기면 "holds" 도 "BREAKS" 도 코드에 대해 아무것도 말하지 않는다.
@@ -64,7 +115,7 @@ export default ({ assign }) => ({
 - **공허한 통과를 의심한다.** "요청이 오면 응답이 맞다"는 요청이 한 번도 오지 않는 모델에서도 성립한다. 규칙에 전제가 있으면 `premises` 에 적어 그 전제가 참인 상태에 실제로 닿는지 검사기가 보게 한다. `vacuously` 가 나오면 규칙이 아니라 모델이 그 일을 일으키지 못하는 것이다.
 - **원자 액션을 쪼갠다.** 코드에서 여러 단계(읽기 → 계산 → 쓰기, 받기 → 적용 → 정리)인 일을 이벤트 하나로 두면 그 사이에 끼어드는 경쟁이 모델에서 사라진다. 다른 쪽이 끼어들 수 있는 지점마다 이벤트를 나눈다.
 - **불법적 전역 지식을 쓰지 않는다.** 한 구성요소의 가드·액션이 다른 구성요소의 상태를 직접 읽으면, 실제로는 메시지로만 알 수 있는 것을 원자적으로 아는 모델이 된다. 구성요소마다 "실제로 무엇을 볼 수 있나"를 한 번 훑고, 볼 수 없는 것은 메시지(context 의 전송 중 값)로 옮긴다.
-- **진행 성질에는 공정성이 필요하다.** 이 검사기는 불변식과 교착만 본다. "결국 응답한다" 같은 성질은 아무것도 안 하는 동작이 반례가 되므로 공정성 가정이 있는 도구(TLA+ 의 WF/SF, FizzBee)로 넘긴다.
+- **진행 성질에는 공정성이 필요하다.** 이 검사기는 불변식과 교착, 목표로 **갈 수 있는지**(`alwaysReachable`)만 본다. 길이 남아 있어도 그 길로 **반드시 간다**는 뜻은 아니다. "결국 응답한다" 같은 성질은 아무것도 안 하는 동작이 반례가 되므로 공정성 가정이 있는 도구(TLA+ 의 WF/SF, FizzBee)로 넘긴다.
 
 ## 시간
 
@@ -230,6 +281,7 @@ Explored 7 state(s).
   also: Paid in 3 step(s)
   also: Gave up in 3 step(s)
   3 breaking state(s) in all
+- CanStop: holds
 ```
 
 결과 파일이 어디에 무엇으로 남는지와 종료코드는 `check --help` 가 정한다. 다음 작업이 다시 돌려 볼 근거로 남길 때는 `--out DIR` 로 폴더를 정한다. `report.txt` 첫 줄과 그림의 선언 다음 줄에는 출처 머리줄(`code-map@<판> check <인자> | HEAD <커밋>(dirty) | graph none | at <시각>`)이 붙는다. xstate 가 없다며 멈추면 플러그인을 다시 설치하거나 업데이트한다.

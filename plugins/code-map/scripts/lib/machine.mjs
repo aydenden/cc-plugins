@@ -12,6 +12,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { goalRules } from './check.mjs';
+
 const PLUGIN_NODE_MODULES = fileURLToPath(new URL('../../node_modules', import.meta.url));
 
 /**
@@ -133,10 +135,11 @@ export function fromMachine(xstate, spec) {
   }
   const onSnapshot = (fns) => Object.fromEntries(Object.entries(fns ?? {}).map(([rule, fn]) => [rule, (s) => fn(snapshotOf(s))]));
   const invariants = onSnapshot(def.invariants);
+  const alwaysReachable = onSnapshot(goalRules(def));
   const premises = onSnapshot(def.premises);
   // a rule reads the snapshot, so the keys it read are found on the snapshot's context, not on the plain state
   const reads = (rule, s) => {
-    const holds = def.invariants?.[rule];
+    const holds = def.invariants?.[rule] ?? def.alwaysReachable?.[rule];
     if (!holds) return {};
     const snap = snapshotOf(s);
     const read = {};
@@ -166,6 +169,7 @@ export function fromMachine(xstate, spec) {
     moves: one.moves,
     timer: (action) => (isTimer(action) ? eventLabel(action) : null),
     invariants,
+    alwaysReachable,
     premises,
     view: {
       title: view.title,
