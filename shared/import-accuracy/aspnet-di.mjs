@@ -4,18 +4,14 @@
  * gets there, and the classes registered for every injection point. The truth comes from
  * csharp-oracle.mjs.
  *
- *   node shared/import-accuracy/aspnet-di.mjs [--repo NAME] [--details FILE]
+ *   node shared/import-accuracy/aspnet-di.mjs [--repo NAME] [--details FILE] [--check | --update] [--no-fetch]
  */
 import { aspnetInjections, csharpEdges, csharpIndex, readCSharp, readProjects, startupCalls } from './csharp-oracle.mjs';
 import { runDiMeasure } from './di-measure.mjs';
 
 const isTest = (f) => /(^|\/)[^/]*tests?[^/]*\//i.test(f);
 
-await runDiMeasure({
-  CleanArchitecture: { url: 'https://github.com/ardalis/CleanArchitecture.git', commit: '871e44bb1733ccd087d1ae4d825d1894ab326b09' },
-  eShop: { url: 'https://github.com/dotnet/eShop.git', commit: 'f75cb1d7f56b6a65dbe0eb578a3e8317a542d6bd' },
-  jellyfin: { url: 'https://github.com/jellyfin/jellyfin.git', commit: 'ffe846719ecd80449edb51ad0aaf67dbea139534' },
-}, {
+await runDiMeasure('aspnet', {
   grammar: 'c_sharp', reads: (f) => f.endsWith('.cs'), isTest, read: readCSharp,
   answer: (read, files, text) => {
     const index = csharpIndex(read, readProjects(files, text));

@@ -131,6 +131,23 @@ Nest 는 자기 모듈, import 한 모듈이 내보낸 것, 전역 모듈 순서
 
 등록되지 않은 클래스가 잘못 섞인 경우는 없었다.
 
+## 고치기 전 DI 채점
+
+설계 문서 `docs/plans/2026-12-26-code-map-di-design.md` 의 7절대로 센다. 주입받는 파일과 구현 파일의 쌍을 한 번씩만 세고, 구현이 요청한 타입과 같은 파일에 있으면 뺀다. 재현율은 import 엣지나 `di` 링크로 **바로** 이어진 쌍의 비율이다. 0.10.4 에는 `di` 링크가 없어 정밀도는 아직 없다.
+
+| 저장소 | 쌍 | 재현율 |
+|---|---|---|
+| nestjs-boilerplate | 12 | 0 |
+| domain-driven-hexagon | 3 | 0 |
+| typescript-clean-architecture | 47 | 8.51 |
+| docmost | 6 | 0 |
+| teable | 116 | 0.86 |
+| amplication | 1 | 0 |
+
+typescript-clean-architecture 의 8.51 은 등록하는 모듈 파일과 구현의 쌍이다. 실제로 쓰는 쪽은 하나도 이어지지 않는다.
+
+teable 을 뺀 다섯 곳의 import 엣지는 `di-baseline.json` 에 들어 있고 `node --test` 가 지킨다.
+
 ## 정답을 내는 방법
 
 `nest-oracle.mjs` 가 TypeScript 타입 검사기에 이름의 뜻을 묻고, 모듈 데코레이터를 컨테이너가 훑는 순서로 읽는다. 토큰은 글자가 아니라 선언으로 비교한다. 그래서 `'str'` 과 그 값을 담은 상수, enum 멤버, 클래스의 정적 속성을 같은 방법으로 맞춘다. import 의 정답은 기존 `oracle.mjs` 의 해석기를 그대로 쓴다. `shared/test/nest-oracle.test.mjs` 가 판정을 고정한다. **빌드도 설치도 필요 없고 새 도구도 들이지 않았다.**

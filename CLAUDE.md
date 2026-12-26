@@ -54,10 +54,11 @@ Go 저장소의 정답은 `go list` 로 내므로 `go` 도 PATH 에 있어야 �
 ```bash
 (cd shared/import-accuracy && npm ci --ignore-scripts)
 node shared/import-accuracy/import-accuracy.mjs   # ~/.cache/code-map-accuracy 에 약 300MB
+node shared/import-accuracy/nest-di.mjs           # 같은 곳에 약 220MB 를 더한다
 ```
 
 추출 결과가 달라지면 이 테스트가 파일 이름을 대며 실패한다. 의도한 변화면 `--update` 로 `baseline.json` 을
-다시 쓰고, 새 항목마다 받아들이는 이유를 적는다.
+다시 쓰고, 새 항목마다 받아들이는 이유를 적는다. DI 프레임워크 저장소의 기준은 `di-baseline.json` 이다.
 
 ```bash
 node --test "plugins/**/*.test.mjs" "shared/**/*.test.mjs"

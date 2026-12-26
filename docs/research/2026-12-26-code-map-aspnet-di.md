@@ -103,6 +103,16 @@ node shared/import-accuracy/aspnet-di.mjs --details /tmp/aspnet.json   # 저장�
 
 `builder.Services.AddOrdering()` 은 타입 이름을 적지 않아 등록하는 파일이 그래프에서 떨어진다. 저장소가 직접 만든 등록용 확장 메서드로 이어지는 파일 쌍은 65개이고, 63개가 타입 이름으로는 이어지지 않는다.
 
+## 고치기 전 DI 채점
+
+설계 문서 `docs/plans/2026-12-26-code-map-di-design.md` 의 7절대로 센다. 주입받는 파일과 구현 파일의 쌍을 한 번씩만 세고, 구현이 요청한 타입과 같은 파일에 있으면 뺀다. 재현율은 import 엣지나 `di` 링크로 **바로** 이어진 쌍의 비율이다. 0.10.4 에는 `di` 링크가 없어 정밀도는 아직 없다.
+
+| 저장소 | 쌍 | 재현율 |
+|---|---|---|
+| CleanArchitecture | 14 | 0 |
+| eShop | 108 | 6.48 |
+| jellyfin | 1,065 | 1.78 |
+
 ## 정답을 내는 방법
 
 이 컴퓨터에는 `dotnet` 이 없고 저장소는 빌드하지 않는다. `csharp-oracle.mjs` 가 C# 언어 규격의 순서로 타입 이름을 찾는다. 안쪽 네임스페이스에서 바깥으로 나가며 각 단계의 using 을 보고, 마지막에 프로젝트의 global using 을 본다. 타입 매개변수 개수로 타입을 구별하고 `.csproj` 의 프로젝트 참조 밖은 보지 않는다. `shared/test/csharp-oracle.test.mjs` 가 이 순서와 등록 판정을 고정한다.

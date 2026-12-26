@@ -1,0 +1,27 @@
+{
+  "nestjs-boilerplate": {
+    "edges": 446,
+    "unscored": 0,
+    "known": {}
+  },
+  "domain-driven-hexagon": {
+    "edges": 210,
+    "unscored": 0,
+    "known": {}
+  },
+  "typescript-clean-architecture": {
+    "edges": 1049,
+    "unscored": 0,
+    "known": {}
+  },
+  "docmost": {
+    "edges": 8047,
+    "unscored": 202,
+    "known": {}
+  },
+  "amplication": {
+    "edges": 10030,
+    "unscored": 0,
+    "known": {}
+  }
+}

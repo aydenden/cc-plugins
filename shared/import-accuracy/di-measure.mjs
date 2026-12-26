@@ -1,7 +1,10 @@
 /**
  * The comparison spring-di.mjs, aspnet-di.mjs and nest-di.mjs share: code-map's graph of a pinned repo
- * against an oracle's type references and injection points. Clones go to ~/.cache/code-map-accuracy
- * (IMPORT_ACCURACY_CACHE overrides) and are only read.
+ * against an oracle's type references and injection points. The repos are those of di-corpus.json; the
+ * ones with a `guard` are held to di-baseline.json — `import` for their edges alone, `all` for the
+ * injected classes too. Clones go to ~/.cache/code-map-accuracy (IMPORT_ACCURACY_CACHE overrides) and
+ * are only read.
+ * Exit codes: 0 done, or same as the baseline · 1 different from the baseline · 2 usage or setup error.
  */
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -9,17 +12,26 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
+import { diRecordOf, scoreDi } from './di-score.mjs';
+import { baselineFor, differences, withReasons } from './score.mjs';
+
 const LIB = new URL('../../plugins/code-map/scripts/lib/', import.meta.url);
 const CACHE = process.env.IMPORT_ACCURACY_CACHE ?? path.join(os.homedir(), '.cache', 'code-map-accuracy');
+const at = (name) => new URL(name, import.meta.url);
+const json = (name) => JSON.parse(fs.readFileSync(at(name), 'utf8'));
+const setupError = (message) => { console.error(message); process.exit(2); };
 const git = (dir, ...a) => execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'inherit'] });
 const pct = (n, d) => (d ? Math.round((n / d) * 10000) / 100 : null);
 const count = (xs, key) => xs.reduce((m, x) => { m[key(x)] = (m[key(x)] ?? 0) + 1; return m; }, Object.create(null));
 
-function checkout(name, { url, commit }) {
+function checkout(name, { framework, url, commit }, fetch) {
   const dir = path.join(CACHE, name);
+  const missing = () => setupError(`the clone of ${name} at ${commit.slice(0, 12)} is not in ${CACHE}: run node shared/import-accuracy/${framework}-di.mjs`);
+  if (!fetch && !fs.existsSync(path.join(dir, '.git'))) missing();
   if (!fs.existsSync(path.join(dir, '.git'))) { fs.mkdirSync(dir, { recursive: true }); git(dir, 'init', '-q'); }
   let head = null;
   try { head = execFileSync('git', ['-C', dir, 'rev-parse', '--verify', '-q', 'HEAD'], { encoding: 'utf8' }).trim(); } catch { /* nothing fetched yet */ }
+  if (head !== commit && !fetch) missing();
   if (head !== commit) { git(dir, 'fetch', '-q', '--depth', '1', url, commit); git(dir, 'checkout', '-q', '--detach', commit); }
   return fs.realpathSync(dir);
 }
@@ -47,8 +59,8 @@ function reachIn(users) {
  *   edges: file → file → how the name gets there; unsure: edges left out of the score; points: as java-oracle.mjs springInjections
  */
 
-async function measure(name, repo, oracle, { grammars, extractFacts, buildGraph, isManifest, makeContext }) {
-  const root = checkout(name, repo);
+async function measure(name, repo, oracle, fetch, { grammars, extractFacts, buildGraph, isManifest, makeContext }) {
+  const root = checkout(name, repo, fetch);
   const files = git(root, 'ls-files', '-z').split('\0').filter((f) => f && fs.lstatSync(path.join(root, f)).isFile());
   const text = (f) => fs.readFileSync(path.join(root, f), 'utf8');
   const sources = files.filter(oracle.reads);
@@ -67,7 +79,8 @@ async function measure(name, repo, oracle, { grammars, extractFacts, buildGraph,
   const ctx = makeContext(files, Object.fromEntries(files.filter(isManifest).map((f) => [f, text(f)])));
   const empty = () => new Map(sources.map((f) => [f, new Set()]));
   const [drawn, users, trueUsers] = [empty(), empty(), empty()];
-  for (const { from, to, kind } of buildGraph(facts, ctx).edges) if (kind === 'import' && drawn.has(to)) { drawn.get(from).add(to); users.get(to).add(from); }
+  const graph = buildGraph(facts, ctx);
+  for (const { from, to, kind } of graph.edges) if (kind === 'import' && drawn.has(to)) { drawn.get(from).add(to); users.get(to).add(from); }
   for (const [from, tos] of truth) for (const to of tos.keys()) trueUsers.get(to).add(from);
 
   const refs = {};
@@ -97,7 +110,7 @@ async function measure(name, repo, oracle, { grammars, extractFacts, buildGraph,
   const covers = (p) => p.impls.every((i) => p.subtypes.includes(i));
   const same = (p) => p.subtypes.length === p.impls.length && covers(p);
   return {
-    broken, refs, missed, wrong, points, pairs, extra,
+    broken, refs, missed, wrong, points, pairs, extra, di: scoreDi(points, graph.links ?? [], drawn, oracle.isTest),
     summary: { files: sources.length, edges: wanted, precision: pct(tp, tp + wrong.length), recall: pct(tp, wanted), unscored: outside.length - wrong.length },
     injections: count(points, (p) => p.class), how: count(points, (p) => p.how),
     guess: {
@@ -110,21 +123,46 @@ async function measure(name, repo, oracle, { grammars, extractFacts, buildGraph,
   };
 }
 
+/** Compare the guarded repos with di-baseline.json, or write it. */
+function holdToBaseline(all, repos, { update, one }) {
+  const now = Object.fromEntries(Object.entries(all).filter(([n]) => repos[n].guard).map(([n, r]) => [n, diRecordOf(r, repos[n].guard)]));
+  const base = fs.existsSync(at('di-baseline.json')) ? json('di-baseline.json') : {};
+  if (update) {
+    const fresh = { ...base, ...Object.fromEntries(Object.entries(now).map(([n, r]) => [n, withReasons(r, base[n])])) };
+    fs.writeFileSync(at('di-baseline.json'), `${JSON.stringify(fresh, null, 2)}\n`);
+    return;
+  }
+  const mine = one ? baselineFor(base, one) : Object.fromEntries(Object.entries(base).filter(([n]) => Object.hasOwn(repos, n)));
+  const found = differences(now, mine);
+  for (const d of found) console.error(d);
+  if (!found.length) return;
+  console.error('fix the extraction, or accept the change with --update and write its reason in di-baseline.json');
+  process.exitCode = 1;
+}
+
 /**
- * Measure every pinned repo and print the tables; `--repo NAME` picks one, `--details FILE` writes all of it.
- * @param {Record<string, {url: string, commit: string}>} repos
+ * Measure the pinned repos of one framework and print the tables; `--repo NAME` picks one, `--details FILE`
+ * writes all of it, `--check` and `--update` compare the guarded repos with di-baseline.json or rewrite it.
+ * @param {'spring'|'aspnet'|'nest'} framework
  * @param {Oracle} oracle
  */
-export async function runDiMeasure(repos, oracle) {
-  const { values: args } = parseArgs({ options: { repo: { type: 'string' }, details: { type: 'string' } } });
-  if (args.repo && !Object.hasOwn(repos, args.repo)) { console.error(`unknown repo ${args.repo}; one of ${Object.keys(repos).join(', ')}`); process.exit(2); }
+export async function runDiMeasure(framework, oracle) {
+  let args;
+  try {
+    args = parseArgs({ options: { repo: { type: 'string' }, details: { type: 'string' }, check: { type: 'boolean' }, update: { type: 'boolean' }, 'no-fetch': { type: 'boolean' } } }).values;
+  } catch (e) { setupError(e.message); }
+  const repos = Object.fromEntries(Object.entries(json('di-corpus.json').repos).filter(([, r]) => r.framework === framework));
+  if (args.repo && !Object.hasOwn(repos, args.repo)) setupError(`unknown repo ${args.repo}; one of ${Object.keys(repos).join(', ')}`);
   const [{ extractFacts }, { openGrammars }, graph] = await Promise.all(['facts', 'grammars', 'graph'].map((m) => import(new URL(`${m}.mjs`, LIB).href)));
   const grammars = await openGrammars();
-  if (!grammars) { console.error('the parser of code-map is missing: run (cd plugins/code-map && npm ci --ignore-scripts)'); process.exit(2); }
+  if (!grammars) setupError('the parser of code-map is missing: run (cd plugins/code-map && npm ci --ignore-scripts)');
   const all = {};
-  for (const n of args.repo ? [args.repo] : Object.keys(repos)) all[n] = await measure(n, repos[n], oracle, { grammars, extractFacts, ...graph });
+  for (const n of args.repo ? [args.repo] : Object.keys(repos)) all[n] = await measure(n, repos[n], oracle, !args['no-fetch'], { grammars, extractFacts, ...graph });
+  if (args.details) fs.writeFileSync(args.details, JSON.stringify(all, null, 1));
+  if (args.check || args.update) { holdToBaseline(all, repos, { update: args.update, one: args.repo }); return; }
   for (const [title, pick] of [
     ['type references, file to file', (r) => r.summary],
+    ['injected classes joined to their consumers, by an edge or a di link', (r) => r.di.summary],
     ['injection points by what fills them', (r) => r.injections],
     ['injection points by form', (r) => r.how],
     ['classes under the type by implements alone, against the beans behind it', (r) => r.guess],
@@ -136,5 +174,4 @@ export async function runDiMeasure(repos, oracle) {
     if (r.extra) { console.log(`${n}: more`); console.table(r.extra); }
     if (r.broken.length) console.log(`parse errors in ${r.broken.length}: ${r.broken.slice(0, 5).join(', ')}`);
   }
-  if (args.details) fs.writeFileSync(args.details, JSON.stringify(all, null, 1));
 }

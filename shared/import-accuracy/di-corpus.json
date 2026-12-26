@@ -1,0 +1,16 @@
+{
+  "repos": {
+    "spring-petclinic": {"framework": "spring", "url": "https://github.com/spring-projects/spring-petclinic.git", "commit": "3be767b4d6ebde5e331302c546d31a3e6884737c"},
+    "mall": {"framework": "spring", "url": "https://github.com/macrozheng/mall.git", "commit": "dcaa93b3150352e5044708d7211b5bed0af4509f"},
+    "halo": {"framework": "spring", "url": "https://github.com/halo-dev/halo.git", "commit": "fa2493a8eb2808a69d678b67101bd1fc1d8fd7b5"},
+    "CleanArchitecture": {"framework": "aspnet", "url": "https://github.com/ardalis/CleanArchitecture.git", "commit": "871e44bb1733ccd087d1ae4d825d1894ab326b09"},
+    "eShop": {"framework": "aspnet", "url": "https://github.com/dotnet/eShop.git", "commit": "f75cb1d7f56b6a65dbe0eb578a3e8317a542d6bd"},
+    "jellyfin": {"framework": "aspnet", "url": "https://github.com/jellyfin/jellyfin.git", "commit": "ffe846719ecd80449edb51ad0aaf67dbea139534"},
+    "nestjs-boilerplate": {"framework": "nest", "url": "https://github.com/brocoders/nestjs-boilerplate.git", "commit": "9620f159eefe38f47747d02ab162852367c5472c", "guard": "import"},
+    "domain-driven-hexagon": {"framework": "nest", "url": "https://github.com/Sairyss/domain-driven-hexagon.git", "commit": "5c2d15a7e2d69e83dfddf28468ee9f30e02c30de", "guard": "import"},
+    "docmost": {"framework": "nest", "url": "https://github.com/docmost/docmost.git", "commit": "b2157aeb82430f4ebc21abcef5cf147b97b945d0", "guard": "import"},
+    "typescript-clean-architecture": {"framework": "nest", "url": "https://github.com/pvarentsov/typescript-clean-architecture.git", "commit": "5c29c39e402c67105ca66ec4dd2a4cf84b285e39", "guard": "import"},
+    "teable": {"framework": "nest", "url": "https://github.com/teableio/teable.git", "commit": "bb28f8e767ddda75fe4a8a2e8170a94bcfc61b30"},
+    "amplication": {"framework": "nest", "url": "https://github.com/amplication/amplication.git", "commit": "7656495d27f0dceff89657590c3f14149e45c7a6", "guard": "import"}
+  }
+}
