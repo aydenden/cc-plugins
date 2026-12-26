@@ -1,11 +1,13 @@
 /**
  * What one file says about dependency injection: the types it declares with what they extend, the
  * types it asks to be handed, and the classes it registers. Names stay as written; di.mjs joins them
- * across files. Framework names live in di-packs.mjs. Java is read here, C# in injections-csharp.mjs.
+ * across files. Framework names live in di-packs.mjs. Java is read here, C# in injections-csharp.mjs,
+ * JavaScript and TypeScript in injections-nest.mjs.
  */
 
 import { diPackOf } from './di-packs.mjs';
 import { csharpInjections } from './injections-csharp.mjs';
+import { nestInjections } from './injections-nest.mjs';
 
 /**
  * @typedef {object} DiType
@@ -19,12 +21,22 @@ import { csharpInjections } from './injections-csharp.mjs';
  * @property {true} [activated] made and injected by the framework, though registered nowhere
  * @property {true} [built] of a language with partial types, whether its constructor takes anything
  * @property {true} [partial] one part of a type other files may declare parts of
+ * @property {true} [erased] gone when the code runs, so it can be no token: a TypeScript interface
+ * @property {number} [ctor] the line of its constructor, where a factory hands it what it asks for
  * @typedef {{type: string, line: number, by?: string, ifGiven?: true}} DiWant a type asked for; `by` the
  *   class whose constructor asks, which counts only when the container makes that class. With `ifGiven`
  *   a want that does not count so, counts when the type asked for is registered
  * @typedef {{makes: string[], returns?: string, as?: string, line: number}} DiGive a registration: the
  *   classes it writes out, and the type it declares to return; or `as`, the one type it registers for
- * @typedef {{types: DiType[], wants: DiWant[], gives: DiGive[]}} Injections
+ * @typedef {import('./injections-nest.mjs').Expr} Expr
+ * @typedef {{line: number, token?: Expr, marks?: Expr[], type?: string, unread?: string, byType?: true, to?: string}} DiTokenWant
+ *   a token asked for: written, or named by one of the decorators `marks` beside a declared `type`, or
+ *   `unread` as its text; `byType` when only a type is written; `to` the class a factory passes it to
+ * @typedef {{line: number, token: Expr, uses?: Expr[], makes?: Expr[], via?: Expr[]}} DiTokenGive a token
+ *   registered: the classes named for it, the values holding one, and the tokens it stands for
+ * @typedef {{types: DiType[], wants: Array<DiWant|DiTokenWant>, gives: Array<DiGive|DiTokenGive>, values?: Record<string, Expr>,
+ *   renames?: Record<string, string>}} Injections values: constants, static fields and functions by
+ *   name; renames: local name → the name in the module imported from
  */
 
 const DECLARATIONS = new Set(['class_declaration', 'interface_declaration', 'enum_declaration', 'record_declaration', 'annotation_type_declaration']);
@@ -132,18 +144,18 @@ function javaInjections(pack, { nodes, types }) {
   return out;
 }
 
-const READERS = { java: javaInjections, c_sharp: csharpInjections };
+const READERS = { java: javaInjections, c_sharp: csharpInjections, typescript: nestInjections, tsx: nestInjections, javascript: nestInjections };
 
 /**
  * Read a file's part in dependency injection.
  * @param {string} grammar
- * @param {{nodes: import('web-tree-sitter').Node[], types: string[]}} walk the file's walk (syntax.mjs
- *   walkTree), which holds every type declaration
+ * @param {{nodes: import('web-tree-sitter').Node[], types: string[], root: import('web-tree-sitter').Node, text: string}} walk the file's walk (syntax.mjs
+ *   walkTree), which holds every type declaration, with the root of the tree and the text it is of
  * @returns {Injections|null} null when no framework is read in this grammar, or the file says nothing
  */
 export function injectionsOf(grammar, walk) {
   const pack = diPackOf(grammar);
   if (!pack) return null;
   const out = READERS[grammar](pack, walk);
-  return out.types.length || out.wants.length || out.gives.length ? out : null;
+  return out.types.length || out.wants.length || out.gives.length || out.values ? out : null;
 }

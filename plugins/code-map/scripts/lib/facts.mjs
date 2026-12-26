@@ -107,7 +107,7 @@ export async function extractFacts(sources, { grammars = null, forGraph = false 
     const walk = walkTree(tree.rootNode, pack, pointTypes(grammar), { forGraph });
     const read = readSyntax(tree.rootNode, pack, walk);
     read.points = pointsOf(tree.rootNode, grammar, path, walk);
-    const di = injectionsOf(grammar, walk);
+    const di = injectionsOf(grammar, { ...walk, root: tree.rootNode, text });
     read.di = di ? [di] : [];
     let embeds = [];
     if (depth < MAX_EMBED_DEPTH) {

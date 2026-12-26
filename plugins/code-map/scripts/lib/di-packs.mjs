@@ -3,7 +3,7 @@
  * class behind it, as data. injections.mjs reads the syntax by these rows; di.mjs joins the two.
  *
  * A row:
- * - `grammar` the grammar whose files it reads
+ * - `grammars` the grammars whose files it reads
  * - `stereotypes` annotations that register the class they mark and have its constructor injected
  * - `registers` annotations that register the class but fill its constructor from settings
  * - `inject` annotations that ask for the type of the field, constructor or method they mark
@@ -21,11 +21,16 @@
  * - `registerItself` methods whose one type argument is both the type and the class
  * - `locate` methods that ask for their type argument; `create` ones that make it
  * - `endpoint` methods whose handler is handed its parameters
+ *
+ * One that registers by objects, `{provide: TOKEN, useClass: T}`:
+ * - `provides` the keys that say what is behind the token
+ * - `passive` decorators beside an injected parameter that do not name its token
+ * - `locators` types whose methods `locate` ask for the token they are given
  */
 export const DI_PACKS = [
   {
     framework: 'spring',
-    grammar: 'java',
+    grammars: ['java'],
     stereotypes: ['Component', 'Service', 'Repository', 'Controller', 'RestController', 'Configuration', 'ControllerAdvice', 'RestControllerAdvice', 'SpringBootApplication', 'Named'],
     registers: ['ConfigurationProperties'],
     inject: ['Autowired', 'Inject', 'Resource'],
@@ -40,7 +45,7 @@ export const DI_PACKS = [
   },
   {
     framework: 'aspnet',
-    grammar: 'c_sharp',
+    grammars: ['c_sharp'],
     activated: ['ApiController'],
     activatedName: /Controller$/,
     inject: ['FromServices', 'FromKeyedServices'],
@@ -54,6 +59,15 @@ export const DI_PACKS = [
     // a project of tests by the name of its folder, or a folder of them
     tests: /(^|\/)([Tt]ests?|\w[\w.-]*Tests?)\//,
   },
+  {
+    framework: 'nest',
+    grammars: ['typescript', 'tsx', 'javascript'],
+    provides: ['useClass', 'useExisting', 'useFactory', 'useValue'],
+    passive: ['Optional', 'Self', 'SkipSelf', 'Host'],
+    locators: ['ModuleRef', 'INestApplication', 'INestApplicationContext', 'NestExpressApplication', 'NestFastifyApplication'],
+    locate: ['get', 'resolve', 'create'],
+    tests: /[.-](spec|test|e2e-spec|mock)\.[cm]?[jt]sx?$|(^|\/)(tests?|__tests__|__mocks__|e2e)\//,
+  },
 ];
 
 /**
@@ -61,4 +75,4 @@ export const DI_PACKS = [
  * @param {string|null} grammar
  * @returns {typeof DI_PACKS[number]|undefined}
  */
-export const diPackOf = (grammar) => DI_PACKS.find((p) => p.grammar === grammar);
+export const diPackOf = (grammar) => DI_PACKS.find((p) => p.grammars.includes(grammar));

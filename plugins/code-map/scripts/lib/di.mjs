@@ -4,6 +4,7 @@
  * means, by the rules its import edges are drawn by.
  */
 
+import { tokenReader } from './di-tokens.mjs';
 import { DI_KIND } from './link.mjs';
 
 const keyOf = ({ file, name }) => `${file}\0${name}`;
@@ -44,16 +45,17 @@ function typesOf(units) {
  * @param {(file: string, ref: string) => {file: string, name: string, files?: string[]}|null} find what
  *   a type name written in a file means, less the count of its type parameters; null outside the repo.
  *   `files`: every file declaring the name, where several do
- * @param {{unread?: string[], reaches?: (from: string, to: string) => boolean}} [opts] unread: files
- *   that may ask or register but were not read; reaches: whether a file can be handed a class of another
+ * @param {{unread?: string[], reaches?: (from: string, to: string) => boolean, declared?: Function}} [opts] unread: files
+ *   that may ask or register but were not read; reaches: whether a file can be handed a class of another;
+ *   declared: as `find`, for a value as much as a type, and `{outside: true}` for a name of a package
  * @returns {{links: Array<{from: Site, to: Site, kind: string, key: string, conf: 'fact'|'inferred', ambiguous?: true}>,
- *   unresolved: Array<{point: Site & {kind: string, key: string, of: string}, why: 'no-binding'|'no-class'}>,
+ *   unresolved: Array<{point: Site & {kind: string, key: string, of: string}, why: 'no-binding'|'no-class'|'dynamic-token'}>,
  *   unasked: Array<Site & {name: string}>, coverage: {complete: boolean, gaps: Array<{file: string, why: string}>}}}
  *   shaped as link() gives them; `of` is the file declaring the type asked for, and unasked the
  *   registered implementations no file was found to ask for
  * @typedef {{file: string, line: number}} Site
  */
-export function pairInjections(units, find, { unread = [], reaches = () => true } = {}) {
+export function pairInjections(units, find, { unread = [], reaches = () => true, declared = () => null } = {}) {
   const types = typesOf(units);
   const typeAt = (file, ref) => {
     const at = find(file, bare(ref));
@@ -86,6 +88,8 @@ export function pairInjections(units, find, { unread = [], reaches = () => true 
   const registered = new Map(); // type → the registered classes that are one
   const under = new Map(); // type → the classes that are one, registered or not
   const opaque = new Map(); // type → the files registering one without writing its class
+  const standsFor = new Map(); // token → the tokens it is another name of
+  const read = tokenReader(units, declared, (at) => types.get(keyOf(at)));
   const offered = new Set(); // the classes registered as something other than themselves alone
   const made = new Set(); // the classes a registration by call has the container make
   const register = (c) => { offered.add(c); for (const t of upwards(c)) push(registered, keyOf(t), c); };
@@ -104,7 +108,18 @@ export function pairInjections(units, find, { unread = [], reaches = () => true 
     if (isBean(t)) register(t);
   }
   for (const { file, gives } of units) {
-    for (const { makes, returns, as } of gives) {
+    for (const { makes, returns, as, token, ...more } of gives) {
+      if (token) {
+        const classes = [...(more.uses ?? []).flatMap((e) => read.named(file, e)), ...(makes ?? []).flatMap((e) => read.made(file, e))].filter((t) => !t.abstract);
+        const stands = (more.via ?? []).flatMap((e) => read.tokens(file, e)).filter((t) => t !== 'unread');
+        const services = read.tokens(file, token).filter((t) => t !== 'unread');
+        // a token of a library, as APP_GUARD, still has the class made
+        for (const service of services.length ? services : [null]) {
+          if (service) for (const t of stands) push(standsFor, keyOf(service), t);
+          if (!registerAs(service, classes) && service && !stands.length) push(opaque, keyOf(service), file);
+        }
+        continue;
+      }
       const written = makes.map((m) => typeAt(file, m)).filter((t) => t && !t.abstract);
       if (as) {
         const service = typeAt(file, as);
@@ -118,35 +133,67 @@ export function pairInjections(units, find, { unread = [], reaches = () => true 
     }
   }
 
+  /** The classes registered for a token, by itself or through the tokens it stands for. */
+  const behind = (t, seen = new Set()) => {
+    if (seen.has(keyOf(t))) return [];
+    seen.add(keyOf(t));
+    const own = [...registered.get(keyOf(t)) ?? []];
+    const through = [...standsFor.get(keyOf(t)) ?? []].flatMap((to) => { const cs = behind(to, seen); return cs.length || to.abstract ? cs : [to]; });
+    return through.length ? [...new Set([...own, ...through])] : own;
+  };
+
   const links = new Map();
   const unresolved = new Map();
   const asked = new Set();
+  const missing = (from, wanted, why) => {
+    const id = `${from.file}\0${keyOf(wanted)}`;
+    if (!unresolved.has(id)) unresolved.set(id, { point: { ...from, kind: DI_KIND, key: bare(wanted.name), ...(wanted.file && { of: wanted.file }) }, why });
+  };
+  /** Link one place that asks to what it is handed. */
+  const ask = (from, wanted, { itself = false } = {}) => {
+    const { file } = from;
+    const near = (classes) => [...classes ?? []].filter((c) => reaches(file, c.file));
+    const facts = near(behind(wanted));
+    if (!facts.length && itself && !wanted.abstract) return;
+    const found = facts.length ? facts : near(under.get(keyOf(wanted)));
+    if (!found.length) missing(from, wanted, [...opaque.get(keyOf(wanted)) ?? []].some((f) => reaches(file, f)) ? 'no-class' : 'no-binding');
+    const tie = new Set(found.map((c) => c.file)).size > 1;
+    for (const c of found) {
+      asked.add(c);
+      // in the file of the type asked for, the reference to the type joins them already
+      if (c.file === file || c.file === wanted.file) continue;
+      const id = `${file}\0${keyOf(wanted)}\0${c.file}`;
+      if (links.has(id)) continue;
+      links.set(id, { from, to: { file: c.file, line: c.line }, kind: DI_KIND, key: bare(wanted.name), conf: facts.length ? 'fact' : 'inferred', ...(tie && { ambiguous: true }) });
+    }
+  };
+  const askToken = (file, { line, token, marks, type, unread: written, byType, to }) => {
+    const maker = to && read.named(file, { ref: to })[0];
+    if (to && !maker) return;
+    const from = maker ? { file: maker.file, line: maker.ctor ?? maker.line } : { file, line };
+    if (written) { missing(from, { file: null, name: written }, 'dynamic-token'); return; }
+    const named = marks ? read.marked(file, marks) : token;
+    const typed = byType || named === null;
+    const found = marks && named ? named : read.tokens(file, marks ? type && { ref: type } : token);
+    for (const t of found) {
+      // a type that is no class is no token: the parameter is filled some other way
+      if (typed && (t === 'unread' || t.token)) continue;
+      if (t === 'unread') missing(from, { file: null, name: token?.ref ?? token?.call ?? marks?.map((m) => m.args?.[0]?.ref ?? m.call).join() ?? '' }, 'dynamic-token');
+      // a class given by its own name needs no entry that says so
+      else ask(from, t, { itself: true });
+    }
+  };
   for (const { file, wants } of units) {
-    for (const { type, line, by, ifGiven } of wants) {
+    for (const want of wants) {
+      if (!want.type || want.marks) { askToken(file, want); continue; }
+      const { type, line, by, ifGiven } = want;
       const asker = by && types.get(keyOf({ file, name: by }));
       const injected = asker ? asker.activated || made.has(asker) || isBean(asker) : !ifGiven;
       if (!injected && !ifGiven) continue;
       const wanted = typeAt(file, type);
       if (!wanted) continue;
       if (!injected && !registered.has(keyOf(wanted)) && !opaque.has(keyOf(wanted))) continue;
-      const seen = (map) => [...map.get(keyOf(wanted)) ?? []].filter((c) => reaches(file, c.file));
-      const facts = seen(registered);
-      const found = facts.length ? facts : seen(under);
-      const from = { file, line };
-      if (!found.length) {
-        const why = [...opaque.get(keyOf(wanted)) ?? []].some((f) => reaches(file, f)) ? 'no-class' : 'no-binding';
-        const id = `${file}\0${keyOf(wanted)}`;
-        if (!unresolved.has(id)) unresolved.set(id, { point: { ...from, kind: DI_KIND, key: bare(wanted.name), of: wanted.file }, why });
-      }
-      const tie = new Set(found.map((c) => c.file)).size > 1;
-      for (const c of found) {
-        asked.add(c);
-        // in the file of the type asked for, the reference to the type joins them already
-        if (c.file === file || c.file === wanted.file) continue;
-        const id = `${file}\0${keyOf(wanted)}\0${c.file}`;
-        if (links.has(id)) continue;
-        links.set(id, { from, to: { file: c.file, line: c.line }, kind: DI_KIND, key: bare(wanted.name), conf: facts.length ? 'fact' : 'inferred', ...(tie && { ambiguous: true }) });
-      }
+      ask({ file, line }, wanted);
     }
   }
   const gaps = [...unread.map((file) => ({ file, why: 'unread' })), ...[...unresolved.values()].map((u) => ({ file: u.point.file, why: u.why }))]

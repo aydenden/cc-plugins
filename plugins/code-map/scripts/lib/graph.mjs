@@ -1073,7 +1073,7 @@ export function buildGraph({ facts, extractors }, ctx, { env = {} } = {}) {
   const barrelTargets = Object.fromEntries([...barrels.files].map((b) => [b, barrels.everything(b)]));
   return {
     files: facts.map((f) => f.path), edges: [...edges.values()], externals, langs, extractors, barrels: barrelTargets,
-    projects: ctx.projects?.refs ?? {}, ...integrationOf(facts, filesOf, env, typeFinder(facts, types, filesOf, unimported, { modules, sees })),
+    projects: ctx.projects?.refs ?? {}, ...integrationOf(facts, filesOf, env, typeFinder(facts, types, filesOf, unimported, { modules, sees }), declarationFinder(facts, filesOf)),
   };
 }
 
@@ -1130,6 +1130,50 @@ function typeFinder(facts, types, filesOf, unimported, { modules, sees }) {
 }
 
 /**
+ * Where a name written in a JavaScript or TypeScript file is declared, through its import and the
+ * modules that pass it on. Members written after it are kept: `Tokens.Repo` is `Repo` of `Tokens`.
+ * @returns {(file: string, ref: string) => {file: string, name: string}|{outside: true}|null} outside for
+ *   a name of a package; null when the file does not say
+ */
+function declarationFinder(facts, filesOf) {
+  const byPath = new Map(facts.filter((f) => f.lang === 'js').map((f) => [f.path, f]));
+  const names = new Map();
+  const declares = (f, name) => {
+    if (!names.has(f)) names.set(f, new Set(f.defs.map((d) => d.name)));
+    return names.get(f).has(name);
+  };
+  const exported = (file, name, seen) => {
+    const f = byPath.get(file);
+    const id = `${file}\0${name}`;
+    if (!f || seen.has(id)) return null;
+    seen.add(id);
+    if (name === 'default' && f.di?.values?.default) return local(file, f.di.values.default.ref, seen);
+    const passed = f.exports.filter((e) => e.name === name);
+    for (const e of passed.filter((x) => x.from && x.orig !== '*')) for (const to of filesOf(f, e.from)) { const at = exported(to, e.orig ?? name, seen); if (at) return at; }
+    const own = passed.find((e) => !e.from);
+    if (own || declares(f, name)) return local(file, own?.orig ?? name, seen);
+    for (const e of f.exports) if (e.name === '*' && e.from) for (const to of filesOf(f, e.from)) { const at = exported(to, name, seen); if (at) return at; }
+    return null;
+  };
+  const local = (file, ref, seen = new Set()) => {
+    const f = byPath.get(file);
+    const [head, ...rest] = ref.split('.');
+    const spec = f && Object.hasOwn(f.binds, head) ? f.binds[head] : undefined;
+    if (spec === undefined) return f && declares(f, head) ? { file, name: ref } : null;
+    const files = filesOf(f, spec);
+    if (!files.length) return spec.startsWith('.') ? null : { outside: true };
+    const orig = f.di?.renames?.[head] ?? head;
+    const name = orig === '*' ? rest.shift() : orig;
+    for (const to of name ? files : []) {
+      const at = exported(to, name, seen);
+      if (at) return 'outside' in at ? at : { file: at.file, name: [at.name, ...rest].join('.') };
+    }
+    return null;
+  };
+  return (file, ref) => local(file, ref);
+}
+
+/**
  * The joins between files that no import makes — a call and the route serving it, a file and the
  * class it is handed, and so on — kept apart from `edges`, which every view reads as dependencies.
  * @returns {{links: Array<{from: string, to: string, kind: string, key: string, conf: string, lines: [number, number], ambiguous?: true}>,
@@ -1137,7 +1181,7 @@ function typeFinder(facts, types, filesOf, unimported, { modules, sees }) {
  *   unasked: Array<{file: string, line: number, name: string}>}} an injected type not found has its name in
  *   `key` and its file in `of`; unasked lists the registered classes no file was found to ask for
  */
-function integrationOf(facts, filesOf, env, typeOf) {
+function integrationOf(facts, filesOf, env, typeOf, declared) {
   const points = globalNames(facts, filesOf);
   const unread = facts.filter((f) => f.extractor === 'regex')
     .map((f) => ({ file: f.path, kinds: pointKinds(grammarOf(f.path)) }))
@@ -1145,8 +1189,10 @@ function integrationOf(facts, filesOf, env, typeOf) {
   const r = link(points, { env, unread });
   const diUnread = facts.filter((f) => f.extractor === 'regex' && diPackOf(grammarOf(f.path))).map((f) => f.path);
   const inTests = (file) => Boolean(diPackOf(grammarOf(file))?.tests?.test(file));
-  const di = pairInjections(facts.filter((f) => f.di).map((f) => ({ file: f.path, space: (f.modules ?? []).join(','), ...f.di })), typeOf, {
-    unread: diUnread, reaches: (from, to) => inTests(from) || !inTests(to),
+  const isJs = new Map(facts.map((f) => [f.path, f.lang === 'js']));
+  const declaredType = (file, ref) => { const at = declared(file, ref); return at && !('outside' in at) ? at : null; };
+  const di = pairInjections(facts.filter((f) => f.di).map((f) => ({ file: f.path, space: (f.modules ?? []).join(','), ...f.di })), (file, ref) => (isJs.get(file) ? declaredType : typeOf)(file, ref), {
+    declared, unread: diUnread, reaches: (from, to) => inTests(from) || !inTests(to),
   });
   return {
     links: [...r.links, ...di.links].map((l) => ({

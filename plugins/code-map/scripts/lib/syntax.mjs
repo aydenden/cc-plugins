@@ -219,7 +219,10 @@ function localExports(n) {
   }
   const clause = n.namedChildren.find((c) => c.type === 'export_clause');
   return (clause?.namedChildren ?? []).filter((c) => c.type === 'export_specifier')
-    .map((s) => ({ name: (s.childForFieldName('alias') ?? s.childForFieldName('name')).text }));
+    .map((s) => {
+      const [name, alias] = [s.childForFieldName('name').text, s.childForFieldName('alias')?.text];
+      return alias ? { name: alias, orig: name } : { name };
+    });
 }
 
 function callee(n) {
