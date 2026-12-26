@@ -10,90 +10,17 @@
  * was renamed. `self` is this repository. Histories are bare clones under
  * ~/.cache/code-map-accuracy-history (GRAPH_DIFF_CACHE overrides); nothing is checked out or run.
  */
-import { execFile, execFileSync, spawn } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const LIB = new URL('../../plugins/code-map/scripts/lib/', import.meta.url);
-const CACHE = process.env.GRAPH_DIFF_CACHE ?? path.join(os.homedir(), '.cache', 'code-map-accuracy-history');
-const MAX_BYTES = 1024 * 1024;
+import { corpus, git, history, MAX_BYTES, openGraphs, renamesOf, treeOf } from './history.mjs';
+
 const RUNS = 3;
 const RANGES = [20, 100];
-const corpus = JSON.parse(fs.readFileSync(path.join(HERE, 'corpus.json'), 'utf8')).repos;
-const git = (dir, ...args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'inherit'] });
-
-// --- reading a commit ---
-
-/** The history of one repo, fetched on first use, and the commit to measure back from. */
-function history(name, commits) {
-  if (name === 'self') return { dir: path.resolve(HERE, '../..'), tip: 'HEAD' };
-  const dir = path.join(CACHE, `${name}.git`);
-  const { url, commit } = corpus[name];
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
-    git(dir, 'init', '-q', '--bare');
-  }
-  let have = 0;
-  try { have = Number(execFileSync('git', ['-C', dir, 'rev-list', '--first-parent', '--count', commit], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })); } catch { /* nothing fetched yet */ }
-  if (have < commits) git(dir, 'fetch', '-q', '--depth', String(commits), url, commit);
-  return { dir, tip: commit };
-}
-
-/** One long-lived `git cat-file --batch`; answers come back in the order they were asked. */
-function openObjects(dir) {
-  const p = spawn('git', ['-C', dir, 'cat-file', '--batch'], { stdio: ['pipe', 'pipe', 'inherit'] });
-  const waiting = [];
-  let chunks = [];
-  let size = 0;
-  let need = 0;
-  p.stdout.on('data', (c) => {
-    chunks.push(c);
-    size += c.length;
-    if (size < need) return;
-    let buf = Buffer.concat(chunks);
-    need = 0;
-    while (waiting.length) {
-      const nl = buf.indexOf(10);
-      if (nl < 0) break;
-      const [, type, len] = buf.toString('utf8', 0, nl).split(' ');
-      if (type !== 'blob') throw new Error(`cat-file: ${buf.toString('utf8', 0, nl)}`);
-      const end = nl + 1 + Number(len);
-      if (buf.length < end + 1) { need = end + 1; break; }
-      waiting.shift()(buf.subarray(nl + 1, end));
-      buf = buf.subarray(end + 1);
-    }
-    chunks = [buf];
-    size = buf.length;
-  });
-  return {
-    read: (oids) => Promise.all(oids.map((oid) => new Promise((done) => { waiting.push(done); p.stdin.write(`${oid}\n`); }))),
-    close: () => p.stdin.end(),
-  };
-}
-
-/** Regular files of a commit: path → blob id. Symlinks and submodules hold no source of their own. */
-function treeOf(dir, commit) {
-  const out = new Map();
-  for (const line of git(dir, 'ls-tree', '-r', '-z', commit).split('\0')) {
-    const m = /^100\d+ blob ([0-9a-f]+)\t(.+)$/s.exec(line);
-    if (m) out.set(m[2], m[1]);
-  }
-  return out;
-}
-
-const renamesOf = (dir, a, b) => {
-  const f = git(dir, 'diff-tree', '-r', '-M', '-z', '--name-status', a, b).split('\0');
-  const renames = new Map();
-  let files = 0;
-  for (let i = 0; i < f.length - 1; files++) {
-    if (f[i][0] === 'R') { renames.set(f[i + 1], f[i + 2]); i += 3; } else i += 2;
-  }
-  return { renames, files };
-};
 
 // --- comparing ---
 
@@ -125,35 +52,8 @@ const pct = (n, of) => (of ? Math.round((n / of) * 1000) / 10 : 0);
 // --- measuring ---
 
 async function measure(name, commits, part) {
-  const [{ extractFacts }, { openGrammars }, { extractInParallel }, { buildGraph, isManifest, langOf, makeContext }] = await Promise.all(
-    ['facts', 'grammars', 'fact-pool', 'graph'].map((m) => import(new URL(`${m}.mjs`, LIB).href)));
-  const grammars = await openGrammars();
-  if (!grammars) throw new Error('code-map parser packages are missing: run npm ci --ignore-scripts in plugins/code-map');
   const { dir, tip } = history(name, commits);
-  const objects = openObjects(dir);
-
-  /** The graph of a tree. `facts` (path + blob id → fact) is what a cache would hold; it is added to. */
-  async function graphOf(tree, facts, parse) {
-    const start = performance.now();
-    const keyed = [...tree].filter(([f]) => langOf(f)).map(([f, oid]) => ({ path: f, key: `${f}\0${oid}`, oid }));
-    const missing = keyed.filter((k) => !facts.has(k.key));
-    const texts = await objects.read(missing.map((k) => k.oid));
-    const sources = missing.map((k, i) => ({ ...k, bytes: texts[i] })).filter((s) => s.bytes.length <= MAX_BYTES);
-    const readAt = performance.now();
-    const read = await parse(sources.map((s) => ({ path: s.path, text: s.bytes.toString('utf8') })));
-    const parsedAt = performance.now();
-    const byPath = new Map(read.facts.map((f) => [f.path, f]));
-    for (const k of missing) facts.set(k.key, byPath.get(k.path) ?? null);
-    const files = [...tree.keys()];
-    const manifests = files.filter(isManifest);
-    const manifestTexts = await objects.read(manifests.map((f) => tree.get(f)));
-    const ctx = makeContext(files, Object.fromEntries(manifests.map((f, i) => [f, manifestTexts[i].toString('utf8')])));
-    const graph = buildGraph({ facts: keyed.map((k) => facts.get(k.key)).filter(Boolean), extractors: {} }, ctx);
-    const end = performance.now();
-    return { graph, parsed: sources.length, ms: { parse: parsedAt - readAt, rest: end - parsedAt + readAt - start } };
-  }
-  const inline = (s) => extractFacts(s, { grammars, forGraph: true });
-  const pooled = (s) => extractInParallel(s, { forGraph: true });
+  const { graphOf, inline, pooled, touched, buildGraph, isManifest, langOf, makeContext, close } = await openGraphs(dir);
 
   const shas = git(dir, 'rev-list', '--first-parent', `--max-count=${commits}`, tip).trim().split('\n');
   const facts = new Map();
@@ -197,7 +97,7 @@ async function measure(name, commits, part) {
       };
     }
 
-    objects.close();
+    close();
     return { name, sameAsCheckout, ranges };
   }
 
@@ -207,9 +107,9 @@ async function measure(name, commits, part) {
   for (let i = 0; i + 1 < shas.length; i++) {
     const tree = treeOf(dir, shas[i + 1]);
     const { renames, files } = renamesOf(dir, shas[i + 1], shas[i]);
-    const touched = [...new Set([...tree.keys(), ...newer.tree.keys()])].some((f) => tree.get(f) !== newer.tree.get(f) && (langOf(f) || isManifest(f) || !tree.has(f) || !newer.tree.has(f)));
-    const graph = touched ? (await graphOf(tree, facts, inline)).graph : newer.graph;
-    if (touched) {
+    const changed = touched(tree, newer.tree);
+    const graph = changed ? (await graphOf(tree, facts, inline)).graph : newer.graph;
+    if (changed) {
       const raw = diff(keysOf(graph), keysOf(newer.graph));
       const real = diff(keysOf(graph, (f) => renames.get(f) ?? f), keysOf(newer.graph));
       const boxRaw = diff(boxKeysOf(graph), boxKeysOf(newer.graph));
@@ -219,7 +119,7 @@ async function measure(name, commits, part) {
     }
     newer = { graph, tree };
   }
-  objects.close();
+  close();
   return { name, commits: shas.length - 1, steps };
 }
 
