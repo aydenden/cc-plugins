@@ -5,6 +5,9 @@
  * linked into the root node_modules; one whose entry points at a missing build output cannot be
  * judged and is marked unscored.
  *
+ * Where TypeScript answers with a type declaration, it is asked again for the file that runs: a
+ * package may name both, `types` and `main`.
+ *
  * TypeScript knows no component files, so two things are supplied to it: the script blocks of a .vue
  * or .svelte file as its text, and `X.vue` under the name `X.vue.ts`, which is what the resolver looks
  * for behind './X.vue'. The aliases SvelteKit writes into .svelte-kit/tsconfig.json at build time are
@@ -15,6 +18,7 @@ import path from 'node:path';
 import ts from 'typescript';
 
 const CONFIG = /^tsconfig(\..+)?\.json$/;
+const DECLARATION = /\.d\.[cm]?ts$/;
 const COMPONENT = /\.(vue|svelte)$/;
 const AS_MODULE = /\.(vue|svelte)\.ts$/;
 const KIT_CONFIG = /^svelte\.config\.[cm]?[jt]s$/;
@@ -139,7 +143,10 @@ export function truthOf(root, files, sources) {
     const key = nearest ?? 'none';
     if (!optionsMemo.has(key)) {
       const options = force(nearest?.options ?? {});
-      optionsMemo.set(key, [options, { ...options, ...loose }].map((o) => ({ o, cache: ts.createModuleResolutionCache(root, (x) => x, o) })));
+      optionsMemo.set(key, [options, { ...options, ...loose }].map((o) => {
+        const asked = (opts) => ({ o: opts, cache: ts.createModuleResolutionCache(root, (x) => x, opts) });
+        return { typed: asked(o), running: asked({ ...o, noDtsResolution: true }) };
+      }));
     }
     return optionsMemo.get(key);
   };
@@ -150,15 +157,19 @@ export function truthOf(root, files, sources) {
     const specs = specifiers(abs, fs.readFileSync(abs, 'utf8'));
     const answers = {};
     for (const spec of specs) {
-      let hit = null;
-      // what only a bundler resolves — an extensionless path in an ESM package — is still an edge
-      for (const { o, cache } of optionsOf(abs)) {
+      const resolve = ({ o, cache }) => {
         const mode = o.moduleResolution === ts.ModuleResolutionKind.Bundler ? ts.ModuleKind.ESNext : ts.getImpliedNodeFormatForFile(COMPONENT.test(abs) ? `${abs}.ts` : abs, cache.getPackageJsonInfoCache(), host, o);
-        hit ??= ts.resolveModuleName(spec, abs, o, host, cache, undefined, mode).resolvedModule ?? null;
+        const hit = ts.resolveModuleName(spec, abs, o, host, cache, undefined, mode).resolvedModule;
+        return hit ? path.relative(root, targetOf(spec, hit.resolvedFileName)).replaceAll('\\', '/') : null;
+      };
+      let [to, runs] = [null, null];
+      // what only a bundler resolves — an extensionless path in an ESM package — is still an edge
+      for (const { typed, running } of optionsOf(abs)) {
+        to ??= resolve(typed);
+        if (to && DECLARATION.test(to)) runs ??= resolve(running);
       }
-      const to = hit && path.relative(root, targetOf(spec, hit.resolvedFileName)).replaceAll('\\', '/');
       const pkg = spec.split('/').slice(0, spec.startsWith('@') ? 2 : 1).join('/');
-      answers[spec] = to && !to.startsWith('..') && !to.includes('node_modules/') ? { target: to }
+      answers[spec] = to && !to.startsWith('..') && !to.includes('node_modules/') ? { target: to, ...(runs ? { runs } : {}) }
         : to ? { external: true }
           : /^\.{0,2}\//.test(spec) || /^\.{1,2}$/.test(spec) ? { none: true }
             : packages.has(pkg) || spec.startsWith('#') ? { unscored: 'unbuilt-package' } : { external: true };

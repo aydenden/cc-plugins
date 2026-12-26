@@ -36,6 +36,14 @@ test('the .js written in the source counts where TypeScript prefers its .ts or .
   assert.equal(one({ './b.js': { target: 'b.ts' } }, { './b.js': ['c.js'] }, ['c.js']).fp, 1);
 });
 
+test('the file that runs counts where TypeScript answers with a package\'s types file', () => {
+  const specs = { '@x/js': { target: 'js/types/index.d.ts', runs: 'js/src/index.js' } };
+  assert.equal(one(specs, { '@x/js': ['js/src/index.js'] }, ['js/src/index.js']).tp, 1);
+  assert.equal(one(specs, { '@x/js': ['js/types/index.d.ts'] }, ['js/types/index.d.ts']).tp, 1);
+  const other = one(specs, { '@x/js': ['js/other.js'] }, ['js/other.js']);
+  assert.deepEqual([other.tp, other.fp, other.fn], [0, 1, 1]);
+});
+
 test('files drawn for a Go import count as its package only when all of the package is there', () => {
   const packages = new Map([['p', { files: ['p/a.go', 'p/b.go'], maybe: ['p/a_windows.go'] }], ['w', { files: [], maybe: ['w/w_windows.go'] }]]);
   assert.deepEqual(asPackages(['p/a.go', 'p/b.go'], packages), ['p']);

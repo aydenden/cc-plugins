@@ -1,4 +1,9 @@
 {
+  "cli": {
+    "edges": 3884,
+    "unscored": 0,
+    "known": {}
+  },
   "element-plus": {
     "edges": 3840,
     "unscored": 30,
@@ -7,21 +12,7 @@
   "eslint": {
     "edges": 1525,
     "unscored": 0,
-    "known": {
-      "missed Makefile.js: ./packages/js → packages/js/types/index.d.ts": "a folder import that relies on `main` in that folder's package.json is not followed",
-      "missed lib/types/rules.d.ts: ./index → lib/types/index.d.ts": "only a type declaration (`.d.ts`) is there, which code-map does not look for behind an extensionless path",
-      "missed lib/types/universal.d.ts: ./index → lib/types/index.d.ts": "only a type declaration (`.d.ts`) is there, which code-map does not look for behind an extensionless path",
-      "missed lib/types/use-at-your-own-risk.d.ts: ./index.js → lib/types/index.d.ts": "only a type declaration (`.d.ts`) is there, which code-map does not look for behind an extensionless path",
-      "missed packages/eslint-config-eslint/base.js: @eslint/js → packages/js/types/index.d.ts": "TypeScript answers with the `types` file of the package; code-map follows `main`, which is what runs",
-      "missed packages/js/tests/types/types.test.mts: @eslint/js → packages/js/types/index.d.ts": "TypeScript answers with the `types` file of the package; code-map follows `main`, which is what runs",
-      "missed tests/conf/eslint-all.js: ../../packages/js → packages/js/types/index.d.ts": "a folder import that relies on `main` in that folder's package.json is not followed",
-      "missed tests/conf/eslint-recommended.js: ../../packages/js → packages/js/types/index.d.ts": "a folder import that relies on `main` in that folder's package.json is not followed",
-      "missed tests/tools/eslint-fuzzer.js: ../.. → lib/types/index.d.ts": "a folder import that relies on `main` in that folder's package.json is not followed",
-      "missed tools/fuzzer-runner.js: .. → lib/types/index.d.ts": "a folder import that relies on `main` in that folder's package.json is not followed",
-      "missed tools/generate-formatter-examples.js: ../packages/js → packages/js/types/index.d.ts": "a folder import that relies on `main` in that folder's package.json is not followed",
-      "wrong packages/eslint-config-eslint/base.js: @eslint/js → packages/js/src/index.js": "TypeScript answers with the `types` file of the package; code-map follows `main`, which is what runs",
-      "wrong packages/js/tests/types/types.test.mts: @eslint/js → packages/js/src/index.js": "TypeScript answers with the `types` file of the package; code-map follows `main`, which is what runs"
-    }
+    "known": {}
   },
   "etcd": {
     "edges": 2116,
@@ -51,19 +42,7 @@
   "taxonomy": {
     "edges": 270,
     "unscored": 0,
-    "known": {
-      "missed components/billing-form.tsx: types → types/index.d.ts": "an import from `baseUrl` (no `paths` entry) is not followed, and only an index.d.ts is there",
-      "missed components/main-nav.tsx: types → types/index.d.ts": "an import from `baseUrl` (no `paths` entry) is not followed, and only an index.d.ts is there",
-      "missed components/mobile-nav.tsx: types → types/index.d.ts": "an import from `baseUrl` (no `paths` entry) is not followed, and only an index.d.ts is there",
-      "missed components/nav.tsx: types → types/index.d.ts": "an import from `baseUrl` (no `paths` entry) is not followed, and only an index.d.ts is there",
-      "missed components/sidebar-nav.tsx: types → types/index.d.ts": "an import from `baseUrl` (no `paths` entry) is not followed, and only an index.d.ts is there",
-      "missed config/dashboard.ts: types → types/index.d.ts": "an import from `baseUrl` (no `paths` entry) is not followed, and only an index.d.ts is there",
-      "missed config/docs.ts: types → types/index.d.ts": "an import from `baseUrl` (no `paths` entry) is not followed, and only an index.d.ts is there",
-      "missed config/marketing.ts: types → types/index.d.ts": "an import from `baseUrl` (no `paths` entry) is not followed, and only an index.d.ts is there",
-      "missed config/site.ts: types → types/index.d.ts": "an import from `baseUrl` (no `paths` entry) is not followed, and only an index.d.ts is there",
-      "missed config/subscriptions.ts: types → types/index.d.ts": "an import from `baseUrl` (no `paths` entry) is not followed, and only an index.d.ts is there",
-      "missed lib/subscription.ts: types → types/index.d.ts": "an import from `baseUrl` (no `paths` entry) is not followed, and only an index.d.ts is there"
-    }
+    "known": {}
   },
   "trpc": {
     "edges": 2543,
@@ -72,16 +51,14 @@
   },
   "vite": {
     "edges": 1962,
-    "unscored": 9,
+    "unscored": 11,
     "known": {
       "extra playground/import-attribute/dynamic-import-attributes.js: ./var\\u0069ant.js": "an escape inside a template string is kept as written",
       "missed packages/vite/src/node/__tests__/fixtures/test-dep-conditions-app/entry-with-module.js: @vitejs/test-dep-conditions/with-module → packages/vite/src/node/__tests__/fixtures/test-dep-conditions/dir/index.default.js": "the package offers a different file per environment (`exports`/`imports` conditions); code-map takes the first one that exists",
       "missed packages/vite/src/node/__tests__/fixtures/test-dep-conditions-app/entry.js: @vitejs/test-dep-conditions → packages/vite/src/node/__tests__/fixtures/test-dep-conditions/index.default.js": "the package offers a different file per environment (`exports`/`imports` conditions); code-map takes the first one that exists",
-      "missed packages/vite/src/node/__tests__/plugins/importGlob/fixture-a/index.ts: ../../../../../../types/importMeta → packages/vite/types/importMeta.d.ts": "only a type declaration (`.d.ts`) is there, which code-map does not look for behind an extensionless path",
       "missed packages/vite/src/node/nodeResolve.ts: #module-sync-enabled → packages/vite/misc/false.d.ts": "the package offers a different file per environment (`exports`/`imports` conditions); code-map takes the first one that exists",
       "missed packages/vite/src/node/ssr/runnerImport.ts: #module-sync-enabled → packages/vite/misc/false.d.ts": "the package offers a different file per environment (`exports`/`imports` conditions); code-map takes the first one that exists",
       "missed playground/nested-deps/test-package-c/side.js: @vitejs/test-package-c → playground/nested-deps/test-package-c/index.js": "code-map prefers the `module` field a bundler reads; TypeScript reads `main`",
-      "missed playground/optimize-deps/dep-relative-to-main/entry.js: ./ → playground/optimize-deps/dep-relative-to-main/lib/main.js": "a folder import that relies on `main` in that folder's package.json is not followed",
       "missed playground/optimize-deps/dep-with-subpath-imports/index.js: #mode → playground/optimize-deps/dep-with-subpath-imports/prod.js": "the package offers a different file per environment (`exports`/`imports` conditions); code-map takes the first one that exists",
       "missed playground/optimize-deps/import-attributes/dep.js: ./asset-url.js → playground/optimize-deps/import-attributes/asset-url.js": "the grammar cannot parse import attributes on `export … from` (known-gaps.mjs)",
       "missed playground/preserve-symlinks/src/main.js: @vitejs/test-module-a → playground/preserve-symlinks/module-a/linked.js": "`main` is a symbolic link, which code-map does not list as a file; it falls back to src/index",
@@ -92,7 +69,6 @@
       "missed playground/ssr-conditions/src/app.js: @vitejs/test-ssr-conditions-no-external/server → playground/ssr-conditions/no-external/default.js": "the package offers a different file per environment (`exports`/`imports` conditions); code-map takes the first one that exists",
       "missed playground/ssr-deps/src/app.js: @vitejs/test-module-condition → playground/ssr-deps/module-condition/import.mjs": "the package offers a different file per environment (`exports`/`imports` conditions); code-map takes the first one that exists",
       "missed playground/ssr-noexternal/require-external-cjs/main.js: @vitejs/test-external-cjs → playground/ssr-noexternal/external-cjs/import.mjs": "the package offers a different file per environment (`exports`/`imports` conditions); code-map takes the first one that exists",
-      "missed playground/ssr-resolve/deep-import/index.js: ./bar → playground/ssr-resolve/deep-import/utils/bar.js": "a folder import that relies on `main` in that folder's package.json is not followed",
       "missed playground/ssr-wasm/src/direct-light.js: ./imports.js → playground/ssr-wasm/src/imports.js": "the target is a symbolic link, which code-map does not list as a file",
       "missed playground/ssr-webworker/src/entry-worker.jsx: @vitejs/test-browser-exports → playground/ssr-webworker/browser-exports/node.js": "the package offers a different file per environment (`exports`/`imports` conditions); code-map takes the first one that exists",
       "missed playground/ssr-webworker/src/entry-worker.jsx: @vitejs/test-worker-exports → playground/ssr-webworker/worker-exports/node.js": "the package offers a different file per environment (`exports`/`imports` conditions); code-map takes the first one that exists",
@@ -117,11 +93,6 @@
   "zod": {
     "edges": 770,
     "unscored": 28,
-    "known": {}
-  },
-  "cli": {
-    "edges": 3884,
-    "unscored": 0,
     "known": {}
   }
 }

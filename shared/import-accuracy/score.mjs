@@ -2,9 +2,10 @@
  * Scoring for the import-graph accuracy check. Pure: the oracle's answers and code-map's come in as
  * data, and numbers with the reason for each disagreement go out.
  *
- * @typedef {{target: string}|{external: true}|{unscored: string}|{none: true}} Answer
+ * @typedef {{target: string, runs?: string}|{external: true}|{unscored: string}|{none: true}} Answer
  *   what TypeScript says one specifier names: a repo file, something outside the repo, nothing it
- *   can tell without a build (left out of the score), or no file at all. For Go, `target` is a folder
+ *   can tell without a build (left out of the score), or no file at all. For Go, `target` is a folder.
+ *   `runs` is the file a runtime loads where TypeScript answers with a type declaration
  * @typedef {{specs: Record<string, Answer>}} Truth one file's import specifiers
  * @typedef {{imports: string[], resolved: Record<string, string[]>}} Read code-map's specifiers and files
  */
@@ -59,16 +60,21 @@ export function scoreRepo(truth, read, edges) {
   for (const [file, { specs }] of Object.entries(truth)) {
     const mine = read[file] ?? { imports: [], resolved: {} };
     const wanted = new Map();
-    for (const [spec, a] of Object.entries(specs)) if (a.target && a.target !== file && !wanted.has(a.target)) wanted.set(a.target, spec);
+    for (const [spec, a] of Object.entries(specs)) {
+      if (!a.target || a.target === file) continue;
+      if (!wanted.has(a.target)) wanted.set(a.target, { spec, runs: new Set() });
+      if (a.runs) wanted.get(a.target).runs.add(a.runs);
+    }
+    const names = (target, to) => sameModule(target, to) || wanted.get(target).runs.has(to);
     const have = [...(drawn.get(file) ?? [])];
-    for (const [target, spec] of wanted) {
-      if (have.some((to) => sameModule(target, to))) { out.tp++; continue; }
+    for (const [target, { spec }] of wanted) {
+      if (have.some((to) => names(target, to))) { out.tp++; continue; }
       out.fn++;
       const why = !mine.imports.includes(spec) ? 'not-extracted' : mine.resolved[spec]?.length ? 'wrong-file' : 'not-resolved';
       out.missed.push({ file, spec, target, why });
     }
     for (const to of have) {
-      if ([...wanted.keys()].some((t) => sameModule(t, to))) continue;
+      if ([...wanted.keys()].some((t) => names(t, to))) continue;
       const from = mine.imports.filter((s) => mine.resolved[s]?.includes(to));
       if (from.some((s) => specs[s]?.unscored)) { out.unscored++; continue; }
       out.fp++;

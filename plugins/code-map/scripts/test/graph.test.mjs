@@ -228,6 +228,54 @@ test('JS # imports resolve by the nearest package.json, after tsconfig aliases; 
   assert.equal(resolve('js', 'bare/main.ts', '#root', ctx), null, 'a package.json without imports still ends the search');
 });
 
+test('a folder import follows the main of the package.json in that folder, then its index', () => {
+  const ctx = ctxOf([
+    'package.json', 'lib/api.js', 'tools/run.js', 'packages/js/package.json', 'packages/js/src/index.js', 'packages/js/index.js',
+    'packages/built/package.json', 'packages/built/index.js', 'packages/dir/package.json', 'packages/dir/lib/index.js', 'packages/self/package.json', 'packages/self/index.js',
+  ], {
+    'package.json': '{ "main": "./lib/api.js" }',
+    'packages/js/package.json': '{ "name": "@x/js", "main": "./src/index.js" }',
+    'packages/built/package.json': '{ "main": "./dist/index.js" }',
+    'packages/dir/package.json': '{ "main": "lib" }',
+    'packages/self/package.json': '{ "main": "." }',
+  });
+  const from = (spec) => resolve('js', 'tools/run.js', spec, ctx);
+  assert.deepEqual(from('../packages/js'), { files: ['packages/js/src/index.js'] });
+  assert.deepEqual(from('../packages/js/'), { files: ['packages/js/src/index.js'] });
+  assert.deepEqual(from('..'), { files: ['lib/api.js'] });
+  assert.deepEqual(from('../packages/built'), { files: ['packages/built/index.js'] }, 'a main that is not committed falls back to the index');
+  assert.deepEqual(from('../packages/dir'), { files: ['packages/dir/lib/index.js'] });
+  assert.deepEqual(from('../packages/self'), { files: ['packages/self/index.js'] });
+});
+
+test('a type declaration is the answer only when no other file is', () => {
+  const ctx = ctxOf(['a.ts', 'both.js', 'both.d.ts', 'only.d.ts', 'esm.d.mts', 'types/index.d.ts']);
+  const from = (spec) => resolve('js', 'a.ts', spec, ctx);
+  assert.deepEqual(from('./both'), { files: ['both.js'] });
+  assert.deepEqual(from('./only'), { files: ['only.d.ts'] });
+  assert.deepEqual(from('./only.js'), { files: ['only.d.ts'] });
+  assert.deepEqual(from('./esm.mjs'), { files: ['esm.d.mts'] });
+  assert.deepEqual(from('./types'), { files: ['types/index.d.ts'] });
+});
+
+test('a bare import is looked for under baseUrl after paths, inherited through extends', () => {
+  const ctx = ctxOf([
+    'app/tsconfig.json', 'app/src/a.ts', 'app/src/config/site.ts', 'app/src/types/index.d.ts', 'app/src/lib/x.ts', 'app/src/alias/x.ts',
+    'app/sub/tsconfig.json', 'app/sub/b.ts', 'app/other/x.ts', 'plain/c.ts',
+  ], {
+    'app/tsconfig.json': '{ "compilerOptions": { "baseUrl": "./src", "paths": { "lib/*": ["alias/*"] } } }',
+    'app/sub/tsconfig.json': '{ "extends": "../tsconfig.json", "compilerOptions": { "paths": { "o/*": ["../other/*"] } } }',
+  });
+  const from = (spec, file = 'app/src/a.ts') => resolve('js', file, spec, ctx);
+  assert.deepEqual(from('config/site'), { files: ['app/src/config/site.ts'] });
+  assert.deepEqual(from('types'), { files: ['app/src/types/index.d.ts'] });
+  assert.deepEqual(from('lib/x'), { files: ['app/src/alias/x.ts'] });
+  assert.deepEqual(from('react'), { external: 'react' });
+  assert.deepEqual(from('config/site', 'app/sub/b.ts'), { files: ['app/src/config/site.ts'] });
+  assert.deepEqual(from('o/x', 'app/sub/b.ts'), { files: ['app/other/x.ts'] }, 'paths are relative to an inherited baseUrl');
+  assert.deepEqual(from('config/site', 'plain/c.ts'), { external: 'config' });
+});
+
 test('Go imports inside the module link to every non-test file of the package; the standard library is dropped', () => {
   const ctx = ctxOf(['go.mod', 'pkg/util/a.go', 'pkg/util/b.go', 'pkg/util/a_test.go', 'cmd/main.go'], { 'go.mod': 'module example.com/m\n' });
   assert.deepEqual(resolve('go', 'cmd/main.go', 'example.com/m/pkg/util', ctx), { files: ['pkg/util/a.go', 'pkg/util/b.go'] });

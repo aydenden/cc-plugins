@@ -131,6 +131,18 @@ code-map 이 `svelte.config` 를 읽어 SvelteKit 이 만드는 설정을 대신
 
 `alias` 의 값은 문자열로 적힌 것만 읽는다. `path.resolve(…)` 처럼 계산하는 값과 `kit.files.lib` 로 옮긴 `$lib` 은 풀지 못한다. 정답 쪽도 이 둘을 모르므로 이 측정으로는 드러나지 않는다.
 
+### 폴더의 `main` 과 `baseUrl` 을 고친 뒤 (code-map 0.10.3)
+
+eslint 의 불일치 13건과 taxonomy 의 11건이 모두 없어져 두 곳의 정밀도와 재현율이 100% 가 됐다. vite 에서도 놓친 엣지가 3건 줄었다.
+
+- 폴더를 가리키는 import 는 그 폴더 `package.json` 의 진입점을 먼저 보고, 그 파일이 저장소에 없으면 index 를 본다.
+- 별칭으로 풀리지 않는 이름은 `baseUrl` 아래에서 찾는다. `extends` 로 물려받은 `baseUrl` 도 따른다.
+- 다른 파일이 없을 때만 `.d.ts` 를 답으로 쓴다.
+
+정답 쪽은 TypeScript 가 `.d.ts` 를 답으로 내면 선언 파일을 빼고 한 번 더 묻는다. 두 답 가운데 어느 쪽을 이어도 맞은 것으로 친다.
+
+vite 의 채점 제외는 9건에서 11건으로 늘었다. 새로 이은 `vite/types/customEvent` 2건이다. 실제로 있는 `types/customEvent.d.ts` 를 가리키지만, 정답 쪽은 빌드하지 않은 패키지의 이름을 판정하지 못한다.
+
 ## Go (2026-12-26, code-map 0.10.1)
 
 `go list` 로 정답을 낼 수 있다. 저장소를 설치하거나 빌드하지 않고, 네트워크와 cgo 를 끈 채 돌린다.

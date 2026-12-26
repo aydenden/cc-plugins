@@ -98,6 +98,9 @@ function parseJsonc(text) {
 
 const dirOf = (p) => (path.posix.dirname(p) === '.' ? '' : path.posix.dirname(p));
 
+/** The files a package.json names as its entry, source first. */
+const entriesOf = (json) => [json?.source, json?.module, json?.main].filter((m) => typeof m === 'string');
+
 /** Workspace package name → its folder and the manifest fields that point at its entry. */
 function workspacePackages(manifests) {
   const out = new Map();
@@ -105,16 +108,20 @@ function workspacePackages(manifests) {
     if (path.posix.basename(p) !== 'package.json') continue;
     const json = parseJsonc(text);
     if (typeof json?.name !== 'string' || !json.name) continue;
-    out.set(json.name, { dir: dirOf(p), exports: json.exports, main: [json.source, json.module, json.main].filter((m) => typeof m === 'string') });
+    out.set(json.name, { dir: dirOf(p), exports: json.exports, main: entriesOf(json) });
   }
   return out;
 }
 
-/** Folder of each package.json → its `imports` map, null when it has none: it still ends the search upwards. */
-function packageImports(manifests) {
+/**
+ * Folder of each package.json, named or not → its entries and its `imports` map, null when it has
+ * none: it still ends the search upwards.
+ */
+function packageFolders(manifests) {
   return new Map(Object.entries(manifests)
     .filter(([p]) => path.posix.basename(p) === 'package.json')
-    .map(([p, text]) => [dirOf(p), parseJsonc(text)?.imports ?? null]));
+    .map(([p, text]) => [dirOf(p), parseJsonc(text)])
+    .map(([dir, json]) => [dir, { imports: json?.imports ?? null, main: entriesOf(json) }]));
 }
 
 const TS_CONFIG = /^(ts|js)config(\..+)?\.json$/;
@@ -168,8 +175,9 @@ function kitPaths(text) {
 
 /**
  * Path-alias scopes from tsconfig/jsconfig files, deepest folder first. A config without its own
- * `paths` takes them from a repo config it `extends`; the targets are relative to the folder of
- * the config that wrote them, or to its baseUrl. The config SvelteKit generates is rarely committed,
+ * `paths` or `baseUrl` takes it from a repo config it `extends`; the targets are relative to baseUrl,
+ * or without one to the folder of the config that wrote them. baseUrl is itself a last rule: any
+ * bare name may be a path under it. The config SvelteKit generates is rarely committed,
  * so a missing one is stood in for; its aliases hold in the app folder even when no tsconfig extends
  * it, since the bundler applies them too.
  * @returns {Array<{dir: string, rules: Array<{pre: string, post: string, star: boolean, targets: string[]}>}>}
@@ -187,29 +195,33 @@ function aliasScopes(manifests) {
     const cfg = configs.get(p);
     if (!cfg || seen.has(p)) return null;
     seen.add(p);
-    const own = cfg.compilerOptions?.paths;
-    if (own && typeof own === 'object') return { paths: own, base: path.posix.join(dirOf(p), cfg.compilerOptions.baseUrl ?? '.') };
+    const { paths, baseUrl } = cfg.compilerOptions ?? {};
+    let found = {
+      ...(paths && typeof paths === 'object' ? { paths, pathsDir: dirOf(p) } : {}),
+      ...(typeof baseUrl === 'string' ? { baseUrl: path.posix.join(dirOf(p), baseUrl) } : {}),
+    };
     for (const ext of [cfg.extends].flat().filter((e) => typeof e === 'string' && e.startsWith('.'))) {
       const target = norm(path.posix.join(dirOf(p), ext));
-      const found = effective(target.endsWith('.json') ? target : `${target}.json`, seen);
-      if (found) return found;
+      found = { ...effective(target.endsWith('.json') ? target : `${target}.json`, seen), ...found };
     }
-    return null;
+    return found;
   };
   const byDir = new Map();
   // the app folder's own configs come first, so their rules win over the generated ones
   for (const [p, dir] of [...[...configs.keys()].map((p) => [p, dirOf(p)]), ...kits.map((k) => [k.generated, k.dir])]) {
     const found = effective(p, new Set());
-    if (!found) continue;
-    const rules = Object.entries(found.paths).map(([key, targets]) => {
+    if (!found?.paths && found?.baseUrl === undefined) continue;
+    const base = found.baseUrl ?? found.pathsDir;
+    const rules = Object.entries(found.paths ?? {}).map(([key, targets]) => {
       const star = key.indexOf('*');
       return {
         pre: star < 0 ? key : key.slice(0, star),
         post: star < 0 ? '' : key.slice(star + 1),
         star: star >= 0,
-        targets: [targets].flat().filter((t) => typeof t === 'string').map((t) => path.posix.join(found.base, t)),
+        targets: [targets].flat().filter((t) => typeof t === 'string').map((t) => path.posix.join(base, t)),
       };
     });
+    if (found.baseUrl !== undefined) rules.push({ pre: '', post: '', star: true, targets: [path.posix.join(found.baseUrl, '*')] });
     byDir.set(dir, [...(byDir.get(dir) ?? []), ...rules]);
   }
   return [...byDir].map(([dir, rules]) => ({ dir, rules: rules.sort((a, b) => b.pre.length - a.pre.length) }))
@@ -313,29 +325,40 @@ export function makeContext(files, manifests = {}) {
   };
   return {
     set: new Set(files), files, byDir, goModules, cargoDirs, index,
-    packages: workspacePackages(manifests), packageImports: packageImports(manifests), aliases: aliasScopes(manifests), projects: dotnetProjects(manifests),
+    packages: workspacePackages(manifests), packageFolders: packageFolders(manifests), aliases: aliasScopes(manifests), projects: dotnetProjects(manifests),
   };
 }
 
 const depthOf = (dir) => (dir ? dir.split('/').length : 0);
 const norm = (p) => path.posix.normalize(p).replace(/^\.\//, '');
 
+const declarationExt = (file) => `.d.${/\.([mc])js$/.exec(file)?.[1] ?? ''}ts`;
+
 function firstExisting(ctx, candidates) {
   return candidates.map(norm).find((c) => ctx.set.has(c)) ?? null;
 }
 
-/** The repo file a JS path names, tried as written, with each extension, .js→.ts and .jsx→.tsx, and as a folder index. */
+/**
+ * The repo file a JS path names: as written, with each extension, .js→.ts and .jsx→.tsx, as a folder
+ * with a package.json entry or an index, and last a type declaration, which only stands for a file
+ * that is not there.
+ */
 function jsFile(ctx, written) {
   // normalized once, so every candidate below is already normal; many files import the same path
   const base = norm(written);
   const memo = ctx.index.jsFiles;
   if (memo.has(base)) return memo.get(base);
   const stem = base.replace(/\.([mc]?js|jsx)$/, '');
-  const dir = base === '' || base === '.' ? '' : base.endsWith('/') ? base : `${base}/`;
+  const folder = base === '.' ? '' : base.replace(/\/$/, '');
+  const dir = folder && `${folder}/`;
   let hit = ctx.set.has(base) ? base : null;
   for (const e of JS_EXTS) if (!hit && ctx.set.has(base + e)) hit = base + e;
   for (const e of JS_EXTS) if (!hit && ctx.set.has(stem + e)) hit = stem + e;
+  // set before the entries are followed, so a `main` that names its own folder ends there
+  memo.set(base, hit);
+  for (const m of ctx.packageFolders.get(folder)?.main ?? []) hit ??= jsFile(ctx, `${dir}${m}`);
   for (const e of JS_EXTS) if (!hit && ctx.set.has(`${dir}index${e}`)) hit = `${dir}index${e}`;
+  for (const f of [`${base}.d.ts`, `${stem}${declarationExt(base)}`, `${dir}index.d.ts`]) if (!hit && ctx.set.has(f)) hit = f;
   memo.set(base, hit);
   return hit;
 }
@@ -451,8 +474,8 @@ function hashTargets(ctx, from, spec) {
   const aliased = aliasFile(ctx, aliasScopeOf(ctx, from), spec);
   if (aliased) return { files: [aliased] };
   let dir = dirOf(from);
-  while (dir && !ctx.packageImports.has(dir)) dir = dirOf(dir);
-  const targets = mappedTargets(ctx.packageImports.get(dir) ?? {}, spec);
+  while (dir && !ctx.packageFolders.has(dir)) dir = dirOf(dir);
+  const targets = mappedTargets(ctx.packageFolders.get(dir)?.imports ?? {}, spec);
   for (const t of targets.filter((x) => x.startsWith('./'))) {
     const hit = jsFile(ctx, path.posix.join(dir, t));
     if (hit) return { files: [hit] };
