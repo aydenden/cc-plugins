@@ -269,7 +269,7 @@ export function makeContext(files, manifests = {}) {
     .filter(([p]) => path.posix.basename(p) === 'go.mod')
     .map(([p, text]) => ({ dir: path.posix.dirname(p) === '.' ? '' : path.posix.dirname(p), module: /^module\s+(\S+)/m.exec(text)?.[1] }))
     .filter((m) => m.module)
-    .sort((a, b) => b.module.length - a.module.length);
+    .sort((a, b) => depthOf(a.dir) - depthOf(b.dir));
   const byDir = new Map();
   for (const f of files) {
     const d = path.posix.dirname(f);
@@ -317,6 +317,7 @@ export function makeContext(files, manifests = {}) {
   };
 }
 
+const depthOf = (dir) => (dir ? dir.split('/').length : 0);
 const norm = (p) => path.posix.normalize(p).replace(/^\.\//, '');
 
 function firstExisting(ctx, candidates) {
@@ -505,17 +506,29 @@ function pyAnswer(dir, spec, ctx) {
   return local ? null : { external: mod[0] };
 }
 
-function goTargets(_from, spec, ctx) {
-  return remembered(ctx, `go\0${spec}`, () => goAnswer(spec, ctx));
+function goTargets(from, spec, ctx) {
+  const dir = path.posix.dirname(from);
+  const own = remembered(ctx, `gomod\0${dir}`, () => ctx.goModules.findLast((g) => !g.dir || dir === g.dir || dir.startsWith(`${g.dir}/`)));
+  return remembered(ctx, `go\0${own?.dir}\0${spec}`, () => goAnswer(own, spec, ctx));
 }
 
-function goAnswer(spec, ctx) {
-  const m = ctx.goModules.find((g) => spec === g.module || spec.startsWith(`${g.module}/`));
-  if (m) {
-    const dir = norm(path.posix.join(m.dir, spec.slice(m.module.length).replace(/^\//, ''))) || '.';
-    const files = (ctx.byDir.get(dir) ?? []).filter((f) => f.endsWith('.go') && !f.endsWith('_test.go'));
-    return files.length ? { files } : null;
+/**
+ * The package a file of module `own` names: in its vendor folder, else in itself, else in the module
+ * nearest the repo root that has it. A test stub may carry the name of the real module.
+ */
+function goAnswer(own, spec, ctx) {
+  const inFolder = (...parts) => (ctx.byDir.get(path.posix.join(...parts)) ?? []).filter((f) => f.endsWith('.go') && !f.endsWith('_test.go'));
+  const named = ctx.goModules.filter((g) => spec === g.module || spec.startsWith(`${g.module}/`));
+  const inModule = (g) => inFolder(g.dir, spec.slice(g.module.length + 1));
+  const candidates = [
+    ...(own ? [() => inFolder(own.dir, 'vendor', spec)] : []),
+    ...[...named.filter((g) => g === own), ...named].map((g) => () => inModule(g)),
+  ];
+  for (const look of candidates) {
+    const files = look();
+    if (files.length) return { files };
   }
+  if (named.length) return null;
   const first = spec.split('/')[0];
   if (!first.includes('.')) return null; // standard library
   return { external: spec.split('/').slice(0, 3).join('/') };

@@ -235,6 +235,28 @@ test('Go imports inside the module link to every non-test file of the package; t
   assert.deepEqual(resolve('go', 'cmd/main.go', 'github.com/x/y/z', ctx), { external: 'github.com/x/y' });
 });
 
+test('two go modules of one name: a file means its own, any other file the one nearest the root', () => {
+  const ctx = ctxOf(
+    ['go.mod', 'main.go', 'pkg/util/a.go', 'pkg/only/o.go', 'test/stub/go.mod', 'test/stub/main.go', 'test/stub/pkg/util/s.go', 'tools/go.mod', 'tools/t.go'],
+    { 'test/stub/go.mod': 'module example.com/m\n', 'go.mod': 'module example.com/m\n', 'tools/go.mod': 'module example.com/tools\n' },
+  );
+  const util = (from) => resolve('go', from, 'example.com/m/pkg/util', ctx);
+  assert.deepEqual(util('main.go'), { files: ['pkg/util/a.go'] });
+  assert.deepEqual(util('test/stub/main.go'), { files: ['test/stub/pkg/util/s.go'] });
+  assert.deepEqual(util('tools/t.go'), { files: ['pkg/util/a.go'] });
+  assert.deepEqual(resolve('go', 'test/stub/main.go', 'example.com/m/pkg/only', ctx), { files: ['pkg/only/o.go'] });
+});
+
+test('a go module reads the packages in its own vendor folder, and only it does', () => {
+  const ctx = ctxOf(
+    ['go.mod', 'main.go', 'sub/go.mod', 'sub/s.go', 'sub/vendor/github.com/x/y/z/z.go', 'sub/vendor/github.com/x/y/z/z_test.go', 'sub/vendor/github.com/x/y/w/w.go'],
+    { 'go.mod': 'module example.com/m\n', 'sub/go.mod': 'module example.com/sub\n' },
+  );
+  assert.deepEqual(resolve('go', 'sub/s.go', 'github.com/x/y/z', ctx), { files: ['sub/vendor/github.com/x/y/z/z.go'] });
+  assert.deepEqual(resolve('go', 'sub/vendor/github.com/x/y/z/z.go', 'github.com/x/y/w', ctx), { files: ['sub/vendor/github.com/x/y/w/w.go'] });
+  assert.deepEqual(resolve('go', 'main.go', 'github.com/x/y/z', ctx), { external: 'github.com/x/y' });
+});
+
 test('Java imports resolve by package path, including wildcards and static members', () => {
   const ctx = ctxOf(['src/main/java/com/acme/billing/Invoice.java', 'src/main/java/com/acme/Util.java', 'src/main/java/com/acme/model/A.kt']);
   assert.deepEqual(resolve('java', 'x.java', 'com.acme.billing.Invoice', ctx), { files: ['src/main/java/com/acme/billing/Invoice.java'] });

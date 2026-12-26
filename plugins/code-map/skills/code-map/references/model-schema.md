@@ -44,7 +44,7 @@ tree-sitter 문법으로 읽고, 문법이 설치돼 있지 않으면 정규식�
 |---|---|---|
 | JS/TS | `import … from`, `export … from`, `import '…'`, `require()`, `import()` (상대경로 + 확장자·index·`.js→.ts`·`.jsx→.tsx`), `import(new URL('…', import.meta.url))`, tsconfig/jsconfig `paths` 별칭(가장 가까운 상위 설정, 상대 `extends`), SvelteKit 의 `$lib` 과 `svelte.config` 의 `alias` 중 문자열로 적힌 값(커밋된 `.svelte-kit/tsconfig.json` 이 있으면 그쪽), 워크스페이스 패키지(`package.json` `name` → `exports`·`main` 중 저장소에 있는 파일, 없으면 `src/index`), 가장 가까운 `package.json` 의 `imports`(`#name`) | 변수·식으로 만든 경로, import 속성을 붙인 `export … from`, `exports`·`imports` 의 실행 환경별 조건(적힌 순서로 있는 파일을 고른다), `/vite.svg` 같은 루트 절대 경로(정적 자원이라 무시), 패키지 이름 `extends`, `svelte.config` 의 식으로 계산한 `alias` 와 `kit.files.lib` |
 | Python | `from x import y`, `import x` (루트·`src/`·같은 폴더 기준) | `importlib` 동적 로드, 네임스페이스 패키지 일부 |
-| Go | `go.mod` 모듈 안 import → 그 패키지의 모든 비테스트 파일 | build tag 로 갈리는 파일 |
+| Go | 저장소 안 모듈의 import → 그 패키지의 모든 비테스트 파일. 묻는 파일이 속한 모듈의 `vendor`, 그 모듈, 저장소 루트에 가까운 모듈 순서로 찾는다 | build tag 로 갈리는 파일 |
 | Java/Kotlin | `import a.b.C`, `a.b.*`, `import static` | 같은 패키지 안 암묵 참조 |
 | C/C++ | `#include "…"`(옆 → include 루트), `<…>`(루트) | 시스템·생성 헤더(무시) |
 | Rust | `mod x;`, `use crate::…`, `use super::…` | `#[path]`, 매크로가 만든 모듈 |
