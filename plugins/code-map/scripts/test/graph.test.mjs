@@ -125,6 +125,73 @@ test('JS path aliases resolve by the nearest tsconfig/jsconfig above the file, t
   assert.deepEqual(resolve('js', 'packages/ui/src/y.ts', '@/components/ui/button', ctx), { external: '@/components' });
 });
 
+test('SvelteKit $lib names src/lib of the app, whether or not a tsconfig extends the generated one', () => {
+  const files = [
+    'apps/a/svelte.config.js', 'apps/a/tsconfig.json', 'apps/a/scripts/tsconfig.json', 'apps/a/scripts/gen.ts',
+    'apps/a/src/routes/+page.svelte', 'apps/a/src/lib/index.ts', 'apps/a/src/lib/ui/Button.svelte',
+    'apps/b/svelte.config.js', 'apps/b/src/app.js', 'apps/b/src/lib/index.js',
+    'other/src/lib/index.ts', 'other/main.ts',
+  ];
+  const ctx = ctxOf(files, {
+    'apps/a/svelte.config.js': 'export default { kit: {} };\n',
+    'apps/a/tsconfig.json': '{ "extends": "./.svelte-kit/tsconfig.json" }',
+    'apps/a/scripts/tsconfig.json': '{ "extends": "../.svelte-kit/tsconfig.json" }',
+    'apps/b/svelte.config.js': 'export default { kit: {} };\n',
+  });
+  const page = 'apps/a/src/routes/+page.svelte';
+  assert.deepEqual(resolve('js', page, '$lib', ctx), { files: ['apps/a/src/lib/index.ts'] });
+  assert.deepEqual(resolve('js', page, '$lib/ui/Button.svelte', ctx), { files: ['apps/a/src/lib/ui/Button.svelte'] });
+  assert.deepEqual(resolve('js', 'apps/a/scripts/gen.ts', '$lib', ctx), { files: ['apps/a/src/lib/index.ts'] });
+  assert.deepEqual(resolve('js', 'apps/b/src/app.js', '$lib', ctx), { files: ['apps/b/src/lib/index.js'] });
+  assert.deepEqual(resolve('js', 'other/main.ts', '$lib', ctx), { external: '$lib' }, 'a folder without svelte.config has no $lib');
+});
+
+test('SvelteKit aliases written as literals in svelte.config resolve; computed ones are left alone', () => {
+  const files = [
+    'svelte.config.js', 'tsconfig.json', 'src/app.ts', 'src/lib/index.ts', '.velite/index.js', 'src/parts/a.ts', 'src/one.ts',
+    'src/exact/index.ts', 'elsewhere/b.ts', 'src/late.ts', 'src/commented.ts',
+  ];
+  const ctx = ctxOf(files, {
+    'tsconfig.json': '{ "extends": "./.svelte-kit/tsconfig.json" }',
+    'svelte.config.js': `import path from 'node:path';
+      const quote = /["']/; // alias: { $commented: 'src/commented.ts' }
+      export default { kit: {
+        adapter: adapter({ alias: true }),
+        alias: {
+          '$content/*': '.velite/*',
+          $parts: './src/parts',
+          "$one": "src/one.ts", /* $commented: 'src/commented.ts', */
+          $exact: 'src/exact',
+          '$exact/*': 'elsewhere/*',
+          $computed: path.resolve('./src/one.ts'),
+          $joined: 'src/' + 'one.ts',
+          $nested: { $inner: 'src/one.ts' },
+          ...more,
+          $late: \`src/late.ts\`,
+        },
+        paths: { base: 'src/one.ts' },
+      } };`,
+  });
+  const at = (spec) => resolve('js', 'src/app.ts', spec, ctx);
+  assert.deepEqual(at('$content/index.js'), { files: ['.velite/index.js'] });
+  assert.deepEqual(at('$parts/a'), { files: ['src/parts/a.ts'] }, 'a folder alias covers what is under it');
+  assert.deepEqual(at('$one'), { files: ['src/one.ts'] });
+  assert.deepEqual(at('$exact'), { files: ['src/exact/index.ts'] });
+  assert.deepEqual(at('$exact/b'), { files: ['elsewhere/b.ts'] });
+  assert.deepEqual(at('$late'), { files: ['src/late.ts'] });
+  assert.deepEqual(at('$lib'), { files: ['src/lib/index.ts'] });
+  for (const spec of ['$computed', '$joined', '$nested', '$inner', '$commented', 'base']) assert.deepEqual(at(spec), { external: spec });
+});
+
+test('a committed .svelte-kit/tsconfig.json is believed over svelte.config', () => {
+  const ctx = ctxOf(['svelte.config.js', '.svelte-kit/tsconfig.json', 'src/app.js', 'src/lib/index.js', 'src/kept/index.js'], {
+    'svelte.config.js': "export default { kit: { alias: { $x: 'src/lib' } } };",
+    '.svelte-kit/tsconfig.json': '{ "compilerOptions": { "paths": { "$lib": ["../src/kept"] } } }',
+  });
+  assert.deepEqual(resolve('js', 'src/app.js', '$lib', ctx), { files: ['src/kept/index.js'] });
+  assert.deepEqual(resolve('js', 'src/app.js', '$x', ctx), { external: '$x' });
+});
+
 test('a JS path written .jsx finds the .tsx source, the file as written first', () => {
   const ctx = ctxOf(['src/a.tsx', 'src/b.jsx', 'src/b.tsx', 'src/main.ts']);
   assert.deepEqual(resolve('js', 'src/main.ts', './a.jsx', ctx), { files: ['src/a.tsx'] });

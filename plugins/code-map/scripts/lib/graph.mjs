@@ -118,17 +118,71 @@ function packageImports(manifests) {
 }
 
 const TS_CONFIG = /^(ts|js)config(\..+)?\.json$/;
+const KIT_CONFIG = /^svelte\.config\.[cm]?[jt]s$/;
+
+// comments, strings and names are whole tokens. A quoted string ends with its line, so a quote inside
+// a regex literal misreads that line at most
+const JS_TOKEN = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\[\s\S])*`|[\w$]+|\S/g;
+
+/**
+ * The `alias` entries of a svelte.config whose value is a plain string. The file is code and is not
+ * run, so a computed value, a spread or a variable is left out.
+ * @returns {Record<string, string>}
+ */
+function kitAliases(text) {
+  const tokens = (text.match(JS_TOKEN) ?? []).filter((t) => !/^\/[/*]/.test(t));
+  const literal = (t) => (/^(["'`]).*\1$/s.test(t ?? '') && t.length > 1 && !(t[0] === '`' && t.includes('${')) ? t.slice(1, -1) : null);
+  const name = (t) => literal(t) ?? (/^[\w$]+$/.test(t) ? t : null);
+  const out = {};
+  for (let i = 0; i < tokens.length; i++) {
+    if (name(tokens[i]) !== 'alias' || tokens[i + 1] !== ':' || tokens[i + 2] !== '{') continue;
+    for (let j = i + 3, depth = 1; j < tokens.length && depth > 0; j++) {
+      const t = tokens[j];
+      const starts = depth === 1 && (j === i + 3 || tokens[j - 1] === ',');
+      const value = starts && tokens[j + 1] === ':' && /^[,}]$/.test(tokens[j + 3] ?? '') ? literal(tokens[j + 2]) : null;
+      if (value !== null && name(t)) out[name(t)] = value;
+      if (/^[{[(]$/.test(t)) depth++;
+      else if (/^[}\])]$/.test(t)) depth--;
+    }
+  }
+  return out;
+}
+
+/**
+ * The `paths` SvelteKit writes into .svelte-kit/tsconfig.json when it builds, relative to that folder.
+ * A name without `/*` also covers what is under it, unless the config says where that is.
+ */
+function kitPaths(text) {
+  const aliases = { $lib: 'src/lib', ...kitAliases(text) };
+  const out = {};
+  for (const [key, value] of Object.entries(aliases)) {
+    const to = path.posix.join('..', value.replace(/\/\*$/, ''));
+    if (key.endsWith('/*')) out[key] = [`${to}/*`];
+    else {
+      out[key] = [to];
+      if (!Object.hasOwn(aliases, `${key}/*`)) out[`${key}/*`] = [`${to}/*`];
+    }
+  }
+  return out;
+}
 
 /**
  * Path-alias scopes from tsconfig/jsconfig files, deepest folder first. A config without its own
  * `paths` takes them from a repo config it `extends`; the targets are relative to the folder of
- * the config that wrote them, or to its baseUrl.
+ * the config that wrote them, or to its baseUrl. The config SvelteKit generates is rarely committed,
+ * so a missing one is stood in for; its aliases hold in the app folder even when no tsconfig extends
+ * it, since the bundler applies them too.
  * @returns {Array<{dir: string, rules: Array<{pre: string, post: string, star: boolean, targets: string[]}>}>}
  */
 function aliasScopes(manifests) {
   const configs = new Map(Object.entries(manifests)
     .filter(([p]) => TS_CONFIG.test(path.posix.basename(p)))
     .map(([p, text]) => [p, parseJsonc(text)]));
+  const kits = Object.entries(manifests).filter(([p]) => KIT_CONFIG.test(path.posix.basename(p)))
+    .map(([p, text]) => ({ dir: dirOf(p), text, generated: path.posix.join(dirOf(p), '.svelte-kit/tsconfig.json') }));
+  for (const { generated, text } of kits) {
+    if (!configs.has(generated)) configs.set(generated, { compilerOptions: { paths: kitPaths(text) } });
+  }
   const effective = (p, seen) => {
     const cfg = configs.get(p);
     if (!cfg || seen.has(p)) return null;
@@ -143,7 +197,8 @@ function aliasScopes(manifests) {
     return null;
   };
   const byDir = new Map();
-  for (const p of configs.keys()) {
+  // the app folder's own configs come first, so their rules win over the generated ones
+  for (const [p, dir] of [...[...configs.keys()].map((p) => [p, dirOf(p)]), ...kits.map((k) => [k.generated, k.dir])]) {
     const found = effective(p, new Set());
     if (!found) continue;
     const rules = Object.entries(found.paths).map(([key, targets]) => {
@@ -155,19 +210,19 @@ function aliasScopes(manifests) {
         targets: [targets].flat().filter((t) => typeof t === 'string').map((t) => path.posix.join(found.base, t)),
       };
     });
-    byDir.set(dirOf(p), [...(byDir.get(dirOf(p)) ?? []), ...rules]);
+    byDir.set(dir, [...(byDir.get(dir) ?? []), ...rules]);
   }
   return [...byDir].map(([dir, rules]) => ({ dir, rules: rules.sort((a, b) => b.pre.length - a.pre.length) }))
     .sort((a, b) => b.dir.length - a.dir.length);
 }
 
 /**
- * Whether resolution needs a file's text: go.mod, package.json, tsconfig/jsconfig, a C# project.
+ * Whether resolution needs a file's text: go.mod, package.json, tsconfig/jsconfig, svelte.config, a C# project.
  * @param {string} file repo-relative
  */
 export function isManifest(file) {
   const base = path.posix.basename(file);
-  return base === 'go.mod' || base === 'package.json' || TS_CONFIG.test(base) || base.endsWith('.csproj');
+  return base === 'go.mod' || base === 'package.json' || TS_CONFIG.test(base) || KIT_CONFIG.test(base) || base.endsWith('.csproj');
 }
 
 /**
@@ -207,7 +262,7 @@ function dotnetProjects(manifests) {
 /**
  * Per-repo lookup tables that resolution needs. Built once from the file list.
  * @param {string[]} files repo-relative, '/'-separated
- * @param {Record<string, string>} [manifests] repo-relative path → text, for go.mod, package.json and tsconfig/jsconfig files
+ * @param {Record<string, string>} [manifests] repo-relative path → text, for the files isManifest names
  */
 export function makeContext(files, manifests = {}) {
   const goModules = Object.entries(manifests)
