@@ -1,8 +1,8 @@
 {
   "repos": {
-    "spring-petclinic": {"framework": "spring", "url": "https://github.com/spring-projects/spring-petclinic.git", "commit": "3be767b4d6ebde5e331302c546d31a3e6884737c"},
-    "mall": {"framework": "spring", "url": "https://github.com/macrozheng/mall.git", "commit": "dcaa93b3150352e5044708d7211b5bed0af4509f"},
-    "halo": {"framework": "spring", "url": "https://github.com/halo-dev/halo.git", "commit": "fa2493a8eb2808a69d678b67101bd1fc1d8fd7b5"},
+    "spring-petclinic": {"framework": "spring", "url": "https://github.com/spring-projects/spring-petclinic.git", "commit": "3be767b4d6ebde5e331302c546d31a3e6884737c", "guard": "all"},
+    "mall": {"framework": "spring", "url": "https://github.com/macrozheng/mall.git", "commit": "dcaa93b3150352e5044708d7211b5bed0af4509f", "guard": "all"},
+    "halo": {"framework": "spring", "url": "https://github.com/halo-dev/halo.git", "commit": "fa2493a8eb2808a69d678b67101bd1fc1d8fd7b5", "guard": "all"},
     "CleanArchitecture": {"framework": "aspnet", "url": "https://github.com/ardalis/CleanArchitecture.git", "commit": "871e44bb1733ccd087d1ae4d825d1894ab326b09"},
     "eShop": {"framework": "aspnet", "url": "https://github.com/dotnet/eShop.git", "commit": "f75cb1d7f56b6a65dbe0eb578a3e8317a542d6bd"},
     "jellyfin": {"framework": "aspnet", "url": "https://github.com/jellyfin/jellyfin.git", "commit": "ffe846719ecd80449edb51ad0aaf67dbea139534"},

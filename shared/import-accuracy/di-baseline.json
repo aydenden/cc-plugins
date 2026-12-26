@@ -23,5 +23,68 @@
     "edges": 10030,
     "unscored": 0,
     "known": {}
+  },
+  "spring-petclinic": {
+    "edges": 91,
+    "unscored": 0,
+    "pairs": 0,
+    "links": 0,
+    "known": {}
+  },
+  "mall": {
+    "edges": 1075,
+    "unscored": 0,
+    "pairs": 73,
+    "links": 74,
+    "known": {
+      "di wrong fact mall-portal/src/main/java/com/macro/mall/portal/component/OrderTimeOutCancelTask.java → mall-portal/src/main/java/com/macro/mall/portal/service/impl/OmsPortalOrderServiceImpl.java": "@Component 를 주석으로 끈 클래스의 @Autowired 필드다. 필드의 애너테이션만으로 주입을 요청한 것으로 보므로 잇는다. 애너테이션이 없는 상위 클래스의 필드 주입을 놓치지 않으려는 선택이다"
+    }
+  },
+  "halo": {
+    "edges": 7055,
+    "unscored": 0,
+    "pairs": 545,
+    "links": 545,
+    "known": {
+      "missed application/src/main/java/run/halo/app/content/CategoryPostCountUpdater.java → api/src/main/java/run/halo/app/extension/controller/Reconciler.java": "상위 타입의 중첩 타입을 이름만으로 쓴다. 상속을 따라가야 알 수 있어 읽지 않는다",
+      "missed application/src/main/java/run/halo/app/content/PostHideFromListStateUpdater.java → api/src/main/java/run/halo/app/extension/controller/Reconciler.java": "상위 타입의 중첩 타입을 이름만으로 쓴다. 상속을 따라가야 알 수 있어 읽지 않는다",
+      "missed application/src/main/java/run/halo/app/content/stats/TagPostCountUpdater.java → api/src/main/java/run/halo/app/extension/controller/Reconciler.java": "상위 타입의 중첩 타입을 이름만으로 쓴다. 상속을 따라가야 알 수 있어 읽지 않는다",
+      "missed application/src/main/java/run/halo/app/core/endpoint/AttachmentHandler.java → api/src/main/java/run/halo/app/infra/SystemSetting.java": "중첩 타입이나 그 안의 상수를 가리키는 import 다. 클래스가 두 단계 위에 있어 찾지 못한다",
+      "missed application/src/main/java/run/halo/app/plugin/SharedApplicationContextFactory.java → api/src/main/java/run/halo/app/extension/ReactivePresentationExtensionClient.java": "코드 안에 전체 이름(a.b.C)으로 적은 타입이다. 이름만으로 찾는 방식이라 읽지 않는다",
+      "missed application/src/main/java/run/halo/app/plugin/SharedApplicationContextFactory.java → api/src/main/java/run/halo/app/localization/ResourcePresentationService.java": "코드 안에 전체 이름(a.b.C)으로 적은 타입이다. 이름만으로 찾는 방식이라 읽지 않는다",
+      "missed application/src/main/java/run/halo/app/theme/ReactiveSpelVariableExpressionEvaluator.java → application/src/main/java/run/halo/app/theme/HaloViewResolver.java": "중첩 타입이나 그 안의 상수를 가리키는 import 다. 클래스가 두 단계 위에 있어 찾지 못한다",
+      "missed application/src/main/java/run/halo/app/theme/dialect/EvaluationContextEnhancer.java → application/src/main/java/run/halo/app/theme/HaloViewResolver.java": "중첩 타입이나 그 안의 상수를 가리키는 import 다. 클래스가 두 단계 위에 있어 찾지 못한다",
+      "missed application/src/main/java/run/halo/app/theme/finders/impl/SinglePageConversionServiceImpl.java → api/src/main/java/run/halo/app/core/extension/content/Post.java": "중첩 타입이나 그 안의 상수를 가리키는 import 다. 클래스가 두 단계 위에 있어 찾지 못한다",
+      "missed application/src/test/java/run/halo/app/core/reconciler/TagReconcilerTest.java → api/src/main/java/run/halo/app/extension/controller/Reconciler.java": "TagReconciler.Request 처럼 하위 클래스를 거쳐 상속한 중첩 타입을 부른다. 상속을 따라가야 알 수 있어 읽지 않는다",
+      "missed application/src/test/java/run/halo/app/extension/DefaultSchemeManagerTest.java → application/src/main/java/run/halo/app/extension/index/IndexSnapshotManager.java": "코드 안에 전체 이름(a.b.C)으로 적은 타입이다. 이름만으로 찾는 방식이라 읽지 않는다",
+      "missed application/src/test/java/run/halo/app/extension/DefaultSchemeManagerTest.java → application/src/test/java/run/halo/app/extension/index/IndexEngineTestSupport.java": "코드 안에 전체 이름(a.b.C)으로 적은 타입이다. 이름만으로 찾는 방식이라 읽지 않는다",
+      "missed application/src/test/java/run/halo/app/extension/index/IndexDumpRestoreTest.java → api/src/main/java/run/halo/app/extension/ConfigMap.java": "코드 안에 전체 이름(a.b.C)으로 적은 타입이다. 이름만으로 찾는 방식이라 읽지 않는다",
+      "missed application/src/test/java/run/halo/app/extension/index/IndexSnapshotLifecycleTest.java → application/src/main/java/run/halo/app/plugin/PluginShutdownLifecycle.java": "코드 안에 전체 이름(a.b.C)으로 적은 타입이다. 이름만으로 찾는 방식이라 읽지 않는다",
+      "missed application/src/test/java/run/halo/app/extension/store/ReactiveExtensionStoreClientImplTest.java → application/src/main/java/run/halo/app/extension/index/IndexSnapshotWriteBarrier.java": "코드 안에 전체 이름(a.b.C)으로 적은 타입이다. 이름만으로 찾는 방식이라 읽지 않는다",
+      "missed application/src/test/java/run/halo/app/migration/impl/MigrationServiceImplTest.java → application/src/main/java/run/halo/app/extension/index/IndexSnapshotWriteBarrier.java": "코드 안에 전체 이름(a.b.C)으로 적은 타입이다. 이름만으로 찾는 방식이라 읽지 않는다",
+      "missed application/src/test/java/run/halo/app/security/DefaultUserDetailServiceTest.java → api/src/main/java/run/halo/app/core/extension/User.java": "코드 안에 전체 이름(a.b.C)으로 적은 타입이다. 이름만으로 찾는 방식이라 읽지 않는다",
+      "missed application/src/test/java/run/halo/app/security/authentication/login/LoginReactiveAuthenticationManagerTest.java → api/src/main/java/run/halo/app/core/extension/User.java": "코드 안에 전체 이름(a.b.C)으로 적은 타입이다. 이름만으로 찾는 방식이라 읽지 않는다",
+      "missed application/src/test/java/run/halo/app/security/switchuser/SwitchUserConfigurerTest.java → api/src/main/java/run/halo/app/core/extension/User.java": "코드 안에 전체 이름(a.b.C)으로 적은 타입이다. 이름만으로 찾는 방식이라 읽지 않는다",
+      "missed application/src/test/java/run/halo/app/theme/finders/impl/PostFinderImplTest.java → application/src/main/java/run/halo/app/content/CategoryService.java": "코드 안에 전체 이름(a.b.C)으로 적은 타입이다. 이름만으로 찾는 방식이라 읽지 않는다",
+      "missed application/src/test/java/run/halo/app/theme/finders/impl/PostPublicQueryServiceImplTest.java → application/src/main/java/run/halo/app/theme/finders/vo/ContentVo.java": "코드 안에 전체 이름(a.b.C)으로 적은 타입이다. 이름만으로 찾는 방식이라 읽지 않는다",
+      "missed application/src/test/java/run/halo/app/theme/finders/impl/PostPublicQueryServiceImplTest.java → application/src/main/java/run/halo/app/theme/router/ReactiveQueryPostPredicateResolver.java": "코드 안에 전체 이름(a.b.C)으로 적은 타입이다. 이름만으로 찾는 방식이라 읽지 않는다",
+      "missed application/src/test/java/run/halo/app/theme/finders/impl/SinglePageConversionServiceImplTest.java → application/src/main/java/run/halo/app/theme/finders/vo/ContentVo.java": "코드 안에 전체 이름(a.b.C)으로 적은 타입이다. 이름만으로 찾는 방식이라 읽지 않는다",
+      "wrong application/src/main/java/run/halo/app/extension/index/query/QueryVisitor.java → api/src/main/java/run/halo/app/extension/index/query/AllCondition.java": "원문에서는 실제 참조다. 정답기가 레코드 패턴(case And(var a, var b))을 타입 자리로 읽지 않는다",
+      "wrong application/src/main/java/run/halo/app/extension/index/query/QueryVisitor.java → api/src/main/java/run/halo/app/extension/index/query/And.java": "원문에서는 실제 참조다. 정답기가 레코드 패턴(case And(var a, var b))을 타입 자리로 읽지 않는다",
+      "wrong application/src/main/java/run/halo/app/extension/index/query/QueryVisitor.java → api/src/main/java/run/halo/app/extension/index/query/EqualCondition.java": "원문에서는 실제 참조다. 정답기가 레코드 패턴(case And(var a, var b))을 타입 자리로 읽지 않는다",
+      "wrong application/src/main/java/run/halo/app/extension/index/query/QueryVisitor.java → api/src/main/java/run/halo/app/extension/index/query/GreaterThanCondition.java": "원문에서는 실제 참조다. 정답기가 레코드 패턴(case And(var a, var b))을 타입 자리로 읽지 않는다",
+      "wrong application/src/main/java/run/halo/app/extension/index/query/QueryVisitor.java → api/src/main/java/run/halo/app/extension/index/query/InCondition.java": "원문에서는 실제 참조다. 정답기가 레코드 패턴(case And(var a, var b))을 타입 자리로 읽지 않는다",
+      "wrong application/src/main/java/run/halo/app/extension/index/query/QueryVisitor.java → api/src/main/java/run/halo/app/extension/index/query/IsNullCondition.java": "원문에서는 실제 참조다. 정답기가 레코드 패턴(case And(var a, var b))을 타입 자리로 읽지 않는다",
+      "wrong application/src/main/java/run/halo/app/extension/index/query/QueryVisitor.java → api/src/main/java/run/halo/app/extension/index/query/LabelEqualsCondition.java": "원문에서는 실제 참조다. 정답기가 레코드 패턴(case And(var a, var b))을 타입 자리로 읽지 않는다",
+      "wrong application/src/main/java/run/halo/app/extension/index/query/QueryVisitor.java → api/src/main/java/run/halo/app/extension/index/query/LabelExistsCondition.java": "원문에서는 실제 참조다. 정답기가 레코드 패턴(case And(var a, var b))을 타입 자리로 읽지 않는다",
+      "wrong application/src/main/java/run/halo/app/extension/index/query/QueryVisitor.java → api/src/main/java/run/halo/app/extension/index/query/LabelInCondition.java": "원문에서는 실제 참조다. 정답기가 레코드 패턴(case And(var a, var b))을 타입 자리로 읽지 않는다",
+      "wrong application/src/main/java/run/halo/app/extension/index/query/QueryVisitor.java → api/src/main/java/run/halo/app/extension/index/query/LabelNotEqualsCondition.java": "원문에서는 실제 참조다. 정답기가 레코드 패턴(case And(var a, var b))을 타입 자리로 읽지 않는다",
+      "wrong application/src/main/java/run/halo/app/extension/index/query/QueryVisitor.java → api/src/main/java/run/halo/app/extension/index/query/LabelNotExistsCondition.java": "원문에서는 실제 참조다. 정답기가 레코드 패턴(case And(var a, var b))을 타입 자리로 읽지 않는다",
+      "wrong application/src/main/java/run/halo/app/extension/index/query/QueryVisitor.java → api/src/main/java/run/halo/app/extension/index/query/LabelNotInCondition.java": "원문에서는 실제 참조다. 정답기가 레코드 패턴(case And(var a, var b))을 타입 자리로 읽지 않는다",
+      "wrong application/src/main/java/run/halo/app/extension/index/query/QueryVisitor.java → api/src/main/java/run/halo/app/extension/index/query/LessThanCondition.java": "원문에서는 실제 참조다. 정답기가 레코드 패턴(case And(var a, var b))을 타입 자리로 읽지 않는다",
+      "wrong application/src/main/java/run/halo/app/extension/index/query/QueryVisitor.java → api/src/main/java/run/halo/app/extension/index/query/NoneCondition.java": "원문에서는 실제 참조다. 정답기가 레코드 패턴(case And(var a, var b))을 타입 자리로 읽지 않는다",
+      "wrong application/src/main/java/run/halo/app/extension/index/query/QueryVisitor.java → api/src/main/java/run/halo/app/extension/index/query/NotCondition.java": "원문에서는 실제 참조다. 정답기가 레코드 패턴(case And(var a, var b))을 타입 자리로 읽지 않는다",
+      "wrong application/src/main/java/run/halo/app/extension/index/query/QueryVisitor.java → api/src/main/java/run/halo/app/extension/index/query/OrCondition.java": "원문에서는 실제 참조다. 정답기가 레코드 패턴(case And(var a, var b))을 타입 자리로 읽지 않는다"
+    }
   }
 }
