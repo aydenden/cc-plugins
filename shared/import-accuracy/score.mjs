@@ -61,6 +61,20 @@ export function summaryOf(s) {
 }
 
 /**
+ * The part of a baseline a run is held to: all of it, or the one repo that was asked for.
+ * @param {Record<string, ReturnType<typeof summaryOf>>} baseline
+ * @param {string} [repo]
+ * @returns {Record<string, ReturnType<typeof summaryOf>>} empty when the baseline lacks that repo
+ */
+export function baselineFor(baseline, repo) {
+  if (!repo) return baseline;
+  return Object.hasOwn(baseline, repo) ? { [repo]: baseline[repo] } : {};
+}
+
+// percentages carry two decimals; without rounding, 64.01 - 63.51 comes out above 0.5
+const drop = (was, is) => Math.round((was - is) * 100) / 100;
+
+/**
  * What got worse than the baseline by more than the tolerance, in points. An empty measurement is a
  * failure: a check that scored nothing must not pass.
  * @param {Record<string, ReturnType<typeof summaryOf>>} now
@@ -73,7 +87,7 @@ export function regressions(now, baseline, tolerance) {
     const is = now[repo];
     if (!is?.edges) { out.push(`${repo}: nothing was scored`); continue; }
     for (const key of ['precision', 'recall']) {
-      if (is[key] === null || was[key] - is[key] > tolerance) out.push(`${repo}: ${key} ${was[key]} → ${is[key]}`);
+      if (is[key] === null || drop(was[key], is[key]) > tolerance) out.push(`${repo}: ${key} ${was[key]} → ${is[key]}`);
     }
     if (is.extraSpecs > was.extraSpecs) out.push(`${repo}: specifiers that are not imports ${was.extraSpecs} → ${is.extraSpecs}`);
   }

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
-import { regressions, scoreRepo, summaryOf } from '../import-accuracy/score.mjs';
+import { baselineFor, regressions, scoreRepo, summaryOf } from '../import-accuracy/score.mjs';
 
 const read = (resolved) => ({ imports: Object.keys(resolved), resolved });
 const one = (specs, resolved, tos) => scoreRepo({ 'a.ts': { specs } }, { 'a.ts': read(resolved) }, tos.map((to) => ({ from: 'a.ts', to })));
@@ -39,6 +41,8 @@ test('a drop within the tolerance passes and a larger one fails', () => {
   assert.deepEqual(regressions({ r: sum(99.5, 100) }, { r: sum(100, 100) }, 0.5), []);
   assert.deepEqual(regressions({ r: sum(99.4, 100) }, { r: sum(100, 100) }, 0.5), ['r: precision 100 → 99.4']);
   assert.equal(regressions({ r: sum(100, 98) }, { r: sum(100, 100) }, 0.5).length, 1);
+  // 64.01 - 63.51 is 0.5000000000000071 in floating point
+  assert.deepEqual(regressions({ r: sum(63.51, 100) }, { r: sum(64.01, 100) }, 0.5), []);
 });
 
 test('more specifiers that are not imports fail', () => {
@@ -52,4 +56,18 @@ test('an empty or missing measurement fails instead of passing', () => {
 
 test('a repo without a baseline fails', () => {
   assert.deepEqual(regressions({ r: sum(100, 100) }, {}, 0.5), ['r: not in the baseline']);
+});
+
+test('one repo is held to its own baseline, and one the baseline lacks is reported', () => {
+  const base = { a: sum(100, 100), b: sum(100, 100) };
+  assert.deepEqual(regressions({ a: sum(100, 100) }, baselineFor(base, 'a'), 0.5), []);
+  assert.deepEqual(regressions({ c: sum(100, 100) }, baselineFor(base, 'c'), 0.5), ['c: not in the baseline']);
+  assert.equal(baselineFor(base), base);
+});
+
+test('a usage error exits 2, apart from the 1 that means worse', () => {
+  const script = fileURLToPath(new URL('../import-accuracy/import-accuracy.mjs', import.meta.url));
+  for (const args of [['--nope'], ['--repo', 'nope']]) {
+    assert.equal(spawnSync(process.execPath, [script, ...args]).status, 2, args.join(' '));
+  }
 });

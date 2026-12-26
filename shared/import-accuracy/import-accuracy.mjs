@@ -16,7 +16,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 
-import { regressions, scoreRepo, summaryOf } from './score.mjs';
+import { baselineFor, regressions, scoreRepo, summaryOf } from './score.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const LIB = new URL('../../plugins/code-map/scripts/lib/', import.meta.url);
@@ -69,9 +69,21 @@ async function measure(name, entry) {
   return scoreRepo(truth, mine, edges);
 }
 
-const { values: args } = parseArgs({ options: {
+const OPTIONS = {
   repo: { type: 'string' }, update: { type: 'boolean' }, details: { type: 'string' }, worker: { type: 'boolean' },
-} });
+};
+
+/** The command line, or exit 2: an uncaught parse error would exit 1, which means "worse". */
+function readArgs() {
+  try {
+    return parseArgs({ options: OPTIONS }).values;
+  } catch (e) {
+    console.error(e.message);
+    return process.exit(2);
+  }
+}
+
+const args = readArgs();
 const corpus = json('corpus.json');
 const names = args.repo ? [args.repo] : Object.keys(corpus.repos);
 if (names.some((n) => !Object.hasOwn(corpus.repos, n))) {
@@ -106,8 +118,7 @@ if (args.worker) {
     fs.writeFileSync(file, `${JSON.stringify({ ...kept, ...now }, null, 2)}\n`);
   } else {
     if (!fs.existsSync(file)) { console.error('no baseline.json yet: run with --update'); process.exit(2); }
-    const base = json('baseline.json');
-    const worse = regressions(now, args.repo ? { [args.repo]: base[args.repo] } : base, corpus.tolerance);
+    const worse = regressions(now, baselineFor(json('baseline.json'), args.repo), corpus.tolerance);
     for (const w of worse) console.error(`worse: ${w}`);
     if (worse.length) process.exit(1);
   }
