@@ -9,7 +9,7 @@ import { HANDED_OFF } from './wave-attention.mjs';
 import { worktreeNameOf } from './wave-plan.mjs';
 
 /** 알린 뒤 이만큼 더 차면 다시 알린다. 도구를 쓸 때마다 같은 말을 하면 그 말이 창을 채운다. */
-const REMIND_STEP = 0.1;
+export const REMIND_STEP = 0.1;
 
 const norm = (p) => String(p ?? '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
 

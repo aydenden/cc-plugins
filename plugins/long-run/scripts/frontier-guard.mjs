@@ -31,7 +31,7 @@
  *   node frontier-guard.mjs --hook                          Stop hook 모드(stdin JSON)
  *   node frontier-guard.mjs --gate                          PreToolUse 모드 — 답을 기다리는 동안 진행을 거부한다
  *   node frontier-guard.mjs --receipt                       UserPromptSubmit·PostToolUse(AskUserQuestion) 모드 — 사람의 말을 영수증으로 남긴다
- *   node frontier-guard.mjs --refresh                       PostToolUse 모드 — 맵을 움직인 명령 뒤 게이트 스냅샷을 고치고, 문턱을 넘은 웨이브 워커에게 넘기는 길을 알린다
+ *   node frontier-guard.mjs --refresh                       PostToolUse 모드 — 맵을 움직인 명령 뒤 게이트 스냅샷을 고치고, 문턱을 넘은 웨이브 워커와 맵의 주인에게 넘기는 길을 알린다
  *
  * 마커는 **worktree 별로** 갈라 두고(`lib/state-root.mjs`), 그 안에서 판정되는 것은 **claim 한 주인
  * 세션 하나**다(`guard-core.mjs` 의 `ownership`). 플러그인은 아무 repo 에서나 열린 세션에 붙으므로
@@ -93,6 +93,7 @@ import {
 } from './lib/guard-core.mjs';
 import { normalizeBdOutput, schemaGaps, shapeMessage, versionOf } from './lib/bd-shape.mjs';
 import { contextFileName, readingOf, resolveContext, transcriptCandidates } from './lib/context-reading.mjs';
+import { ownerHandoffNotice, ownerHandoffRatio } from './lib/owner-handoff.mjs';
 import { BD_TIMEOUT_MS, bdEnvFor, bdReadLine, readMap } from './lib/read-map.mjs';
 import { repoKeyOf, repoRootOf, stateRoot } from './lib/state-root.mjs';
 import { assigneeOf, claimCommand, closeCommand, timingReport } from './lib/ticket.mjs';
@@ -412,7 +413,7 @@ function measure(transcriptPath, sessionId) {
   return resolveContext({ reading, usage, model });
 }
 
-/** 트랜스크립트의 끝에서 이만큼만 읽는다. 워커 기록은 수십 MB 까지 자라고 이 훅은 셸 호출마다 돈다. */
+/** 트랜스크립트의 끝에서 이만큼만 읽는다. 기록은 수십 MB 까지 자라고 이 훅은 도구 호출마다 돈다. */
 const TAIL_BYTES = 512 * 1024;
 
 function readTail(file) {
@@ -427,6 +428,9 @@ function readTail(file) {
   }
   return buffer.toString('utf8');
 }
+
+const tellAfterTool = (additionalContext) =>
+  console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext } }));
 
 /** 웨이브의 워커 세션이 인계 문턱을 넘었으면 넘기는 길을 도구 결과에 덧붙인다. 알린 비율은 세션별로 남긴다. */
 function tellWorker(input) {
@@ -443,8 +447,30 @@ function tellWorker(input) {
   const ratio = workerHandoffRatio(resolveContext({ usage, model }), readJson(file)?.ratio);
   if (ratio === null) return;
   writeMarker(file, { ticket, ratio, at: new Date().toISOString() });
-  const additionalContext = workerHandoffNotice({ ticket, ratio, terminal: process.env.ORCA_TERMINAL_HANDLE });
-  console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext } }));
+  tellAfterTool(workerHandoffNotice({ ticket, ratio, terminal: process.env.ORCA_TERMINAL_HANDLE }));
+}
+
+/**
+ * 맵의 주인 세션이 작업 도중 인계 문턱을 넘었으면 넘기라고 도구 결과에 덧붙인다. 알린 비율은 세션별로 남긴다.
+ *
+ * 🚨 토큰은 트랜스크립트에서 읽고 남은 측정에서는 창만 쓴다. 남은 토큰은 턴이 끝날 때 재는 값이라, 멈추지 않는 턴에서는 낡아 있다.
+ */
+function tellOwner(input) {
+  const name = contextFileName(input.session_id);
+  if (!input.transcript_path || !name || !existsSync(join(stateRoot(), 'frontier-guard'))) return;
+  const window = readJson(contextPathFor(input.session_id))?.window;
+  const reading = window > 0 ? { tokens: null, window } : null;
+  let tail = readTranscriptTail(readTail(input.transcript_path));
+  // 큰 도구 결과가 끝부분을 다 차지하면 usage 가 잘려 나간다.
+  if (!tail.usage) tail = readTranscriptTail(readText(input.transcript_path));
+  const file = join(stateRoot(), 'frontier-guard', 'owner', name);
+  const ratio = ownerHandoffRatio(resolveContext({ reading, ...tail }), readJson(file)?.ratio);
+  if (ratio === null) return;
+  const marker = locateOwned(input.cwd || process.cwd(), input.session_id, input.transcript_path)?.marker;
+  if (!marker || marker.handedOffAt || marker.paused || marker.awaiting) return;
+  writeMarker(file, { epic: marker.epic, ratio, at: new Date().toISOString() });
+  const background = pendingBackground(readText(input.transcript_path), Date.now());
+  tellAfterTool(ownerHandoffNotice({ epic: marker.epic, ratio, background, inWave: pendingWave(marker).length > 0 }));
 }
 
 const readStdin = async () => {
@@ -757,7 +783,11 @@ if (command === 'claim') {
 } else if (command === '--refresh') {
   try {
     const input = JSON.parse((await readStdin()) || '{}');
-    tellWorker(input);
+    // 서브에이전트의 도구 호출도 부모의 세션 id 로 온다. 넘길 것은 부모다.
+    if (!input.agent_id) {
+      tellWorker(input);
+      tellOwner(input);
+    }
     if (movesMap(input.tool_input?.command)) {
       const cwd = input.cwd || process.cwd();
       const found = locateOwned(cwd, input.session_id, input.transcript_path);
