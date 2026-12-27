@@ -330,7 +330,7 @@ test('check --expect turns the model into a regression test: exit 0 when every v
 });
 
 test('the checkout model in states-model.md prints the report the text shows and passes the expect file it shows', (t) => {
-  const doc = fs.readFileSync(new URL('../../skills/code-map/references/states-model.md', import.meta.url), 'utf8');
+  const doc = fs.readFileSync(new URL('../../skills/code-map/references/states-model.md', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
   const model = /```js\n([\s\S]*?)```/.exec(doc)[1];
   const shown = /```text\n([\s\S]*?)```/.exec(doc.slice(doc.indexOf('## 출력')))[1];
   const expect = /```json\n([\s\S]*?)```/.exec(doc.slice(doc.indexOf('--expect')))[1];
@@ -346,7 +346,7 @@ test('the checkout model in states-model.md prints the report the text shows and
 });
 
 test('the request template in states-model.md runs and breaks its rule the way the text says', (t) => {
-  const doc = fs.readFileSync(new URL('../../skills/code-map/references/states-model.md', import.meta.url), 'utf8');
+  const doc = fs.readFileSync(new URL('../../skills/code-map/references/states-model.md', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
   const section = doc.slice(doc.indexOf('## 요청·응답·취소 템플릿'));
   const code = /```js\n([\s\S]*?)```/.exec(section)[1];
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
@@ -360,7 +360,7 @@ test('the request template in states-model.md runs and breaks its rule the way t
 });
 
 test('the search model of machines in states-model.md breaks the way the text shows, as a report and as a sequence', (t) => {
-  const doc = fs.readFileSync(new URL('../../skills/code-map/references/states-model.md', import.meta.url), 'utf8');
+  const doc = fs.readFileSync(new URL('../../skills/code-map/references/states-model.md', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
   const section = doc.slice(doc.indexOf('## 모듈 사이의 메시지'));
   const code = /```js\n([\s\S]*?)```/.exec(section)[1];
   const shown = /```text\n([\s\S]*?)```/.exec(section)[1];
@@ -383,7 +383,7 @@ test('the search model of machines in states-model.md breaks the way the text sh
 });
 
 test('the job model in states-model.md is trapped the way the text shows, and the way out the text names frees it', (t) => {
-  const doc = fs.readFileSync(new URL('../../skills/code-map/references/states-model.md', import.meta.url), 'utf8');
+  const doc = fs.readFileSync(new URL('../../skills/code-map/references/states-model.md', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
   const section = doc.slice(doc.indexOf('## 목표로 갈 길이 남아 있는가'));
   const code = /```js\n([\s\S]*?)```/.exec(section)[1];
   const shown = /```text\n([\s\S]*?)```/.exec(section)[1];

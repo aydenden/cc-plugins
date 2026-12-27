@@ -58,7 +58,7 @@ export function gitChanges(statusZ, numstatZ) {
   const counts = parseNumstat(numstatZ);
   return [...parseNameStatus(statusZ)]
     .map(([path, s]) => ({ path, status: s.status, ...(counts.get(path) ?? { add: 0, del: 0 }), ...(s.from ? { from: s.from } : {}) }))
-    .sort((a, b) => a.path.localeCompare(b.path));
+    .sort((a, b) => a.path.localeCompare(b.path, 'en'));
 }
 
 /**
@@ -124,7 +124,7 @@ export function summarize(changes) {
     if (!byFolder.has(folder)) byFolder.set(folder, { folder, files: 0, add: 0, del: 0 });
     tally(byFolder.get(folder), c);
   }
-  const folders = [...byFolder.values()].sort((a, b) => b.files - a.files || a.folder.localeCompare(b.folder));
+  const folders = [...byFolder.values()].sort((a, b) => b.files - a.files || a.folder.localeCompare(b.folder, 'en'));
   return { total, folders };
 }
 
@@ -145,5 +145,5 @@ export function ghChanges(tsv) {
       if (!s) throw new Error(`unknown file status from GitHub: "${status}"`);
       return { path, status: s, add: Number(add), del: Number(del), ...(from ? { from } : {}) };
     })
-    .sort((a, b) => a.path.localeCompare(b.path));
+    .sort((a, b) => a.path.localeCompare(b.path, 'en'));
 }
