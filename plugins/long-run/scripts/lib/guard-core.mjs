@@ -36,6 +36,12 @@ import { assigneeOf, claimCommand } from './ticket.mjs';
 export const HANDOFF_RATIO = 0.5;
 
 /**
+ * 이만큼 차면 백그라운드 작업이 돌고 있어도 넘긴다. 그 아래에서는 끝나기를 기다리지만, 끝날 때마다 새 작업을 띄우는
+ * 세션은 기다리는 동안에도 계속 찬다(실측: 53% 부터 97% 까지 백그라운드 안내만 받고 창이 찼다).
+ */
+export const HANDOFF_FORCE_RATIO = 0.75;
+
+/**
  * 웨이브를 처음 시작할 때의 문턱. 코디네이터는 워커 여럿의 보고·검증·병합을 한 창에 담으므로, 이미 찬 채로 시작하면
  * 도는 중에 인계하게 된다. 도는 웨이브를 채울 때는 `HANDOFF_RATIO` 다.
  */
@@ -504,13 +510,21 @@ export function pendingBackground(text, now) {
  * 그렇다고 무조건 통과시키면 알림이 영영 안 오는 작업이 세션을 말없이 세운다. 그래서 묶음마다 한 번 알려 세션이
  * 가르게 하고, 그 뒤에 일을 이어 갔으면(도구를 많이 썼으면) 다시 판정한다.
  *
+ * @param {boolean} due 컨텍스트가 인계 문턱을 넘었는가. 같은 묶음이라도 넘는 순간에는 지시가 바뀌므로 다시 알린다
  * @returns {{digest: string, tools: number | null} | null} 알려야 하면 새 기록, 지금은 놓아줄 자리면 null
  */
-function backgroundNoticeDue(notice, ids, toolUses) {
-  const digest = ids.join(',');
+function backgroundNoticeDue(notice, ids, toolUses, due) {
+  const digest = ids.join(',') + (due ? '|handoff' : '');
   const quiet = notice?.digest === digest && typeof toolUses === 'number' && typeof notice.tools === 'number' && toolUses - notice.tools <= BACKGROUND_QUIET_TOOLS;
   return quiet ? null : { digest, tools: toolUses };
 }
+
+/** 백그라운드 작업이 도는 채로 넘길 때의 뒤처리. 도는 것이 없으면 빈 문자열. */
+export const backgroundHandoffRule = (ids) =>
+  ids.length
+    ? ` 도는 백그라운드 작업 ${ids.length}건(${ids.join(', ')})은 기다리지 않는다 — 명령·목적·출력 파일을 인계 문서 §5 에 적고, ` +
+      `다시 돌릴 수 있는 것(테스트·빌드)은 멈춘 뒤 넘긴다. 끊으면 안 되는 것은 그대로 두고 \`--close-self\` 를 뺀다.`
+    : '';
 
 /**
  * 웨이브 보고 대기 한 번의 시한(ms). 🚨 Bash 도구는 foreground 호출을 최대 600000ms 에 죽이므로 그 안에 둔다 —
@@ -618,9 +632,23 @@ export function decide({
         `이미 병합한 티켓이 안 닫혔으면 그것만 닫고 넘긴다. 🚨 마커는 지우지 않는다. 사용자에게 넘길지 묻지 않는다 — 그것이 규약이다.`,
     };
   }
-  if (background.length) {
-    const backgroundNotice = backgroundNoticeDue(marker.backgroundNotice, background, toolUses);
+  const context = { measured, contextTokens, contextLimit };
+  if (background.length && !contextDue(context, Math.max(handoffRatio, HANDOFF_FORCE_RATIO))) {
+    const due = contextDue(context, handoffRatio);
+    const backgroundNotice = backgroundNoticeDue(marker.backgroundNotice, background, toolUses, due);
     if (!backgroundNotice) return { block: false, ratio };
+    if (due) {
+      return {
+        block: true,
+        ratio,
+        backgroundNotice,
+        reason:
+          `컨텍스트 ${pct} 다. 백그라운드 작업 ${background.length}건이 돌고 있다(${background.join(', ')}). ` +
+          `**새 일을 벌이지 말고 그대로 멈춰 기다린다** — 끝나면 완료 알림이 이 세션을 깨운다. 그때 결과만 정리하고 ` +
+          `${HANDOFF_SKILL} 로 넘긴다(\`--bd ${marker.epic}\`). 서버처럼 끝나지 않는 작업뿐이면 기다리지 말고 지금 넘긴다. ` +
+          `사용자에게 넘길지 묻지 않는다 — 그것이 규약이다.`,
+      };
+    }
     return {
       block: true,
       ratio,
@@ -676,10 +704,11 @@ export function decide({
       `이 세션에서 더 밀지 않는다 — **${HANDOFF_SKILL} 로 넘긴다**(\`--bd ${marker.epic}\`). ` +
       `🚨 마커는 지우지 않는다 — worktree 당 파일 하나라 지우면 새 세션이 가드 없이 출발한다. ` +
       `보내는 세션은 지우지 않아도 멈출 수 있다(\`handoff.mjs send\` 가 인계를 적으면 더 밀지 않는다). ` +
-      `사용자에게 넘길지 묻지 않는다 — 그것이 규약이다.`,
+      `사용자에게 넘길지 묻지 않는다 — 그것이 규약이다.` +
+      backgroundHandoffRule(background),
   });
 
-  if (contextDue({ measured, contextTokens, contextLimit }, handoffRatio)) {
+  if (contextDue(context, handoffRatio)) {
     return handoff(`컨텍스트 ${pct} 다(${contextTokens.toLocaleString()} / ${contextLimit.toLocaleString()}).`);
   }
 

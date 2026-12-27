@@ -237,6 +237,40 @@ test('돌고 있는 묶음이 바뀌면 다시 알리고, 다 끝나면 평소 �
   assert.equal(after.backgroundNotice, undefined);
 });
 
+const runningAt = (tokens, extra = {}) => decide({ ...base, ...running, contextTokens: tokens, ...extra });
+
+test('🚨 백그라운드 작업이 돌아도 컨텍스트를 본다 — 50% 부터는 새 일 없이 끝나기를 기다렸다 넘기라고 한다', () => {
+  assert.doesNotMatch(runningAt(499_000).reason, /session-handoff/);
+  for (const tokens of [500_000, 749_000]) {
+    const { block, reason } = runningAt(tokens);
+    assert.equal(block, true);
+    assert.match(reason, /새 일을 벌이지/);
+    assert.match(reason, /끝나면[\s\S]*session-handoff/);
+    assert.doesNotMatch(reason, /다음 티켓을 민다/);
+  }
+});
+
+test('🚨 75% 부터는 백그라운드 작업이 돌고 있어도 넘긴다 — 기다리다 창이 차면 인계도 못 한다', () => {
+  const { block, reason, backgroundNotice } = runningAt(750_000);
+  assert.equal(block, true);
+  assert.match(reason, /session-handoff 로 넘긴다/);
+  assert.match(reason, /toolu_a/);
+  assert.match(reason, /§5/);
+  assert.match(reason, /--close-self/);
+  assert.equal(backgroundNotice, undefined);
+});
+
+test('같은 작업이 도는 채로 50% 를 넘으면 다시 알리고, 그 뒤 기다리는 멈춤은 놓아준다', () => {
+  const told = { ...marker, backgroundNotice: { digest: 'toolu_a', tools: 20 } };
+  const crossed = runningAt(520_000, { marker: told });
+  assert.equal(crossed.block, true);
+  assert.equal(runningAt(530_000, { marker: { ...marker, backgroundNotice: crossed.backgroundNotice } }).block, false);
+});
+
+test('컨텍스트를 못 쟀으면 백그라운드 안내에 인계를 섞지 않는다', () => {
+  assert.doesNotMatch(runningAt(900_000, { measured: false }).reason, /session-handoff/);
+});
+
 test('진전 없는 멈춤·일시정지·답 대기는 백그라운드 안내보다 먼저 통과한다', () => {
   assert.equal(decide({ ...base, ...running, stalled: true }).block, false);
   assert.equal(decide({ ...base, ...running, marker: pauseMarker(marker, 'x') }).block, false);
