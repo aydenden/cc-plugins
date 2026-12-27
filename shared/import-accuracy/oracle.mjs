@@ -123,13 +123,17 @@ export function resolverOf(root, files) {
       if (name) packages.set(name, path.posix.dirname(f));
     } catch { /* a fixture's broken manifest names no package */ }
   }
-  const linked = `${root}/node_modules/`;
-  const unlinked = (p) => {
-    if (!p.startsWith(linked)) return p;
+  // TypeScript asks for and compares paths with forward slashes, also on Windows
+  const slashed = (p) => p.replaceAll('\\', '/');
+  const base = slashed(root);
+  const linked = `${base}/node_modules/`;
+  const unlinked = (asked) => {
+    const p = slashed(asked);
+    if (!p.startsWith(linked)) return asked;
     const parts = p.slice(linked.length).split('/');
     const n = parts[0].startsWith('@') ? 2 : 1;
     const dir = packages.get(parts.slice(0, n).join('/'));
-    return dir === undefined ? p : path.posix.join(root, dir, ...parts.slice(n));
+    return dir === undefined ? asked : path.posix.join(base, dir, ...parts.slice(n));
   };
   // a real X.svelte.ts beside X.svelte is a module of its own; which one is meant is settled by the specifier
   const real = (p) => {
@@ -145,7 +149,7 @@ export function resolverOf(root, files) {
     ...ts.sys,
     fileExists: (p) => ts.sys.fileExists(real(p)),
     readFile: (p) => ts.sys.readFile(real(p)),
-    directoryExists: (p) => p === linked.slice(0, -1) || scopes.has(p) || ts.sys.directoryExists(real(p)),
+    directoryExists: (p) => slashed(p) === linked.slice(0, -1) || scopes.has(slashed(p)) || ts.sys.directoryExists(real(p)),
     realpath: (p) => real(p),
     getCurrentDirectory: () => root,
   };
@@ -169,10 +173,10 @@ export function resolverOf(root, files) {
   const configsIn = new Map();
   const configs = files.filter((f) => CONFIG.test(path.posix.basename(f))).map((f) => path.join(root, f));
   for (const [abs, dir] of [...configs.map((c) => [c, path.dirname(c)]), ...nuxtApps.map((d) => [path.join(d, '.nuxt/tsconfig.json'), d])]) {
-    const { config } = ts.readConfigFile(abs, configHost.readFile);
-    const parsed = ts.parseJsonConfigFileContent(config ?? {}, configHost, path.dirname(abs), undefined, abs, undefined, EXTENSIONS);
+    const { config } = ts.readConfigFile(slashed(abs), configHost.readFile);
+    const parsed = ts.parseJsonConfigFileContent(config ?? {}, configHost, slashed(path.dirname(abs)), undefined, slashed(abs), undefined, EXTENSIONS);
     if (!configsIn.has(dir)) configsIn.set(dir, []);
-    configsIn.get(dir).push({ main: path.basename(abs) === 'tsconfig.json', options: parsed.options, files: new Set(parsed.fileNames) });
+    configsIn.get(dir).push({ main: path.basename(abs) === 'tsconfig.json', options: parsed.options, files: new Set(parsed.fileNames.map(path.normalize)) });
   }
   const loose = { module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler };
   const force = (options) => ({ ...options, allowJs: true, resolveJsonModule: true,

@@ -50,7 +50,7 @@ describe('a check that cannot pass says what to do', { concurrency: true }, () =
     // the same tool, beside the same plugin, with one more disagreement expected than there is
     const dir = scratch(t);
     fs.mkdirSync(path.join(dir, 'shared'));
-    fs.symlinkSync(path.join(TOOL, '../../plugins'), path.join(dir, 'plugins'), 'dir');
+    fs.symlinkSync(path.join(TOOL, '../../plugins'), path.join(dir, 'plugins'), 'junction');
     fs.cpSync(TOOL, path.join(dir, 'shared/import-accuracy'), { recursive: true });
     const base = json('di-baseline.json');
     base[repo].known['missed src/a → src/b'] = 'made up';

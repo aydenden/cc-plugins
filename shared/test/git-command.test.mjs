@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import test from 'node:test';
 
 import { parseGitCommands } from '../leak-guard/lib/git-command.mjs';
@@ -25,7 +26,7 @@ test('push 명령에서 원격과 올릴 ref 를 읽는다', () => {
 
 test('-C 와 앞선 cd 로 저장소 폴더를 정한다', () => {
   assert.equal(only('git -C "C:/a b/repo" push origin main').dir, 'C:/a b/repo');
-  assert.equal(only('cd /x && git -C y push').dir, '/x/y');
+  assert.equal(only('cd /x && git -C y push').dir, path.join('/x', 'y'));
 });
 
 test('이어 붙인 명령마다 commit·push 를 찾는다', () => {
