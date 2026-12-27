@@ -86,6 +86,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/frontier-guard.mjs" wait "{무엇을 기다�
 ```
 
 **백그라운드 작업을 기다릴 때는 감시 도구 없이 그대로 멈춘다.** 끝나면 완료 알림이 세션을 깨운다. 서버처럼 끝나지 않는 작업이면 다음 티켓을 민다.
+컨텍스트가 50% 를 넘었으면 다음 티켓 대신 인계다(`handoff.md`).
 
 입력창 위 띠의 ⏸ 는 사람의 것이다. 세션이 `pause` 를 부르면 게이트가 거부한다.
 
@@ -121,7 +122,7 @@ bd create -t task --parent {맵id} --deps discovered-from:{현재id} --title "{�
 
 ## 넘기고, 끝낸다
 
-**컨텍스트가 50% 를 넘으면** 가드가 인계를 지시한다. `handoff.md` 를 읽고 `long-run:session-handoff` 로 넘긴다.
+**컨텍스트가 50% 를 넘으면** 가드가 멈출 때와 작업 도중에 인계를 지시한다. `handoff.md` 를 읽고 `long-run:session-handoff` 로 넘긴다.
 넘길지 사용자에게 묻지 않는다 — 규약이다.
 
 **프론티어가 비면** `close.md` 를 읽고 따른다. 완료 조건은 새 컨텍스트의 서브에이전트 하나가 돌려 판정한다. 일한 세션이 자기 일을
