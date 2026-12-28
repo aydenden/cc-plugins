@@ -425,6 +425,34 @@ export const FORMS = {
     unresolved: ['base.ts:1 http no-literal', 'base.ts:2 http no-literal', 'base.ts:3 http no-literal'],
     excluded: { 'todos.ts:2 http': 'its own path goes on with what it is given, and no route is that alone' },
   },
+  'fetch-method-constant': {
+    lib: 'fetch, axios', form: 'a method in a constant of another file, given to fetch and to a function around it; and one known only at run time, which any route may take',
+    files: {
+      'verbs.ts': ["export const CHANGE = 'PUT';", "export const Verbs = { remove: 'delete' };", 'export const chosen = load();'],
+      'def.ts': ['export const sendRequest = (method, path) => fetch(`/api${path}`, { method }); // @http'],
+      'call.ts': [
+        "import { CHANGE, Verbs, chosen } from './verbs';", "import { sendRequest } from './def';", "export const a = () => fetch('/api/todos', { method: CHANGE }); // @http", "export const b = () => fetch('/api/todos', { method: Verbs.remove }); // @http",
+        "export const c = () => sendRequest(CHANGE, '/todos'); // @http", "export const d = (method) => fetch('/api/users', { method }); // @http", "export const e = () => sendRequest(chosen, '/users'); // @http", "export const f = () => sendRequest(pick(), '/users'); // @http",
+      ],
+      'get.js': server('/api/todos'), 'put.js': server('/api/todos', 'put'), 'delete.js': server('/api/todos', 'delete'), 'users.js': server('/api/users', 'post'),
+    },
+    links: ['call.ts:3 -> put.js:3 http PUT /api/todos fact', 'call.ts:4 -> delete.js:3 http DELETE /api/todos fact', 'call.ts:5 -> put.js:3 http PUT /api/todos inferred', 'call.ts:6 -> users.js:3 http POST /api/users inferred', 'call.ts:7 -> users.js:3 http POST /api/users inferred', 'call.ts:8 -> users.js:3 http POST /api/users inferred'],
+    unresolved: ['def.ts:1 http no-literal'],
+    excluded: { 'get.js:3 http': 'nothing in the example calls it' },
+  },
+  'fetch-method-several': {
+    lib: 'fetch', form: 'a method and a URL chosen together, and a default beside a method known only at run time',
+    files: {
+      'call.ts': [
+        'export async function save(id) {', "  const to = id ? { method: 'PATCH', url: `/api/links/${id}` } : { method: 'POST', url: '/api/links' };", '  return fetch(to.url, { method: to.method }); // @http x2', '}',
+        "export const any = (options) => fetch('/api/proxy', { method: options.method ?? 'GET' }); // @http x2",
+      ],
+      'links.js': [...server('/api/links', 'post'), "app.get('/api/links', handler); // @http"], 'link.js': [...server('/api/links/:id', 'patch'), "app.delete('/api/links/:id', handler); // @http"],
+      'proxy.js': [...server('/api/proxy'), "app.post('/api/proxy', handler); // @http"],
+    },
+    links: ['call.ts:3 -> link.js:3 http PATCH /api/links/:param inferred', 'call.ts:3 -> links.js:3 http POST /api/links inferred', 'call.ts:5 -> proxy.js:3 http GET /api/proxy inferred', 'call.ts:5 -> proxy.js:4 http POST /api/proxy inferred'],
+    excluded: { 'links.js:4 http': 'no call may list them', 'link.js:4 http': 'no call may delete one' },
+  },
   'fetch-not-wrapped': {
     lib: 'fetch', form: 'a function whose URL is its own but for a part, and one that sends nothing, each given a path',
     files: {

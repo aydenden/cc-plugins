@@ -45,7 +45,7 @@
   "dub": {
     "links": {
       "http fact": 166,
-      "http inferred": 59,
+      "http inferred": 61,
       "state fact": 50
     },
     "unresolved": {
@@ -200,7 +200,7 @@
     "links": {
       "event fact": 385,
       "http fact": 33,
-      "http inferred": 5,
+      "http inferred": 10,
       "http inferred ?": 32,
       "state fact": 891
     },

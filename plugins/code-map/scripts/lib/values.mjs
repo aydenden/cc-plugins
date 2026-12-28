@@ -47,6 +47,9 @@ const starts = (cell) => (typeof cell === 'string' ? cell !== '' : typeof cell?.
 /** A cell that may be something not known is not known: a fallback beside it is no key of its own. */
 const sure = (vs) => (vs.length > 1 && vs.some((v) => !v || v.obj || v.fn || v.text === '') ? [null] : vs);
 
+/** Whether a URL says its host. */
+const isWhole = (url) => /^[a-z][\w+.-]*:\/\//i.test(typeof url === 'string' ? url : url?.[0] ?? '');
+
 /** A URL up to its query string, which a value put into it may begin. */
 function withoutQuery(url) {
   if (typeof url === 'string') return url.replace(/[?#][^]*$/, '');
@@ -54,6 +57,15 @@ function withoutQuery(url) {
   if (at < 0) return url;
   const parts = [...url.slice(0, at), url[at].replace(/[?#][^]*$/, '')].filter((p) => p !== '');
   return parts.every((p) => typeof p === 'string') ? parts.join('') : parts;
+}
+
+/** Whether a call says the method a function takes from what it is given; the function has a default for one it leaves out. */
+function saysMethod(expr, args) {
+  if (expr === 'given') return args.some((a) => a?.obj && Object.hasOwn(a.obj, 'method'));
+  if (expr && 'param' in expr) return expr.param < args.length;
+  if (!expr?.of || !('param' in expr.of)) return true;
+  const from = args[expr.of.param];
+  return Boolean(from?.obj && Object.hasOwn(from.obj, expr.at));
 }
 
 /** A name without what a library changes to make a member of it. */
@@ -71,9 +83,10 @@ function combined(lists) {
 /**
  * @param {Map<string, Record<string, Expr>>} valuesOf file → what its names stand for
  * @param {(file: string, ref: string) => {file: string, name: string}|{outside: true, name: string, from: string}|null} declared
- * @returns {{keyOf: Reader, actionOf: Reader, urlOf: Reader, methodOf: (file: string, expr: Expr|'given', call: Call) => string|undefined}} keyOf: every key an expression of a file may be, cell by
+ * @returns {{keyOf: Reader, actionOf: Reader, urlOf: Reader, methodOf: (file: string, expr: Expr|'given', call: Call) => string|undefined, methodsOf: (file: string, expr: Expr) => string[]}} keyOf: every key an expression of a file may be, cell by
  *   cell; actionOf: the same for the type of an action, `none` where a function stands in its place — a thunk, which a
- *   store runs; urlOf: the same for a URL, one cell up to its query string that may start at a base of the environment; methodOf: the first text a method may be, `given` for that among the options of a call. `several` when it is one of
+ *   store runs; urlOf: the same for a URL, one cell up to its query string that may start at a base of the environment; methodOf: the first text a method may be, `given` for that among the options of a call,
+ *   `*` where the call gives one that is not known; methodsOf: every method a request may be sent by, `*` where not all are known. `several` when it is one of
  *   them, or of these and others that could not be read; `wrapped` for an action a function around it sends
  * @typedef {{file: string, args: Array<Expr|null>, within?: Call}} Call what the function around an expression is called
  *   with, and where; within: what the function around that call was called with itself
@@ -107,6 +120,7 @@ export function keyReader(valuesOf, declared) {
       return combined(cells).map((c) => ({ cells: c.flat() }));
     }
     if (e.tmpl) return combined(e.tmpl.map((p) => (typeof p === 'string' ? [p] : go(p).map(cellOf)))).map((parts) => together(parts.flat()));
+    if (e.url) return go(e.url).flatMap((v) => (isWhole(cellOf(v)) ? [v] : combined([go(e.under).map(cellOf), ['/'], [cellOf(v)]]).map((parts) => together(parts.flat()))));
     if (e.of) return go(e.of).flatMap((v) => member(v, e.at, depth));
     if (e.ref) return named(file, e.ref, depth);
     if (e.new) return named(file, `${e.new}.type`, depth);
@@ -248,8 +262,17 @@ export function keyReader(valuesOf, declared) {
       try {
         const args = argumentsOf(call);
         const found = expr === 'given' ? args.flatMap((a) => a()).flatMap((v) => (v?.obj ? member(v, 'method', 0) : [])) : read(file, expr, args, 0);
-        return found.find((v) => v?.text)?.text.toUpperCase();
-      } catch (e) { if (e instanceof TooFar) return undefined; throw e; }
+        const text = found.find((v) => v?.text)?.text.toUpperCase();
+        // what the call leaves out has the default of the function
+        return text ?? (saysMethod(expr, call.args) ? '*' : undefined);
+      } catch (e) { if (e instanceof TooFar) return '*'; throw e; }
+    },
+    methodsOf(file, expr) {
+      steps = 0;
+      try {
+        const found = read(file, expr, null, 0);
+        return found.every((v) => v?.text) ? [...new Set(found.map((v) => v.text.toUpperCase()))] : ['*'];
+      } catch (e) { if (e instanceof TooFar) return ['*']; throw e; }
     },
     urlOf(file, expr, call) {
       const { keys, ...more } = urls(file, expr, call);

@@ -1224,10 +1224,15 @@ function globalNames(facts, filesOf, byClass, declared, extensions) {
   }
   const at = (file, name) => `${file}#${name}`;
   const values = new Map(facts.filter((f) => f.values).map((f) => [f.path, f.values]));
-  const { keyOf, actionOf, urlOf, methodOf } = keyReader(values, declared);
+  const { keyOf, actionOf, urlOf, methodOf, methodsOf } = keyReader(values, declared);
   const valueOf = valueFinder(values);
   const holds = (file, name) => { const to = declared(file, name); return Boolean(to && !('outside' in to)) && HOLDERS.has(valueOf(to)?.expr.new); };
   const readerOf = (p) => (p.kind !== 'state' ? urlOf : p.parts[0]?.lit === ACTION_SCOPE ? actionOf : keyOf);
+  /** A point for every method its options may name. */
+  const verbed = (file, { methodKey, ...p }) => {
+    const methods = methodsOf(file, methodKey);
+    return methods.map((method) => ({ ...p, method, ...((methods.length > 1 || method === '*') && { conf: 'inferred' }) }));
+  };
   const wrappers = Map.groupBy(facts.flatMap((f) => (f.points ?? []).filter((p) => p.wraps).map((p) => ({ p, id: at(f.path, p.wraps.fn) }))), (w) => w.id);
   const passers = Map.groupBy(facts.flatMap((f) => (f.handed ?? []).filter((h) => h.wraps).map((h) => ({ h, file: f.path, id: at(f.path, h.wraps.fn) }))), (w) => w.id);
   /** The requests a call of a function makes, through the functions it hands its arguments on to; `met` those on the way. */
@@ -1235,7 +1240,7 @@ function globalNames(facts, filesOf, byClass, declared, extensions) {
     const def = declared(call.file, to);
     const id = def && !('outside' in def) ? at(def.file, def.name) : null;
     if (!id || met.includes(id)) return [];
-    const own = (wrappers.get(id) ?? []).flatMap(({ p: { wraps, key: _, maybe: __, ...p } }) => {
+    const own = (wrappers.get(id) ?? []).flatMap(({ p: { wraps, key: _, maybe: __, methodKey: ___, ...p } }) => {
       const method = (wraps.method && methodOf(def.file, wraps.method, call)) || (typeof wraps.method === 'object' ? 'GET' : p.method);
       return spelled({ ...p, method, parts: [], conf: 'inferred' }, urlOf(def.file, wraps.url, call));
     });
@@ -1271,7 +1276,7 @@ function globalNames(facts, filesOf, byClass, declared, extensions) {
     const sent = sentThrough(f);
     // `api.get('/x')` of a whole module is its function `get`, no verb of a client
     const followed = (p) => p.rule === CLIENT_CALL && sent.some((h) => h.line === p.line && h.to.startsWith(`${p.base}.`));
-    return [...sent.flatMap((h) => h.points), ...(f.points ?? []).filter((p) => !followed(p)).flatMap((p) => (p.key ? spelled(p, readerOf(p)(f.path, p.key)) : [p])).flatMap((p) => {
+    return [...sent.flatMap((h) => h.points), ...(f.points ?? []).filter((p) => !followed(p)).flatMap((p) => (p.methodKey ? verbed(f.path, p) : [p])).flatMap((p) => (p.key ? spelled(p, readerOf(p)(f.path, p.key)) : [p])).flatMap((p) => {
       const whole = routed(f.path, p);
       if (whole) return whole;
       if (ON_BUILDER.has(p.rule)) {

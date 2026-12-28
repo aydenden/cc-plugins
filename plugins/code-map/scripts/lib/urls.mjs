@@ -83,6 +83,7 @@ const SENDS = /[fF]etch|[rR]equest|[hH]ttp|HTTP|[aA]xios|[aA]jax|Api(?![a-z])|AP
 const READ_ELSEWHERE = /^([A-Z].*|\$?fetch|ofetch|use(Lazy)?Fetch|useSWR\w*|axios|httpResource|require|import|super)$/;
 /** Functions that ask or tell something of what they are given, or go to the disk with it. */
 const SENDS_NOTHING = /^((is|has|assert|expect|parse|format|normalize|join|resolve)([A-Z]\w*)?|(read|write|copy|move|remove|delete|open)(File|Dir|Path)\w*|exists\w*|mkdir\w*)$/;
+const NAMED = new Set(['identifier', 'member_expression']);
 const METHOD = /^(get|post|put|patch|delete|head|options)$/i;
 
 /** A module of a package by its name: `next/link`, `@scope/ui`, but not `./api`, `@/lib/api` or `~/api`. */
@@ -114,7 +115,8 @@ function argumentOf(n, scope, loose) {
     const value = short ? p : p.childForFieldName('value');
     if (isFunction(value)) return [];
     const e = keptKey(pathOnly(exprOf(value, scope)));
-    return e && (name === 'method' || holds(e, false)) ? [[name, e]] : [];
+    // a method not known is not one left out
+    return name === 'method' || (e && holds(e, false)) ? [[name, e]] : [];
   });
   return kept.length ? { obj: Object.fromEntries(kept) } : null;
 }
@@ -155,6 +157,11 @@ export function handedOf(text, { nodes, types }, binds, renames, own) {
       return args;
     };
     const args = read(scope);
+    // beside a URL, a constant of the module may be the method
+    if (args.some(Boolean)) {
+      const constants = written.map((a, at) => (!args[at] && NAMED.has(a.type) ? exprOf(a, scope) : null)).map((e) => (e?.ref ? e : null));
+      for (let at = 0; at <= constants.findLastIndex(Boolean); at++) args[at] ??= constants[at];
+    }
     // with a value in every place, nothing is left that could be handed on
     const top = (loose || own.has(to)) && (args.length < written.length || JSON.stringify(args).includes('null')) ? topFunction(n) : null;
     const given = top ? read(scopeAt(n, top.fn)) : [];

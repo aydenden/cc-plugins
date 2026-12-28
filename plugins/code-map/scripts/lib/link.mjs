@@ -19,6 +19,7 @@ import { compareSchemas } from './schemas.mjs';
  * @property {true} [maybe] a call that is none of its kind unless its key turns out to be a URL, or an action
  * @property {import('./urls.mjs').Wraps} [wraps] a request's: what the function around it sends of what it is given
  * @property {string} [method] HTTP method; `*` for any
+ * @property {import('./exprs.mjs').Expr} [methodKey] the method, to be followed to other files
  * @property {string} file
  * @property {number} line
  * @property {'fact'|'inferred'} conf fact when the key is written out, inferred when a convention supplies it

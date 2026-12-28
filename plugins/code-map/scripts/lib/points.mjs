@@ -777,6 +777,22 @@ function methodOf(s, how) {
   return how;
 }
 
+/** The method of a request of JS among its options, as an expression where it is not written out; undefined where it is, or is not said. */
+function methodToFollow(s, how) {
+  if (!how?.startsWith('opt:')) return undefined;
+  const a = first(argOf(s, how.slice(4).split('|')[0]));
+  const one = a?.parts?.length === 1 ? a.parts[0] : null;
+  if (!a?.node || one?.lit !== undefined) return undefined;
+  return keptKey(exprOf(a.node, scopeAt(a.node)));
+}
+
+/** A point with its method as the options of the call say it: `*` where only the run knows. */
+function withMethod(p, s, how) {
+  const said = methodToFollow(s, how);
+  if (said === undefined) return p;
+  return said ? { ...p, method: '*', methodKey: said } : { ...p, method: '*', conf: 'inferred' };
+}
+
 // of several values (`path = {"/a", "/b"}`), the first stands for the point
 const first = (a) => (a?.arr ? a.arr[0] : a);
 
@@ -992,8 +1008,11 @@ function pointOf(row, s, path) {
     if (over?.node) {
       const own = exprOf(a.node, scopeAt(a.node));
       const whole = /^[a-z][\w+.-]*:\/\//i.test(own?.text ?? own?.tmpl?.[0] ?? '');
-      const e = whole ? pathOnly(own) : { tmpl: [exprOf(over.node, scopeAt(over.node)), '/', pathOnly(own)] };
-      return { kind: row.kind, role: row.role, method: methodOf(from, t.method), parts: [], key: keptKey(e), line: s.line, conf: row.conf ?? 'fact', rule: row.rule };
+      const under = exprOf(over.node, scopeAt(over.node));
+      const written = typeof (own?.text ?? own?.tmpl?.[0]) === 'string';
+      const e = whole ? pathOnly(own) : own && !written ? { url: pathOnly(own), under } : { tmpl: [under, '/', pathOnly(own)] };
+      const p = { kind: row.kind, role: row.role, method: methodOf(from, t.method), parts: [], key: keptKey(e), line: s.line, conf: row.conf ?? 'fact', rule: row.rule };
+      return withMethod(p, from, t.method);
     }
     // a call made with something not read is a call all the same
     const unread = a?.other && row.role === 'call' && row.kind === 'http' && !t.literal;
@@ -1028,7 +1047,7 @@ function pointOf(row, s, path) {
   // a function in that place configures the table
   const schema = t.schema && first(argOf(s, t.schema))?.parts;
   const prefix = t.prefix && !(typeof t.prefix === 'string' && argOf(s, t.prefix)?.bool);
-  return {
+  const p = {
     kind: row.kind, role: row.role, ...(method && { method }), parts, ...(key && { key }), ...(key && maybe && { maybe }), ...(wraps && { wraps }), line: s.line,
     conf: row.conf ?? 'fact', rule: row.rule,
     ...Object.fromEntries(Object.entries(names).filter(([, v]) => v)),
@@ -1038,6 +1057,7 @@ function pointOf(row, s, path) {
     ...((t.base === '$builder' ? s.builder : t.base === '$mount' ? s.mount : null)?.unknown && { handed: true }),
     ...(prefix && { match: 'prefix' }),
   };
+  return row.kind === 'http' && row.langs.includes('js') ? withMethod(p, from, t.method) : p;
 }
 
 /**

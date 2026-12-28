@@ -8,10 +8,11 @@
  * @typedef {{text: string} | {ref: string} | {param: number, rest?: true} | {any: Expr[]} | {fn: Expr[]}
  *   | {new: string, args?: Array<Expr|null>} | {call: string, args?: Array<Expr|null>}
  *   | {list: Array<Expr|{spread: Expr}|null>} | {obj: Record<string, Expr|null>, with?: Expr[]}
- *   | {tmpl: Array<string|Expr|null>} | {of: Expr, at: string|number} | {env: string}} Expr what an expression may stand
+ *   | {tmpl: Array<string|Expr|null>} | {of: Expr, at: string|number} | {env: string} | {url: Expr, under: Expr|null}} Expr what an expression may stand
  *   for: a string, a name with its members, a parameter of the function around it, any of several, a
  *   function by what it returns, a class made, a call, an array, an object with those spread into it, a
- *   string put together from parts, a member or an element of another, a variable of the environment. null where a part is not known,
+ *   string put together from parts, a member or an element of another, a variable of the environment, a URL that goes
+ *   under a base unless it is whole. null where a part is not known,
  *   among the answers of a function and the sides of a condition too
  * @typedef {Map<string, (field?: string) => Expr|null>} Scope the names of the functions around, by what
  *   they hold; under `this`, the fields of the class around
@@ -353,6 +354,7 @@ function keyed(e, { given = false, names = false, asked = false, answer = false 
     return told.length && told.length <= MOST_ANSWERS && JSON.stringify(told).length <= LARGEST_FUNCTION ? { fn: told } : null;
   }
   if ('new' in e) return e.new ? { new: e.new } : null;
+  if (e.url) { const url = go(e.url); return url && { url, under: go(e.under) }; }
   if (e.of) { const of = go(e.of); return of && { of, at: e.at }; }
   if (e.tmpl) return e.tmpl.some((p) => typeof p === 'string' && p.includes('\n')) ? null : { tmpl: e.tmpl.map((p) => (typeof p === 'string' ? p : go(p))) };
   if (e.list) {
