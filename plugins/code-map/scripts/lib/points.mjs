@@ -817,8 +817,10 @@ function optionsOf(s, from) {
   return keptOptions(exprOf(a.node, scopeAt(a.node)));
 }
 
-/** A URL up to its query string, which is no part of its path. */
+/** A URL up to its query string, which is no part of its path; each of several so. */
 function pathOnly(e) {
+  if (e?.any) return { any: e.any.map(pathOnly) };
+  if (e?.text) return { text: e.text.replace(/[?#][^]*$/, '') };
   const at = e?.tmpl?.findIndex((x) => typeof x === 'string' && /[?#]/.test(x)) ?? -1;
   return at < 0 ? e : { tmpl: [...e.tmpl.slice(0, at), e.tmpl[at].replace(/[?#][^]*$/, '')].filter((x) => x !== '') };
 }
@@ -889,8 +891,8 @@ function pointOf(row, s, path) {
   else if (t.unsaid) parts = [{ ref: 'expr', name: s.name }];
   const route = t.key === '$file' ? fileRoute(row, path) : null;
   // `in`: the key and method are in what a function option returns
-  const ret = t.in && argOf(s, t.in)?.ret;
-  if (t.in && !ret) return null;
+  const ret = t.in === undefined ? undefined : argOf(s, t.in)?.ret;
+  if (t.in !== undefined && !ret) return null;
   const from = ret ? { ...s, args: [ret], named: {} } : s;
   if (route) parts = route.parts;
   else if (typeof t.key === 'string' && t.key.startsWith('$')) {
@@ -927,10 +929,12 @@ function pointOf(row, s, path) {
     const found = a?.parts;
     if (a?.node && row.kind === 'http' && row.langs.includes('js') && !row.tokens && !t.tail) key = followed(a, found ?? [], true);
     if (!mayBeUrl(key)) key = null;
-    if (!found && !key && !t.optional) return null;
+    // a call made with something not read is a call all the same
+    const unread = a?.other && row.role === 'call' && row.kind === 'http' && !t.literal;
+    if (!found && !key && !t.optional && !unread) return null;
     maybe = Boolean(t.literal && !found?.some((p) => 'lit' in p));
     if (maybe && !key && found) return null;
-    parts = key ? [] : found ?? [];
+    parts = key ? [] : found ?? (unread ? [{ ref: 'expr', name: '?' }] : []);
     // `tail`: a generator puts a runtime base before the path it writes out
     if (t.tail) parts = parts.slice(Math.max(0, parts.findIndex((p) => 'lit' in p)));
   }

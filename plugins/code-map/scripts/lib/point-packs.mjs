@@ -55,7 +55,7 @@
  *     annotation without arguments takes this one's key
  *   - `method` a fixed method, `$name` the callee's name, `$verb` the HTTP verb the name carries,
  *     `$file` the `verb` group of the file pattern (any method without one), or `opt:<name>|<default>`
- *   - `in` the name of a function option whose return value holds the key and method
+ *   - `in` the name of a function option, or the index of a function passed, whose return value holds the key and method
  *   - `id`, `base`, `onto` `$as` the bound name, `$recv` the receiver, `$cls` the class, `$argN` a name
  *     passed, `$opt:<name>` a name passed as an option, `$outer:<regex>` the nearest call around this
  *     one with a matching callee — its receiver, or else its bound name; a list takes the
@@ -243,6 +243,7 @@ export const ROWS = [
   { rule: 'fetch', langs: JS, kind: 'http', role: 'call', match: { site: 'call', callee: '^(fetch|\\$fetch|ofetch|useFetch|useLazyFetch)$' }, take: { key: 0, method: 'opt:method|GET' } },
   { rule: 'swr', langs: JS, kind: 'http', role: 'call', match: { site: 'call', callee: '^(useSWR|useSWRImmutable|useSWRInfinite)$' }, take: { key: 0, method: 'GET', literal: true } },
   { rule: 'axios-config', langs: JS, kind: 'http', role: 'call', match: { site: 'call', callee: '^axios(\\.request)?$' }, take: { key: 'url', method: 'opt:method|GET' } },
+  { rule: 'http-resource', langs: JS, kind: 'http', role: 'call', match: { site: 'call', callee: '^httpResource(\\.(text|blob|arrayBuffer))?$' }, take: { in: 0, key: ['url', 0], method: 'opt:method|GET' } },
   { rule: 'client-instance', langs: JS, kind: 'http', role: 'prefix', match: { site: 'call', callee: '^(axios|ofetch|\\$fetch)\\.create$' }, take: { key: 'baseURL', id: '$as' } },
   { rule: 'ky-instance', langs: JS, kind: 'http', role: 'prefix', match: { site: 'call', callee: '^ky\\.(create|extend)$' }, take: { key: ['prefixUrl', 'prefix', 'baseUrl'], id: '$as' } },
   { rule: 'client-direct', langs: JS, kind: 'http', role: 'call', match: { site: 'call', callee: `^(axios|ky|ofetch)\\.(${VERBS})$` }, take: { key: 0, method: '$name' } },

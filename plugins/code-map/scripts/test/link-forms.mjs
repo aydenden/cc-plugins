@@ -251,8 +251,8 @@ export const FORMS = {
   },
   'fetch-query-string': {
     lib: 'fetch', form: 'a query string after the path',
-    files: { 'call.ts': ["export const a = (id) => fetch(`/api/todos?user=${id}&page=1`); // @http", "export const b = () => fetch('/api/todos?all=1#top'); // @http"], 'server.js': server('/api/todos') },
-    links: ['call.ts:1 -> server.js:3 http GET /api/todos fact', 'call.ts:2 -> server.js:3 http GET /api/todos fact'],
+    files: { 'call.ts': ["export const a = (id) => fetch(`/api/todos?user=${id}&page=1`); // @http", "export const b = () => fetch('/api/todos?all=1#top'); // @http", "export const c = (id) => fetch(id ? '/api/todos?user=' + id : '/api/todos'); // @http"], 'server.js': server('/api/todos') },
+    links: ['call.ts:3 -> server.js:3 http GET /api/todos fact', 'call.ts:1 -> server.js:3 http GET /api/todos fact', 'call.ts:2 -> server.js:3 http GET /api/todos fact'],
   },
   'fetch-other-service': {
     lib: 'fetch', form: 'the URL of another service, whose path a route of the repository has too',
@@ -417,6 +417,19 @@ export const FORMS = {
       'server.js': server('/api/todos'),
     },
     links: ['call.ts:2 -> server.js:3 http GET /api/todos fact', 'call.ts:3 -> server.js:3 http GET /api/todos fact'],
+  },
+  'angular-http-resource-built': {
+    lib: 'HttpClient', form: 'httpResource with a base in a field, no request under a condition, and a plain text answer',
+    files: {
+      'environment.ts': ["export const environment = { apiUrl: '/api/' };"],
+      'call.ts': ["import { httpResource } from '@angular/common/http';", "import { environment } from './environment';", 'export class Todos {', '  baseUrl = environment.apiUrl;',
+        "  all(on) { return httpResource<Todo[]>(() => on() ? this.baseUrl + 'todos' : undefined); } // @http",
+        '  one(todo) { return httpResource.text(() => { // @http', '    const id = todo();', '    if (!id) return undefined;', '    return `${this.baseUrl}todos/${id}?full=1`;', '  }); }',
+        "  find(body) { return httpResource(() => ({ url: this.baseUrl + 'todos', method: 'POST', body: body() })); } // @http", '  any(url) { return httpResource(() => url()); } // @http', '}'],
+      'server.js': [...server('/api/todos'), "app.get('/api/todos/:id', handler); // @http", "app.post('/api/todos', handler); // @http"],
+    },
+    links: ['call.ts:11 -> server.js:5 http POST /api/todos fact', 'call.ts:5 -> server.js:3 http GET /api/todos fact', 'call.ts:6 -> server.js:4 http GET /api/todos/:param fact'],
+    unresolved: ['call.ts:12 http dynamic-key'],
   },
   'get-not-http': {
     lib: 'Cypress, ngx-translate, Angular forms', form: 'get on an object that is no HTTP client',

@@ -59,12 +59,6 @@ export const FORM_GAPS = {
     why: 'every dispatch is taken for an action, whatever the receiver',
     ticket: TICKETS.K7,
   },
-  'angular-http-resource': {
-    missing: ['call.ts:2 -> server.js:3 http GET /api/todos fact', 'call.ts:3 -> server.js:3 http GET /api/todos fact'],
-    vanished: ['call.ts:2 http', 'call.ts:3 http', 'server.js:3 http'],
-    why: 'httpResource is no row of point-packs.mjs, and no design step names it',
-    ticket: null,
-  },
   'get-not-http': {
     extra: ['call.ts:2 http no-literal', 'call.ts:5 http no-literal', 'call.ts:7 http no-literal'],
     why: 'any `x.get(key)` with a substituted key passes for an HTTP call',

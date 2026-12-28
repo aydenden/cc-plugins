@@ -20,7 +20,7 @@
     },
     "unresolved": {
       "http base-unknown": 63,
-      "http dynamic-key": 27,
+      "http dynamic-key": 28,
       "http env-missing": 1,
       "http no-literal": 9,
       "state dynamic-key": 33
@@ -37,7 +37,7 @@
     "unresolved": {
       "event dynamic-key": 1,
       "http base-unknown": 63,
-      "http dynamic-key": 36,
+      "http dynamic-key": 39,
       "http no-literal": 4,
       "state dynamic-key": 83
     },
@@ -50,7 +50,7 @@
     },
     "unresolved": {
       "http base-unknown": 11,
-      "http dynamic-key": 56,
+      "http dynamic-key": 57,
       "http env-missing": 9,
       "http no-literal": 4,
       "state dynamic-key": 2
@@ -80,6 +80,7 @@
   },
   "Kavita": {
     "links": {
+      "http fact": 25,
       "http inferred": 416
     },
     "unresolved": {
@@ -127,7 +128,7 @@
       "event fact": 44
     },
     "unresolved": {
-      "http dynamic-key": 85,
+      "http dynamic-key": 89,
       "http no-literal": 592,
       "state dynamic-key": 3092
     },
@@ -140,7 +141,7 @@
       "state inferred": 130
     },
     "unresolved": {
-      "http dynamic-key": 44,
+      "http dynamic-key": 45,
       "http no-literal": 10,
       "state dynamic-key": 186
     },
@@ -175,7 +176,7 @@
     },
     "unresolved": {
       "http base-unknown": 2,
-      "http dynamic-key": 282,
+      "http dynamic-key": 283,
       "http no-literal": 3
     },
     "factsBytes": 6904702
@@ -193,7 +194,7 @@
     "unresolved": {
       "event dynamic-key": 7,
       "http base-unknown": 89,
-      "http dynamic-key": 171,
+      "http dynamic-key": 179,
       "http no-literal": 48,
       "state dynamic-key": 82
     },
@@ -210,7 +211,7 @@
     },
     "unresolved": {
       "http base-unknown": 1,
-      "http dynamic-key": 161,
+      "http dynamic-key": 165,
       "http env-missing": 50,
       "http no-literal": 47,
       "state dynamic-key": 80
