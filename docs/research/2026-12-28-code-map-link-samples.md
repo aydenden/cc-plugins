@@ -14,42 +14,56 @@ ErsatzTV)도 여기서 처음 열었다.
 
 ## 결과
 
-| 저장소 | 새 링크 | 본 것 | 틀린 것 | 원인 |
-|---|---|---|---|---|
-| SigNoz | 703 | 30 | 24 | A 20, B 4 |
-| dspace-angular | 46 | 30 | 0 | |
-| angular-spotify | 10 | 10 | 1 | C |
-| bitwarden-server | 0 | 30 | 0 | |
-| ErsatzTV | 0 | 30 | 0 | |
-| bulletproof-react | 174 | 30 | 2 | D |
-| actual | 426 | 30 | 1 | A |
-| social-app | 995 | 30 | 2 | A |
-| dub | 172 | 30 | 2 | E |
-| tensorboard | 187 | 30 | 0 | |
-| ngrx-platform | 24 | 24 | 0 | |
-| Kavita | 441 | 30 | 0 | |
-| fullstackhero | 209 | 30 | 0 | |
-| SimplCommerce | 14 | 14 | 0 | |
-| super-productivity | 2,890 | 30 | 0 | |
-| spartacus | 620 | 30 | 0 | |
-| Practical.CleanArchitecture | 247 | 30 | 1 | F |
-| novu | 921 | 30 | 0 | |
+| 저장소 | 새 링크 | 본 것 | 틀린 것 | 원인 | 고친 뒤 새 링크 | 고친 뒤 틀린 것 | 더 본 것 |
+|---|---|---|---|---|---|---|---|
+| SigNoz | 703 | 30 | 24 | A 20, B 4 | 217 | 0 | 24 |
+| dspace-angular | 46 | 30 | 0 | | 46 | 0 |  |
+| angular-spotify | 10 | 10 | 1 | C | 9 | 0 | 0 |
+| bitwarden-server | 0 | 30 | 0 | | 0 | 0 |  |
+| ErsatzTV | 0 | 30 | 0 | | 0 | 0 |  |
+| bulletproof-react | 174 | 30 | 2 | D | 119 | 0 | 2 |
+| actual | 426 | 30 | 1 | A | 413 | 0 | 1 |
+| social-app | 995 | 30 | 2 | A | 899 | 0 | 2 |
+| dub | 172 | 30 | 2 | E | 176 | 0 | 2 |
+| tensorboard | 187 | 30 | 0 | | 187 | 0 |  |
+| ngrx-platform | 24 | 24 | 0 | | 24 | 0 |  |
+| Kavita | 441 | 30 | 0 | | 442 | 0 |  |
+| fullstackhero | 209 | 30 | 0 | | 204 | 0 |  |
+| SimplCommerce | 14 | 14 | 0 | | 14 | 0 |  |
+| super-productivity | 2,890 | 30 | 0 | | 2,890 | 0 |  |
+| spartacus | 620 | 30 | 0 | | 616 | 0 |  |
+| Practical.CleanArchitecture | 247 | 30 | 1 | F | 251 | 0 | 1 |
+| novu | 921 | 30 | 0 | | 922 | 0 |  |
 
 CleanArchitecture, mattermost, Sonarr, Squidex 는 새 링크가 없다.
 
+«고친 뒤»는 아래 원인을 모두 고친 다음 같은 표본을 다시 대조한 값이다. 틀린 것 33건이 모두 사라졌고 맞는 것은 그대로다.
+사라진 자리는 고친 뒤의 새 링크에서 같은 씨앗으로 뽑아 채웠고(«더 본 것»), 32건이 모두 맞다. angular-spotify 는 남은
+9건을 처음에 다 보아 채울 것이 없다. 고치면서 새로 생긴 링크 24건(dub 10, Practical.CleanArchitecture 12, Kavita 1,
+novu 1)도 모두 읽었고 맞다.
+
 ## 틀린 원인
+
+여섯 모두 고쳤다. 각 항목의 끝에 지금 어떻게 하는지를 적는다.
 
 - **A. 테스트의 상태는 그 테스트 안에만 있다.** 키 없이 부른 `refetchQueries()`·`invalidateQueries()` 가 앱의 모든
   쿼리에 이어진다. 테스트 파일이 부르면 그 테스트가 만든 클라이언트에만 닿는다. SigNoz 에서 두 줄이 418건을 만든다.
   서로 다른 두 테스트 파일 사이의 링크도 같은 이유로 틀리다. 5개 저장소에 147건 있다.
+  → 둘 다 잇지 않는다. 테스트가 키를 적어 제품 코드에 잇는 것은 그대로 둔다.
 - **B. 배열 키의 칸 경계를 잃는다.** 키가 `` [`/api/v1/x/${id}`] `` 처럼 한 칸이면 `` [`/api/v1/x/${id}/keys`] `` 의
   앞부분이 아니다. TanStack Query 는 칸 단위로 견준다. code-map 은 칸 안의 `/` 로도 나눠 이었다.
+  → 칸 단위로 견준다.
 - **C. `this.select` 는 전역 store 가 아니다.** `ComponentStore` 를 상속한 클래스가 자기 상태를 고르는 것이다.
+  → 상태를 읽는 곳으로 치지 않는다.
 - **D. 객체 칸과 값 칸을 같은 것으로 본다.** `['discussions', discussionId]` 가 `['discussions', { page }]` 에 이어진다.
+  → 객체로 적은 칸과 이름이 id 인 값의 칸은 잇지 않는다. 이름으로 알 수 없는 값은 무엇과도 맞는 것으로 둔다.
 - **E. 글자 뒤에 붙은 값을 경로로 본다.** `` `/api/folders/count${queryString}` `` 가 `folders/count` 를 두고
   `folders/[folderId]` 에 이어진다.
-- **F. 다른 서버의 URL 이 포괄 라우트에 걸린다.** Angular 앱이 API 서버로 보내는 PUT·DELETE 가 옆에 있는 Next.js 앱의
-  `api/[...path]` 에 이어진다.
+  → 글자 부분과 똑같이 끝나는 라우트가 있으면 그쪽에 잇는다. 없으면 칸 전체를 값으로 본다.
+- **F. 밖에서 채우는 필드의 빈 초기값을 상수로 읽는다.** `@Input() roleId = ""` 의 빈 글자가 그대로 들어가
+  `roles/${this.roleId}/users/${id}` 가 `roles//users/…` 가 된다. 맞는 라우트를 놓치고, 옆에 있는 Next.js 앱의
+  `api/[...path]` 와 `roles/{id}` 에 이어진다.
+  → `private`, `readonly`, `#` 이 아닌 필드의 빈 초기값은 알 수 없는 값으로 둔다.
 
 ## 남겨 둔 저장소의 합계 변화
 
