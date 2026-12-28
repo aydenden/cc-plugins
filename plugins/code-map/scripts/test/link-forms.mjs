@@ -754,6 +754,18 @@ export const FORMS = {
   },
 
   // --- .NET: endpoints ---
+  'aspnet-constant-built': {
+    lib: 'ASP.NET', form: 'constants put together from others, of a class within a class, on a parent, on an action from the root, in a group; and one not known',
+    files: {
+      'Routes.cs': ['namespace App.Shared;', 'public static class ApiRoutes {', '  public const string Root = "/api";', '  private const string Version = "v2";', '  public const string Base = Root + "/" + Version;', '  public static class Orders { public const string One = ApiRoutes.Base + "/orders/{id}"; public static readonly string Lines = $"{ApiRoutes.Base}/lines"; }', '}'],
+      'Base.cs': ['using App.Shared;', 'namespace App.Web;', '[Route(ApiRoutes.Base)]', 'public abstract class BaseController : ControllerBase { }'],
+      'Users.cs': ['using App.Shared;', 'namespace App.Web;', 'public class UsersController : BaseController {', '  [HttpGet("users/" + Names.Path)] public IActionResult List() => Ok(); // @http', '  [HttpGet(ApiRoutes.Orders.One)] public IActionResult Order(int id) => Ok(); // @http', '  [HttpGet(Lost.Path)] public IActionResult Gone() => Ok(); // @http', '}', 'static class Names { internal const string Path = "all"; }'],
+      'Program.cs': ['using App.Shared;', 'app.MapGroup(ApiRoutes.Orders.Lines).MapGet("open", () => 1); // @http'],
+      'call.ts': ["export const users = () => fetch('/api/v2/users/all'); // @http", 'export const order = (id) => fetch(`/api/v2/orders/${id}`); // @http', "export const lines = () => fetch('/api/v2/lines/open'); // @http"],
+    },
+    links: ['call.ts:1 -> Users.cs:4 http GET /api/v2/users/all fact', 'call.ts:2 -> Users.cs:5 http GET /api/v2/orders/:param fact', 'call.ts:3 -> Program.cs:2 http GET /api/v2/lines/open fact'],
+    unresolved: ['Users.cs:6 http dynamic-key'],
+  },
   'minimal-group': {
     lib: 'ASP.NET Minimal API', form: 'routes on a group in one method',
     files: {

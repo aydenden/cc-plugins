@@ -1014,6 +1014,14 @@ function pointOf(row, s, path) {
 }
 
 /**
+ * The parts of a key written as an expression of a grammar, its names left as they are; null where it is none.
+ * @param {import('web-tree-sitter').Node} n
+ * @param {string} grammar
+ * @returns {import('./link.mjs').Part[]|null}
+ */
+export const partsAt = (n, grammar) => partsOf(n, ADAPTERS[FAMILIES[grammar]], new Map());
+
+/**
  * The kinds of point a grammar's files can hold — what a file of it left unread may hide.
  * @param {string} grammar
  * @returns {string[]}

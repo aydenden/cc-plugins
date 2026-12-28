@@ -13,6 +13,7 @@ import { pairInjections } from './di.mjs';
 import { DI_KIND, link } from './link.mjs';
 import { grammarOf, narrowed, narrowOf, packOf } from './packs.mjs';
 import { declarationFinder } from './names.mjs';
+import { withConstants } from './constants-csharp.mjs';
 import { keyReader, valueFinder } from './values.mjs';
 import { ACTION_SCOPE, CLIENT_CALL, HOLDERS, ON_BUILDER } from './point-packs.mjs';
 import { pointKinds, RECEIVER_ROUTES } from './points.mjs';
@@ -1152,7 +1153,8 @@ function packagedNames(facts, filesOf) {
  *   `key` and its file in `of`; unasked lists the registered classes no file was found to ask for
  */
 function integrationOf(facts, filesOf, env, typeOf, declared, { packaged, together, projectOf, sameApp, extensions }) {
-  const points = withSchemas(globalNames(facts, filesOf, controllerRoutes(facts, typeOf), declared, extensions), projectOf);
+  const read = withConstants(facts, typeOf);
+  const points = withSchemas(globalNames(read, filesOf, controllerRoutes(read, typeOf), declared, extensions), projectOf);
   const unread = facts.filter((f) => f.extractor === 'regex')
     .map((f) => ({ file: f.path, kinds: pointKinds(grammarOf(f.path)) }))
     .filter((u) => u.kinds.length);

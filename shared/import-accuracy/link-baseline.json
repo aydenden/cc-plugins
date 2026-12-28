@@ -173,7 +173,7 @@
     },
     "unresolved": {
       "http base-unknown": 2,
-      "http dynamic-key": 283,
+      "http dynamic-key": 9,
       "http no-literal": 1
     },
     "factsBytes": 6904702
@@ -262,8 +262,7 @@
       "table inferred": 14
     },
     "unresolved": {
-      "event dynamic-key": 5,
-      "http dynamic-key": 1
+      "event dynamic-key": 5
     },
     "factsBytes": 6409212
   }
