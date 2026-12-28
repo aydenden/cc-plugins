@@ -49,6 +49,7 @@
  *   - `optional` a missing key is an empty one (`@Get()`); `literal` the key must have written
  *     text, not be a bare name — keeps `map.get(k)` out; `tail` the key starts at its first written
  *     text, dropping a base computed before it
+ *   - `over` the options of the call that give the base in place of the client's
  *   - `written` the key is the first argument with written text, wherever it stands: a repository's own
  *     overload may take the handler first. A handler alone has an empty key; `key` says where to look
  *     when nothing is written
@@ -135,6 +136,9 @@ export const HOLDERS = new Set(['Map', 'WeakMap', 'Set', 'WeakSet', 'Headers', '
 export const ROUTES_CALL = 'aspnet-routes-call';
 /** The rules of what registers routes on a builder, which is the application where nothing else is known of it. */
 export const ON_BUILDER = new Set([ROUTES_CALL, 'aspnet-group']);
+
+/** What axios, ofetch and ky call the base of a URL. */
+const BASES = ['baseURL', 'prefixUrl'];
 
 export const ROWS = [
   // --- Annotated routes: a class prefix, method routes under it ---
@@ -273,15 +277,15 @@ export const ROWS = [
   { rule: 'gql-cache-write', ...DOCUMENT, role: 'write', match: { site: 'call', callee: '\\.(writeQuery|updateQuery)$' }, take: { key: [0, 'query'], ref: true } },
 
   // --- FE HTTP clients ---
-  { rule: 'fetch', langs: JS, kind: 'http', role: 'call', match: { site: 'call', callee: '^(fetch|\\$fetch|ofetch|useFetch|useLazyFetch)$' }, take: { key: 0, method: 'opt:method|GET' } },
+  { rule: 'fetch', langs: JS, kind: 'http', role: 'call', match: { site: 'call', callee: '^(fetch|\\$fetch|ofetch|useFetch|useLazyFetch)$' }, take: { key: 0, method: 'opt:method|GET', over: BASES } },
   { rule: 'swr', langs: JS, kind: 'http', role: 'call', match: { site: 'call', callee: '^(useSWR|useSWRImmutable|useSWRInfinite)$' }, take: { key: 0, method: 'GET', literal: true } },
-  { rule: 'axios-config', langs: JS, kind: 'http', role: 'call', match: { site: 'call', callee: '^axios(\\.request)?$' }, take: { key: 'url', method: 'opt:method|GET' } },
+  { rule: 'axios-config', langs: JS, kind: 'http', role: 'call', match: { site: 'call', callee: '^axios(\\.request)?$' }, take: { key: 'url', method: 'opt:method|GET', over: BASES } },
   { rule: 'http-resource', langs: JS, kind: 'http', role: 'call', match: { site: 'call', callee: '^httpResource(\\.(text|blob|arrayBuffer))?$' }, take: { in: 0, key: ['url', 0], method: 'opt:method|GET' } },
   { rule: 'client-instance', langs: JS, kind: 'http', role: 'prefix', match: { site: 'call', callee: '^(axios|ofetch|\\$fetch)\\.create$' }, take: { key: 'baseURL', id: '$as' } },
   { rule: 'ky-instance', langs: JS, kind: 'http', role: 'prefix', match: { site: 'call', callee: '^ky\\.(create|extend)$' }, take: { key: ['prefixUrl', 'prefix', 'baseUrl'], id: '$as' } },
-  { rule: 'client-direct', langs: JS, kind: 'http', role: 'call', match: { site: 'call', callee: `^(axios|ky|ofetch)\\.(${VERBS})$` }, take: { key: 0, method: '$name' } },
+  { rule: 'client-direct', langs: JS, kind: 'http', role: 'call', match: { site: 'call', callee: `^(axios|ky|ofetch)\\.(${VERBS})$` }, take: { key: 0, method: '$name', over: BASES } },
   // any object has a `get`: graph.mjs drops one whose receiver leads to no client and whose key is no URL
-  { rule: CLIENT_CALL, langs: JS, kind: 'http', role: 'call', match: { site: 'call', callee: `^[\\w$.]+\\.(${VERBS})$` }, take: { key: 0, method: '$name', base: '$recv', literal: true } },
+  { rule: CLIENT_CALL, langs: JS, kind: 'http', role: 'call', match: { site: 'call', callee: `^[\\w$.]+\\.(${VERBS})$` }, take: { key: 0, method: '$name', base: '$recv', literal: true, over: BASES } },
 ];
 
 /** The rules of routes that take a URL in any case. */

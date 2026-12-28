@@ -356,6 +356,20 @@ export const FORMS = {
     },
     links: ['call.js:3 -> server.js:4 http GET /api/todos fact'],
   },
+  'call-own-base': {
+    lib: 'axios, ofetch', form: 'a base written at the call, in place of that of the client; one not known; and a whole URL, which takes none',
+    files: {
+      'env.ts': ["export const env = { API: 'http://localhost:5000/api/', gone: load() };"],
+      'client.ts': ["import axios from 'axios';", "export const roles = axios.create({ baseURL: '/api/roles' });"],
+      'call.ts': [
+        "import { roles } from './client';", "import { env } from './env';", "export const mine = () => roles.get('me/permissions', { baseURL: env.API, signal }); // @http", "export const one = (id) => roles.get(`/${id}/permissions`, { signal }); // @http",
+        "export const lost = () => roles.get('me/permissions', { baseURL: env.gone }); // @http", "export const todos = () => $fetch('/todos', { baseURL: '/api' }); // @http", "export const whole = () => roles.get('http://localhost/api/todos', { baseURL: '/v2' }); // @http",
+      ],
+      'mine.js': server('/api/me/permissions'), 'role.js': server('/api/roles/:id/permissions'), 'todos.js': server('/api/todos'),
+    },
+    links: ['call.ts:3 -> mine.js:3 http GET /api/me/permissions fact', 'call.ts:4 -> role.js:3 http GET /api/roles/:param/permissions fact', 'call.ts:6 -> todos.js:3 http GET /api/todos fact', 'call.ts:7 -> todos.js:3 http GET /api/todos fact'],
+    unresolved: ['call.ts:5 http dynamic-key'],
+  },
   'map-get-constant': {
     lib: 'JavaScript', form: 'Map.get with a constant of another file',
     files: { 'def.ts': ["export const KEY = 'todos';", 'export const cache = new Map();'], 'read.ts': ["import { KEY, cache } from './def';", 'export const a = () => cache.get(KEY); // @http', 'export const b = (m) => m.get(KEY); // @http'] },

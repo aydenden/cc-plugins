@@ -960,6 +960,14 @@ function pointOf(row, s, path) {
     const found = a?.parts;
     if (a?.node && row.kind === 'http' && row.langs.includes('js') && !row.tokens && !t.tail) key = followed(a, found ?? [], true);
     if (!mayBeUrl(key)) key = null;
+    // a base written at the call takes the place of the client's; a whole URL takes none
+    const over = t.over && a?.node && argOf(from, t.over);
+    if (over?.node) {
+      const own = exprOf(a.node, scopeAt(a.node));
+      const whole = /^[a-z][\w+.-]*:\/\//i.test(own?.text ?? own?.tmpl?.[0] ?? '');
+      const e = whole ? pathOnly(own) : { tmpl: [exprOf(over.node, scopeAt(over.node)), '/', pathOnly(own)] };
+      return { kind: row.kind, role: row.role, method: methodOf(from, t.method), parts: [], key: keptKey(e), line: s.line, conf: row.conf ?? 'fact', rule: row.rule };
+    }
     // a call made with something not read is a call all the same
     const unread = a?.other && row.role === 'call' && row.kind === 'http' && !t.literal;
     if (!found && !key && !t.optional && !unread) return null;
