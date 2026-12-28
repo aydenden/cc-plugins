@@ -6,6 +6,7 @@
  * environment values a key needs are passed in.
  */
 
+import { NAMES_ID } from './exprs.mjs';
 import { ANY_CASE, CELL_SCOPE, INNER, WHOLE_SCOPE } from './point-packs.mjs';
 import { compareSchemas } from './schemas.mjs';
 
@@ -92,7 +93,7 @@ const HOLE = '\u0001';
 const HOLE_OBJECT = '\u0002';
 const HOLE_ID = '\u0003';
 const KNOWN_HOLE = /[\u0002\u0003]/g;
-const holeOf = (name) => (name.startsWith('{') ? HOLE_OBJECT : /(^|\.)id$|Id$/.test(name) ? HOLE_ID : HOLE);
+const holeOf = (name) => (name.startsWith('{') ? HOLE_OBJECT : NAMES_ID.test(name.split('.').pop()) ? HOLE_ID : HOLE);
 
 // one spelling per segment meaning across routers: `{id}` `:id` `[id]` `${id}`, catch-alls, groups
 function segmentOf(s) {

@@ -7,7 +7,7 @@
  * turn the sites they match into points. Framework knowledge lives in the rows only.
  */
 
-import { IN_BODY, exprOf, keptAction, keptKey, keptOptions, leads, scopeAt } from './exprs.mjs';
+import { IN_BODY, namesId, exprOf, keptAction, keptKey, keptOptions, leads, scopeAt } from './exprs.mjs';
 import { appPrefixOf, endpointGroupOf, endpointOf } from './fast-endpoints.mjs';
 import { CELL_SCOPE, CLIENT_CALL, HOLDERS, INNER, ROWS } from './point-packs.mjs';
 import { builderOf, extensionOf, groupOf, mountOf } from './route-groups.mjs';
@@ -861,7 +861,7 @@ function segmentParts(a, cells) {
   return a.arr.flatMap((e, i) => {
     let ps;
     if (e.parts) ps = whole(i ? e.parts.map((p) => (p.ref ? { param: p.name } : p)) : e.parts);
-    else ps = [{ param: e.obj ? `{${Object.keys(e.obj).join(',')}}` : '?' }];
+    else ps = [{ param: e.obj ? `{${Object.keys(e.obj).join(',')}}` : cells && namesId(e.node) ? 'id' : '?' }];
     return i ? [lit('/'), ...ps] : ps;
   });
 }

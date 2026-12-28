@@ -48,7 +48,10 @@ const asCell = (cell) => (typeof cell === 'string' ? { text: cell } : cell && { 
 const starts = (cell) => (typeof cell === 'string' ? cell !== '' : typeof cell?.[0] === 'string' && cell[0].indexOf('/', 1) > 0);
 
 /** A cell that may be something not known is not known: a fallback beside it is no key of its own. */
-const sure = (vs) => (vs.length > 1 && vs.some((v) => !v || v.obj || v.fn || v.id || v.text === '') ? [null] : vs);
+const sure = (vs) => {
+  if (vs.length < 2 || !vs.some((v) => !v || v.obj || v.fn || v.id || v.text === '')) return vs;
+  return [vs.some((v) => v?.id) && vs.every((v) => v?.id || v?.text !== undefined) ? { id: true } : null];
+};
 
 /** Whether a URL says its host. */
 const isWhole = (url) => /^[a-z][\w+.-]*:\/\//i.test(typeof url === 'string' ? url : url?.[0] ?? '');
@@ -116,7 +119,7 @@ export function keyReader(valuesOf, declared) {
       if (!args) return unknown;
       if (e.rest) return combined(args.slice(e.param).map((a) => a())).map((cells) => ({ cells }));
       const given = args[e.param]?.() ?? unknown;
-      return given.some(Boolean) ? given : unknown;
+      return given.some(Boolean) ? given.map((v) => v ?? unknown[0]) : unknown;
     }
     if (e.any) return e.any.flatMap(go);
     if (e.fn || e.obj) return [{ [e.fn ? 'fn' : 'obj']: e, file, args }];

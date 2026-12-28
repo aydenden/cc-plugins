@@ -31,8 +31,8 @@
     "links": {
       "event fact": 28,
       "http fact ?": 2,
-      "state fact": 906,
-      "state inferred": 6
+      "state fact": 865,
+      "state inferred": 20
     },
     "unresolved": {
       "event dynamic-key": 1,

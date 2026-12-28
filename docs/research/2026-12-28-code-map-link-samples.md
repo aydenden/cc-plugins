@@ -65,6 +65,18 @@ novu 1)도 모두 읽었고 맞다.
   `api/[...path]` 와 `roles/{id}` 에 이어진다.
   → `private`, `readonly`, `#` 이 아닌 필드의 빈 초기값은 알 수 없는 값으로 둔다.
 
+## 표본 밖에서 찾은 것
+
+표본을 고친 뒤 다른 씨앗으로 90건을 더 뽑아 보았고, 원인 D 와 같은 것이 social-app 에 27건 더 있었다.
+`['profile', did]` 가 테스트의 `['profile', { did }, …]` 에 이어졌다. id 로 보는 이름에 `did`·`uuid` 등을 더하고
+`did ?? ''` 처럼 대신할 값이 붙은 것도 id 로 보아 모두 없앴다.
+
+모르는 값의 칸이 객체 칸에 이어진 링크는 저장소 22곳에 117건 남아 있다. social-app 의 9건은 양쪽이 같은 키 함수를 쓴다.
+novu 의 108건 중 104건은 자동 생성된 한 파일 안에서 자기 키를 쓰는 짝이라 맞는 것으로 보았다(하나씩 읽지는 않았다).
+**novu 의 4건은 틀렸고 고치지 않았다.** `agentsIntegrationsList.ts` 와 `subscribersTopicsList.ts` 의
+`[…, 'list', ...queryKeyBase]` 가 `integrationsList.ts` 와 `topicsList.ts` 의 `[…, 'list', { … }]` 에 이어진다.
+`queryKeyBase` 의 첫 칸이 글자라는 것은 타입에만 적혀 있다.
+
 ## 남겨 둔 저장소의 합계 변화
 
 - bitwarden-server 의 `http base-unknown` 72 → 36: 라우트 그룹을 받는 확장 메서드의 접두사가 풀렸다. 남은 것은

@@ -45,8 +45,14 @@ const ENV = /^(?:import\.meta|process)\.env$/;
 /** Among the names of a scope, says a promise is of no use: what an async function returns is no key. */
 const NO_PROMISES = Symbol('no promises');
 /** A name of what holds an id: no object. */
-export const NAMES_ID = /^id$|Id$/;
-const namesId = (n) => (n.type === 'identifier' || n.type === 'member_expression') && NAMES_ID.test(n.text.split('.').pop());
+export const NAMES_ID = /^(c|d|gu|p|u|ul|uu)?id$|(I[dD]|Cid|Did|Guid|Uid|Uuid)$/;
+/** Whether an expression is the value of a name that holds an id, or of another where there is none. */
+export function namesId(n) {
+  const type = n?.type;
+  if (SEEN_THROUGH.has(type)) return namesId(real(n)[0]);
+  if (type === 'binary_expression') return /^(\?\?|\|\|)$/.test(n.childForFieldName('operator')?.type) && namesId(n.childForFieldName('left'));
+  return (type === 'identifier' || type === 'member_expression') && NAMES_ID.test(n.text.split('.').pop());
+}
 const forKeys = () => new Map([[NO_PROMISES, () => null]]);
 // components and hooks: what they return is no key, and there are many of them
 const RENDERS = /^(use[A-Z]|[A-Z][a-z])/;
@@ -147,6 +153,7 @@ export function exprOf(n, scope = new Map()) {
   const go = (x) => exprOf(x, scope);
   const field = (name) => n.childForFieldName(name);
   const type = n.type; // every read of it crosses into the parser
+  const orId = (x) => go(x) ?? (namesId(x) ? { id: true } : null);
   if (SEEN_THROUGH.has(type)) return go(real(n)[0]);
   if (FUNCTIONS.has(type)) return { fn: answersNothing(n) || (scope.has(NO_PROMISES) && has(n, 'async')) ? [] : readFunction(n, scope).found };
   const text = stringOf(n, type);
@@ -165,13 +172,13 @@ export function exprOf(n, scope = new Map()) {
       const key = at.type === 'number' ? Number(at.text) : stringOf(at);
       return key === null ? null : member(go(field('object')), key);
     }
-    case 'array': return { list: real(n).map((c) => { const e = go(c); return e ? (c.type === 'spread_element' ? { spread: e } : e) : namesId(c) ? { id: true } : null; }) };
+    case 'array': return { list: real(n).map((c) => { const e = orId(c); return e && c.type === 'spread_element' ? { spread: e } : e; }) };
     case 'object': return objectOf(n, scope);
     case 'template_string': return templateOf(n, scope);
-    case 'ternary_expression': return anyOf([field('consequence'), field('alternative')].filter((x) => !isNothing(x)).map(go));
+    case 'ternary_expression': return anyOf([field('consequence'), field('alternative')].filter((x) => !isNothing(x)).map(orId));
     case 'binary_expression': switch (field('operator')?.type) {
       case '&&': return go(field('right'));
-      case '||': case '??': return anyOf([field('left'), field('right')].filter((x) => !isNothing(x)).map(go));
+      case '||': case '??': return anyOf([field('left'), field('right')].filter((x) => !isNothing(x)).map(orId));
       case '+': return joined([go(field('left')), go(field('right'))]);
       default: return null;
     }
@@ -370,9 +377,10 @@ function keyed(e, { given = false, names = false, asked = false, answer = false,
   if (e.of) { const of = go(e.of); return of && { of, at: e.at }; }
   if (e.tmpl) return e.tmpl.some((p) => typeof p === 'string' && p.includes('\n')) ? null : { tmpl: e.tmpl.map((p) => (typeof p === 'string' ? p : go(p))) };
   if (e.list) {
-    const list = e.list.map((x) => { if (!x?.spread) return go(x); const spread = go(x.spread); return spread && { spread }; });
+    // what is known of a cell that leads nowhere
+    const cell = (x) => (x?.any ? anyOf(x.any.map(cell)) : isId(x) ? x : go(x) ?? (x?.obj ? { obj: {} } : null));
+    const list = e.list.map((x, i) => { if (!x?.spread) return cells && i ? cell(x) : go(x); const spread = go(x.spread); return spread && { spread }; });
     if (answer) return { list: list.map((x) => (x?.obj || x?.list ? null : x)) };
-    if (cells) e.list.forEach((x, i) => { if (i) list[i] ??= x?.obj ? { obj: {} } : isId(x) ? x : null; });
     // a key whose first cell is not known is none, and a list of objects or of rows is data
     return list[0] && !list[0].obj && !list[0].list ? { list } : null;
   }

@@ -675,6 +675,21 @@ export const FORMS = {
     },
     links: ['write.ts:1 -> one.ts:1 state query/todos/:param inferred', 'write.ts:1 -> any.ts:1 state query/todos/:param fact', 'write.ts:2 -> page.ts:1 state query/todos/:param inferred', 'write.ts:2 -> any.ts:1 state query/todos/:param inferred'],
   },
+  'tanstack-object-cell-ids': {
+    lib: 'TanStack Query', form: 'an object where another key has an id of another name than id',
+    files: {
+      'one.ts': ["export const useOne = (did) => useQuery({ queryKey: ['profile', did], queryFn }); // @state"],
+      'kept.ts': ["export const useKept = (did) => useQuery({ queryKey: ['profile', { did }, { version: 1 }], queryFn }); // @state"],
+      'keys.ts': ["export const profileKey = (did: string) => ['profile', did];"],
+      'write.ts': [
+        "import { profileKey } from './keys';", "export const a = (user) => queryClient.invalidateQueries({ queryKey: ['profile', user.did] }); // @state", 'export const b = (actorDid) => queryClient.invalidateQueries({ queryKey: profileKey(actorDid) }); // @state',
+        "export const c = (userUuid) => queryClient.invalidateQueries({ queryKey: ['profile', userUuid] }); // @state", "export const d = () => queryClient.invalidateQueries({ queryKey: ['profile'] }); // @state",
+        "export const e = (user) => queryClient.invalidateQueries({ queryKey: profileKey(user.did ?? '') }); // @state", "export const f = (user) => queryClient.invalidateQueries({ queryKey: ['profile', user.did ?? ''] }); // @state",
+        "export const g = (user) => queryClient.invalidateQueries({ queryKey: ['profile', user?.did!] }); // @state",
+      ],
+    },
+    links: [...[2, 3, 4, 5, 6, 7, 8].map((n) => `write.ts:${n} -> one.ts:1 state query/profile/:param fact`), 'write.ts:5 -> kept.ts:1 state query/profile/:param/:param fact'],
+  },
   'state-in-tests': {
     lib: 'TanStack Query', form: 'a write without a key, in the app and in a test; a write of a test with a key; and two tests of one key',
     files: {
