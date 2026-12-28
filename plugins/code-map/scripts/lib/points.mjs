@@ -8,6 +8,7 @@
  */
 
 import { exprOf, keptAction, keptKey, keptOptions, leads, scopeAt } from './exprs.mjs';
+import { appPrefixOf, endpointGroupOf, endpointOf } from './fast-endpoints.mjs';
 import { CLIENT_CALL, HOLDERS, ROWS } from './point-packs.mjs';
 import { builderOf, extensionOf, groupOf, mountOf } from './route-groups.mjs';
 import { routeTokens } from './route-tokens.mjs';
@@ -47,6 +48,8 @@ export const FAMILIES = {
  * - `member(m, T, consts)` a class member's own fields; only a family that reads members has it
  * - `group(c)`, `builder(c)`, `mount(c)` the name of the route group a call makes, what a call registers its
  *   routes on, and what it hands that on to
+ * - `endpoint(c)`, `endpointGroup(c)`, `appPrefix(c)` the endpoint class a call sets a route of, the group of
+ *   them it sets the prefix of, and the node of the prefix it gives them all
  * - `exports(root)` the names a module exports; only a family that reads exports has it
  */
 const ADAPTERS = {
@@ -69,6 +72,7 @@ const ADAPTERS = {
     access: { type: 'member_access_expression', obj: 'expression', name: 'name' },
     // C# drops the Attribute suffix when it is written
     call: fieldCall, ann: (a) => namedAnn(a, /Attribute$/), host: listHost, marks: csMarks, member: csMember, group: groupOf, builder: builderOf, mount: mountOf,
+    endpoint: endpointOf, endpointGroup: endpointGroupOf, appPrefix: appPrefixOf,
   },
   java: {
     strings: ['string_literal'], subst: [], content: ['string_fragment', 'escape_sequence'],
@@ -112,6 +116,9 @@ function pieceOf(n, first, consts) {
   const env = envName(n);
   if (env) return [{ env }];
   if (consts.has(n.text)) return consts.get(n.text);
+  // C# spells a name of the program: the last word of it
+  const named = /^nameof\(\s*(?:[\w.]+\.)?(\w+)\s*\)$/.exec(n.text);
+  if (named) return [lit(named[1])];
   // a value at the very start is a base the code computes; inside, a path parameter
   return [first ? { ref: 'const', name: n.text } : { param: n.text }];
 }
@@ -295,6 +302,9 @@ function callSite(c, T, consts, gate, around) {
     get group() { return T.group?.(c); },
     get builder() { return T.builder?.(c); },
     get mount() { return T.mount?.(c); },
+    get endpoint() { return T.endpoint?.(c); },
+    get endpointGroup() { return T.endpointGroup?.(c); },
+    get appPrefix() { const n = T.appPrefix?.(c); return n && argOfNode(n, T, consts); },
     get held() { return Boolean(around.keepers.has(who.recv)); },
     get source() { return around.sourceOf((who.recv || who.name).split('.')[0]); },
   };
@@ -713,6 +723,9 @@ function nameOf(s, how) {
   if (how === '$extension') return s.extension;
   if (how === '$mount') return s.mount?.base;
   if (how === '$mounted') return s.mount?.onto;
+  if (how === '$endpoint') return s.endpoint?.cls;
+  if (how === '$endpointGroup') return s.endpointGroup?.name;
+  if (how === '$endpointParent') return s.endpointGroup?.parent;
   if (how === '$cls') return s.cls;
   if (how === '$typeArg0') return s.typeArgs?.[0];
   // `b.Entity<Order>().ToTable(…)`: the type argument written on the receiver
@@ -741,7 +754,7 @@ function writtenArg(s, key) {
 }
 
 // a name that is what the point is about: the row does not apply without it
-const needed = (how) => (Array.isArray(how) ? how.every(needed) : /^\$(arg\d|opt:|outer:)/.test(how ?? ''));
+const needed = (how) => (Array.isArray(how) ? how.every(needed) : /^\$(arg\d|opt:|outer:|endpoint(Group)?$)/.test(how ?? ''));
 
 function methodOf(s, how) {
   if (!how) return undefined;
@@ -898,12 +911,25 @@ function eachPoint(row, s, path) {
   });
 }
 
+/** A point for every URL an endpoint is given, under every verb: the call's own, or those `Verbs` names. */
+function endpointPoints(row, s, path) {
+  const { endpoint } = s;
+  if (!endpoint) return null;
+  const { endpoint: _, ...take } = row.take;
+  const methods = methodOf(s, take.method) ? [take.method] : endpoint.verbs.length ? endpoint.verbs : ['*'];
+  return s.args.filter((a) => !a.fn).flatMap((a) => methods.flatMap((method) => {
+    const p = pointOf({ ...row, take: { ...take, method } }, { ...s, args: [a.parts ? a : { parts: [{ ref: 'expr', name: '?' }] }], named: {} }, path);
+    return p ? [{ ...p, ...(Object.keys(endpoint.under).length && { under: endpoint.under }) }] : [];
+  }));
+}
+
 const bare = (s) => !s.args.length && !Object.keys(s.named).length;
 
 /** The point a row makes of a site — several for an `each` or a `beside` row — or null when the site lacks what the row takes. */
 function pointOf(row, s, path) {
   const t = row.take;
   if (t.each) return eachPoint(row, s, path);
+  if (t.endpoint) return endpointPoints(row, s, path);
   if (t.besideOf && s.beside(re(t.besideOf)).some(bare)) return null;
   const keys = t.beside && bare(s) ? s.beside(re(t.beside)) : [];
   if (keys.length) return keys.flatMap((k) => pointOf(row, { ...s, ...k, beside: () => [] }, path) ?? []);
@@ -913,6 +939,7 @@ function pointOf(row, s, path) {
   let wraps;
   const unsure = t.sure && !((t.sure.callee && re(t.sure.callee).test(callee(s))) || (t.sure.from && re(t.sure.from).test(s.source)));
   if (row.role === 'escape') parts = [lit(s.name)];
+  else if (t.appPrefix) parts = s.appPrefix ? s.appPrefix.parts ?? [{ ref: 'expr', name: '?' }] : [];
   else if (t.unsaid) parts = [{ ref: 'expr', name: s.name }];
   const route = t.key === '$file' ? fileRoute(row, path) : null;
   // `in`: the key and method are in what a function option returns

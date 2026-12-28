@@ -3,10 +3,10 @@
  * extending it, unless abstract. A controller without a [Route] takes those of the nearest class it extends
  * that has any, and `[controller]` in them is the name of the class that serves, so an action's URLs are
  * known only once every file was read. And the extension methods routes are registered
- * through. Pure: the caller finds the file a name means.
+ * through, and the prefixes FastEndpoints puts before what an endpoint sets. Pure: the caller finds the file a name means.
  */
 
-import { CONTROLLER_BASE, ROUTES_CALL } from './point-packs.mjs';
+import { CONTROLLER_BASE, FAST, ROUTES_CALL } from './point-packs.mjs';
 import { routeTokens } from './route-tokens.mjs';
 
 const PREFIXES = new Set(['aspnet-controller', 'aspnet-own-route']);
@@ -117,6 +117,47 @@ export function controllerRoutes(facts, typeOf) {
     });
     // classes under one route without a token serve one URL
     return [...new Map(served.map((q) => [JSON.stringify([q.base, q.parts]), q])).values()];
+  };
+}
+
+/** The parts of keys put one behind another. */
+const joined = (...keys) => keys.filter((k) => k.length).flatMap((k, i) => (i ? [{ lit: '/' }, ...k] : k));
+
+/**
+ * What a route of FastEndpoints becomes: its whole URL, behind the prefix of the application and of its groups.
+ * @param {import('./facts.mjs').Fact[]} facts
+ * @param {Parameters<typeof controllerRoutes>[1]} typeOf
+ * @param {(from: string, to: string) => boolean} sees whether a file's project reaches another file
+ * @returns {(file: string, p: object) => object[]|null} null for a point of nothing of the kind; a route whose
+ *   prefix the repository does not say keeps a base nothing defines
+ */
+export function endpointRoutes(facts, typeOf, sees) {
+  const of = (rule) => facts.flatMap((f) => (f.points ?? []).filter((p) => p.rule === rule).map((p) => ({ ...p, file: f.path })));
+  const groups = new Map(of(FAST.group).map((g) => [keyOf(g.file, g.id), g]));
+  const apps = of(FAST.app);
+
+  /** The prefix of a group behind those of the groups it is under; null where one is not in the repository. */
+  const prefixOf = (file, ref, met = []) => {
+    const at = typeOf(file, ref);
+    const group = (at?.files ?? (at ? [at.file] : [])).map((f) => groups.get(keyOf(f, at.name))).find(Boolean);
+    if (!group || met.includes(group)) return null;
+    const above = group.base ? prefixOf(group.file, group.base, [...met, group]) : [];
+    return above && joined(above, group.parts);
+  };
+  /** What the applications a file is part of put before every route, each once. */
+  const appsOf = (file) => {
+    const own = apps.filter((a) => sees(a.file, file)).map((a) => a.parts);
+    return own.length ? [...new Map(own.map((parts) => [JSON.stringify(parts), parts])).values()] : [[]];
+  };
+
+  return (file, p) => {
+    if (p.rule === FAST.group || p.rule === FAST.app) return [];
+    if (p.rule !== FAST.route) return null;
+    const { base, under = {}, ...q } = p;
+    const group = under.group ? prefixOf(file, under.group) : [];
+    if (!group || under.unsaid) return [{ ...q, file, base }];
+    const before = under.prefix === undefined ? appsOf(file) : [under.prefix ? [{ lit: under.prefix }] : []];
+    return before.map((app) => ({ ...q, file, parts: joined(app, group, p.parts) }));
   };
 }
 

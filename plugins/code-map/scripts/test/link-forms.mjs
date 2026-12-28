@@ -919,6 +919,37 @@ export const FORMS = {
     links: ['call.ts:1 -> GetUser.cs:4 http GET /api/users/:param fact'],
   },
 
+  'fast-endpoints-verbs': {
+    lib: 'FastEndpoints', form: 'several verbs and URLs, a constant of another file, a name of the program, and calls of the same names that set no route',
+    files: {
+      'Requests.cs': ['namespace App;', 'public class CreateUser { public const string Route = "/api/users"; }'],
+      'Create.cs': ['namespace App;', 'public class Create : Endpoint<CreateUser> {', '  public override void Configure() {', '    Post(CreateUser.Route); // @http', '    AllowAnonymous();', '  }', '  void Load() { Get("/api/users/none"); }', '}'],
+      'Save.cs': ['namespace App;', 'public class Save : Endpoint<CreateUser> {', '  public override void Configure() {', '    Verbs(Http.PUT, Http.PATCH);', '    Routes("/api/save", "/api/keep"); // @http x4', '  }', '}'],
+      'List.cs': ['namespace App;', 'public class List : EndpointWithoutRequest {', '  public override void Configure() => Get($"/api/{nameof(CreateUser)}s"); // @http', '}'],
+      'Other.cs': ['namespace App;', 'public class Other {', '  public void Configure(Store store) { Get("/api/other"); }', '}'],
+      'call.ts': ["export const add = () => fetch('/api/users', { method: 'POST' }); // @http", "export const save = () => fetch('/api/save', { method: 'PUT' }); // @http", "export const keep = () => fetch('/api/keep', { method: 'PATCH' }); // @http", "export const list = () => fetch('/api/CreateUsers'); // @http", "export const other = () => fetch('/api/other'); // @http", "export const part = () => fetch('/api/save', { method: 'PATCH' }); // @http", "export const hold = () => fetch('/api/keep', { method: 'PUT' }); // @http"],
+    },
+    links: ['call.ts:1 -> Create.cs:4 http POST /api/users fact', 'call.ts:2 -> Save.cs:5 http PUT /api/save fact', 'call.ts:3 -> Save.cs:5 http PATCH /api/keep fact', 'call.ts:4 -> List.cs:3 http GET /api/CreateUsers fact', 'call.ts:6 -> Save.cs:5 http PATCH /api/save fact', 'call.ts:7 -> Save.cs:5 http PUT /api/keep fact'],
+    excluded: { 'call.ts:5 http': 'a class that is no endpoint sets no route' },
+  },
+  'fast-endpoints-prefix': {
+    lib: 'FastEndpoints', form: 'a prefix of the application, groups one in another, an endpoint with a prefix in its place, and one with a version, put where the settings say',
+    files: {
+      'Program.cs': ['app.UseFastEndpoints(c => {', '  c.Endpoints.RoutePrefix = "api";', '});'],
+      'Groups.cs': ['namespace App;', 'public class Admin : Group {', '  public Admin() { Configure("admin", ep => ep.AllowAnonymous()); }', '}', 'public class Sales : SubGroup<Admin> {', '  public Sales() => Configure("sales", ep => { });', '}'],
+      'Plain.cs': ['namespace App;', 'public class Plain : EndpointWithoutRequest {', '  public override void Configure() { Get("plain"); } // @http', '}'],
+      'Invoice.cs': ['namespace App;', 'public class Invoice : EndpointWithoutRequest {', '  public override void Configure() {', '    Get("/invoice/{id}"); // @http', '    Group<Sales>();', '  }', '}'],
+      'Own.cs': ['namespace App;', 'public class Own : EndpointWithoutRequest {', '  public override void Configure() { Get("own"); RoutePrefixOverride("mobile"); } // @http', '}'],
+      'Root.cs': ['namespace App;', 'public class Root : EndpointWithoutRequest {', '  public override void Configure() { Get("root"); RoutePrefixOverride(string.Empty); } // @http', '}'],
+      'Later.cs': ['namespace App;', 'public class Later : EndpointWithoutRequest {', '  public override void Configure() { Get("later"); Version(2); } // @http', '}'],
+      'Lost.cs': ['namespace App;', 'public class Lost : EndpointWithoutRequest {', '  public override void Configure() { Get("lost"); Group<Vendor.Shared>(); } // @http', '}'],
+      'call.ts': ["export const plain = () => fetch('/api/plain'); // @http", 'export const invoice = (id) => fetch(`/api/admin/sales/invoice/${id}`); // @http', "export const own = () => fetch('/mobile/own'); // @http", "export const root = () => fetch('/root'); // @http", "export const wrong = () => fetch('/plain'); // @http"],
+    },
+    links: ['call.ts:1 -> Plain.cs:3 http GET /api/plain fact', 'call.ts:2 -> Invoice.cs:4 http GET /api/admin/sales/invoice/:param fact', 'call.ts:3 -> Own.cs:3 http GET /mobile/own fact', 'call.ts:4 -> Root.cs:3 http GET /root fact'],
+    unresolved: ['Later.cs:3 http base-unknown', 'Lost.cs:3 http base-unknown'],
+    excluded: { 'call.ts:5 http': 'the application puts a prefix before it' },
+  },
+
   // --- .NET: tables and hubs ---
   'ef-schema-written': {
     lib: 'EF Core', form: 'one table name in two schemas, and a schema only one side writes',

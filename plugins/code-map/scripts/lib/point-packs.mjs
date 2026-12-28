@@ -137,6 +137,9 @@ export const ROUTES_CALL = 'aspnet-routes-call';
 /** The rules of what registers routes on a builder, which is the application where nothing else is known of it. */
 export const ON_BUILDER = new Set([ROUTES_CALL, 'aspnet-group']);
 
+/** The rules of FastEndpoints: a route, a group of them, and the application. */
+export const FAST = { route: 'fast-route', group: 'fast-group', app: 'fast-app' };
+
 /** What axios, ofetch and ky call the base of a URL. */
 const BASES = ['baseURL', 'prefixUrl'];
 
@@ -151,6 +154,11 @@ export const ROWS = [
   { rule: 'spring-controller', langs: JVM, kind: 'http', role: 'prefix', match: { site: 'ann', callee: '^RequestMapping$', on: 'class' }, take: { ...ROUTE_KEY, id: '$cls' } },
   { rule: 'spring-route', langs: JVM, kind: 'http', role: 'serve', match: { site: 'ann', callee: '^(Get|Post|Put|Patch|Delete)Mapping$', on: 'member' }, take: { ...ROUTE_KEY, method: '$verb', base: '$cls' } },
   { rule: 'spring-request', langs: JVM, kind: 'http', role: 'serve', match: { site: 'ann', callee: '^RequestMapping$', on: 'member' }, take: { ...ROUTE_KEY, method: 'opt:method|*', base: '$cls' } },
+
+  // --- FastEndpoints; its call on the application comes before any that may hand routes on ---
+  { rule: FAST.route, langs: CS, kind: 'http', role: 'serve', anyCase: true, match: { site: 'call', callee: '^(Get|Post|Put|Patch|Delete|Head|Options|Routes)$' }, take: { endpoint: true, key: 0, method: '$verb', base: '$endpoint' } },
+  { rule: FAST.group, langs: CS, kind: 'http', role: 'prefix', match: { site: 'call', callee: '^Configure$' }, take: { key: 0, id: '$endpointGroup', base: '$endpointParent' } },
+  { rule: FAST.app, langs: CS, kind: 'http', role: 'prefix', match: { site: 'call', callee: '\\.(Use|Map)FastEndpoints$' }, take: { appPrefix: true } },
 
   // --- ASP.NET Minimal API; conventional routing is noticed, not read ---
   { rule: 'aspnet-group', langs: CS, kind: 'http', role: 'prefix', match: { site: 'call', callee: '\\.MapGroup$' }, take: { key: 0, id: '$group', base: '$builder' } },

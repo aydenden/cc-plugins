@@ -14,10 +14,4 @@ export const TICKETS = {
 
 /** @type {Record<string, {missing?: string[], extra?: string[], vanished?: string[], why: string, ticket: string|null}>} */
 export const FORM_GAPS = {
-  'fast-endpoints': {
-    missing: ['call.ts:1 -> GetUser.cs:4 http GET /api/users/:param fact'],
-    vanished: ['GetUser.cs:4 http', 'call.ts:1 http'],
-    why: 'FastEndpoints is no row of point-packs.mjs, and no design step names it',
-    ticket: null,
-  },
 };

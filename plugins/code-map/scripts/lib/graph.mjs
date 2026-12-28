@@ -17,7 +17,7 @@ import { withConstants } from './constants-csharp.mjs';
 import { keyReader, valueFinder } from './values.mjs';
 import { ACTION_SCOPE, CLIENT_CALL, HOLDERS, ON_BUILDER } from './point-packs.mjs';
 import { pointKinds, RECEIVER_ROUTES } from './points.mjs';
-import { controllerRoutes, extensionFinder } from './routes.mjs';
+import { controllerRoutes, endpointRoutes, extensionFinder } from './routes.mjs';
 import { withSchemas } from './schemas.mjs';
 import { resolveByRule } from './resolve.mjs';
 
@@ -1030,7 +1030,7 @@ export function buildGraph({ facts, extractors }, ctx, { env = {} } = {}) {
   return {
     files: facts.map((f) => f.path), edges: [...edges.values()], externals, langs, extractors, barrels: barrelTargets,
     projects: ctx.projects?.refs ?? {}, ...integrationOf(facts, filesOf, env, typeFinder(facts, types, filesOf, unimported, { modules, sees }), declarationFinder(facts, filesOf), { packaged: packagedNames(facts, filesOf), together, projectOf: (file) => ctx.projects?.projectOf(file) ?? null, sameApp: appFinder(ctx.packageFolders, targetsOf),
-      extensions: extensionFinder(facts, { sees, usedBy: (f) => [...f.imports, ...enclosing(f.modules), ...globalsOf(f.path).filter((g) => !g.as).map((g) => g.spec)] }) }),
+      sees, extensions: extensionFinder(facts, { sees, usedBy: (f) => [...f.imports, ...enclosing(f.modules), ...globalsOf(f.path).filter((g) => !g.as).map((g) => g.spec)] }) }),
   };
 }
 
@@ -1152,9 +1152,9 @@ function packagedNames(facts, filesOf) {
  *   unasked: Array<{file: string, line: number, name: string}>}} an injected type not found has its name in
  *   `key` and its file in `of`; unasked lists the registered classes no file was found to ask for
  */
-function integrationOf(facts, filesOf, env, typeOf, declared, { packaged, together, projectOf, sameApp, extensions }) {
+function integrationOf(facts, filesOf, env, typeOf, declared, { packaged, together, projectOf, sameApp, sees, extensions }) {
   const read = withConstants(facts, typeOf);
-  const points = withSchemas(globalNames(read, filesOf, controllerRoutes(read, typeOf), declared, extensions), projectOf);
+  const points = withSchemas(globalNames(read, filesOf, [controllerRoutes(read, typeOf), endpointRoutes(read, typeOf, sees)], declared, extensions), projectOf);
   const unread = facts.filter((f) => f.extractor === 'regex')
     .map((f) => ({ file: f.path, kinds: pointKinds(grammarOf(f.path)) }))
     .filter((u) => u.kinds.length);
@@ -1207,11 +1207,13 @@ function spelled({ key, maybe, ...p }, { keys, several, wrapped, none }) {
  * Every point with its file, its names made repository-wide: a prefix a file defines is
  * `file#name`; a name it uses is its own file's prefix, else the one its declaration is, else — where
  * nothing says what declares it — the one its import reaches, or the only prefix of that name anywhere.
- * @param {ReturnType<typeof controllerRoutes>} routed the actions of a controller, whose prefix goes by classes
+ * @param {Array<ReturnType<typeof controllerRoutes>>} byClass routes whose prefix goes by classes: the actions of
+ *   a controller, and endpoints
  * @param {ReturnType<typeof declarationFinder>} declared
  * @param {ReturnType<typeof extensionFinder>} extensions
  */
-function globalNames(facts, filesOf, routed, declared, extensions) {
+function globalNames(facts, filesOf, byClass, declared, extensions) {
+  const routed = (file, p) => { for (const of of byClass) { const whole = of(file, p); if (whole) return whole; } return null; };
   const owners = new Map();
   for (const f of facts) {
     for (const p of f.points ?? []) {
