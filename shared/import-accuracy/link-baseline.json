@@ -2,7 +2,7 @@
   "bulletproof-react": {
     "links": {
       "state fact": 83,
-      "state inferred": 52
+      "state inferred": 42
     },
     "unresolved": {
       "http base-unknown": 99,
@@ -14,7 +14,7 @@
     "links": {
       "event fact": 104,
       "http fact": 1,
-      "http inferred": 4,
+      "http inferred": 1,
       "state fact": 387,
       "state inferred": 40
     },
@@ -32,7 +32,7 @@
       "event fact": 28,
       "http fact ?": 2,
       "state fact": 906,
-      "state inferred": 9
+      "state inferred": 6
     },
     "unresolved": {
       "event dynamic-key": 1,
@@ -45,7 +45,7 @@
   "dub": {
     "links": {
       "http fact": 169,
-      "http inferred": 62,
+      "http inferred": 60,
       "state fact": 50
     },
     "unresolved": {
@@ -88,7 +88,7 @@
   },
   "fullstackhero": {
     "links": {
-      "http inferred": 181,
+      "http inferred": 176,
       "rpc inferred": 1,
       "state fact": 340,
       "table inferred": 31
@@ -182,8 +182,8 @@
       "event fact": 32,
       "http fact": 1,
       "http fact ?": 66,
-      "http inferred": 5,
-      "http inferred ?": 174,
+      "http inferred": 3,
+      "http inferred ?": 180,
       "state fact": 5,
       "table fact": 229,
       "table inferred": 56
@@ -258,7 +258,7 @@
   },
   "ErsatzTV": {
     "links": {
-      "event fact": 13,
+      "event fact": 2,
       "table inferred": 14
     },
     "unresolved": {

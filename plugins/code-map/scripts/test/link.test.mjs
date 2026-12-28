@@ -194,3 +194,13 @@ test('an exact route wins over a parameter route for the same call', () => {
   ]);
   assert.deepEqual(arrows(r), ['web/a.ts -> srv/me.js http GET /users/me fact']);
 });
+
+test('two ways one line writes a URL, to one route, are one link, as sure as the surer; another line is another link', () => {
+  const query = { param: 'query' };
+  const call = (over) => point({ kind: 'http', role: 'call', method: 'GET', file: 'web/a.ts', ...over });
+  const r = link([
+    call({ parts: [lit('/users/count')], conf: 'inferred' }), call({ parts: [lit('/users/count'), query] }), call({ parts: [lit('/users/count')], line: 9 }),
+    point({ kind: 'http', role: 'serve', method: 'GET', parts: [lit('/users/count')], file: 'srv/count.js' }),
+  ]);
+  assert.deepEqual(r.links.map((l) => [l.from.line, l.to.line, l.key, l.conf]), [[1, 1, 'GET /users/count', 'fact'], [9, 1, 'GET /users/count', 'fact']]);
+});

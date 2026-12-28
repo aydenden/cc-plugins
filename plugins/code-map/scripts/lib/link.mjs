@@ -255,7 +255,6 @@ export function link(points, { env = {}, unread = [], sameApp = () => true } = {
   const links = [];
   const unresolved = [];
   const spell = speller(points, env);
-  const index = new Map(points.map((p, i) => [p, i]));
   const named = explicitTables(points, spell);
   for (const [kind, { roles: [source, sink], match, fold, single, local, inApp }] of Object.entries(KINDS)) {
     // each end with every way its key is spelled; an end that cannot be spelled joins nothing
@@ -287,7 +286,8 @@ export function link(points, { env = {}, unread = [], sameApp = () => true } = {
     });
     const starts = endsOf(source);
     const goals = source === sink ? starts : endsOf(sink);
-    const seen = new Set();
+    // a line may write one key in several ways, each a point of its own: what they reach is one link
+    const made = new Map();
     const bare = new Set(starts.filter((s) => s.bare).map((s) => s.p));
     for (const s of starts) {
       const met = meet(match, s, goals);
@@ -299,10 +299,16 @@ export function link(points, { env = {}, unread = [], sameApp = () => true } = {
         if (inApp && !(sharesMemory(from, end) && sameApp(from.p.file, end.p.file))) continue;
         const schemas = compareSchemas(from.schema, end.schema);
         if (schemas === 'apart') continue;
-        const id = `${index.get(from.p)}\0${index.get(end.p)}\0${key}`;
-        if (seen.has(id)) continue;
-        seen.add(id);
-        links.push({ from: from.p, to: end.p, kind, key, conf: schemas === 'unsure' ? 'inferred' : weaker(from.conf, end.conf), ...((tie || end.tie) && { ambiguous: true }) });
+        const conf = schemas === 'unsure' ? 'inferred' : weaker(from.conf, end.conf);
+        const id = [from.p.file, from.p.line, end.p.file, end.p.line, key].join('\0');
+        const same = made.get(id);
+        if (same) {
+          if (conf === 'fact') same.conf = conf;
+          continue;
+        }
+        const one = { from: from.p, to: end.p, kind, key, conf, ...((tie || end.tie) && { ambiguous: true }) };
+        made.set(id, one);
+        links.push(one);
       }
     }
     for (const point of bare) unresolved.push({ point, why: 'no-literal' });

@@ -309,12 +309,15 @@ export function scopeAt(n, given) {
   return known.get(id);
 }
 
+/** Whether a field starts as empty text that code outside the class may fill: the property of a component. */
+const awaitsText = (field, name, value) => value && stringOf(value) === '' && !name.startsWith('#') && !has(field, 'readonly') && !/^pr/.test(kids(field, 'accessibility_modifier')[0]?.text ?? '');
+
 /** What a field of a class is made with, where nothing sets it again. */
 function fieldsOf(body) {
   const reading = new Set();
   return (name) => {
     const at = body.namedChildren.find((m) => m.childForFieldName('name')?.text === name || m.childForFieldName('property')?.text === name);
-    if (!at || reading.has(name) || changes(`this.${name}`, body.text, 0, true)) return null;
+    if (!at || reading.has(name) || awaitsText(at, name, at.childForFieldName('value')) || changes(`this.${name}`, body.text, 0, true)) return null;
     reading.add(name);
     const e = at.type === 'method_definition' ? (has(at, 'get') ? anyOf(readFunction(at, scopeAt(at), { running: true, answers: true }).found) : null) : exprOf(at.childForFieldName('value'), scopeAt(at));
     reading.delete(name);

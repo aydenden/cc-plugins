@@ -722,6 +722,24 @@ export const FORMS = {
     files: { 'call.ts': ['export class Todos {', "  private url = '/api/todos';", '  constructor(private http: HttpClient) { this.url = other(); }', "  load() { return this.http.get<Todo[]>(this.url + '/all'); } // @http", '}'] },
     unresolved: ['call.ts:4 http dynamic-key'],
   },
+  'angular-field-handed': {
+    lib: 'HttpClient', form: 'fields left empty for whoever makes the component to fill, one with a default, and an empty one of its own',
+    files: {
+      'environment.ts': ["export const environment = { apiUrl: 'http://localhost:5000/api/' };"],
+      'call.ts': [
+        "import { environment } from './environment';", 'export class Members { private url = environment.apiUrl;', "  @Input() roleId = '';", "  userId = '';", "  @Input() part = 'users';", "  private base = '';", '  constructor(private http: HttpClient) {}',
+        '  all() { return this.http.get(`${this.url}roles/${this.roleId}/users`); } // @http', '  add(id) { return this.http.put(`${this.url}roles/${this.roleId}/users/${id}`, null); } // @http',
+        '  roles() { return this.http.get(`${this.url}users/${this.userId}/roles`); } // @http', '  parts() { return this.http.get(`${this.url}roles/${this.roleId}/${this.part}`); } // @http',
+        '  list() { return this.http.get(`${this.url}${this.base}roles`); } // @http', '}',
+      ],
+      'members.js': server('/api/roles/:id/users'), 'add.js': server('/api/roles/:id/users/:user', 'put'), 'role.js': server('/api/roles/:id'), 'roles.js': server('/api/users/:id/roles'), 'list.js': server('/api/roles'), 'proxy.js': server('/api/*', 'put'),
+    },
+    links: [
+      'call.ts:8 -> members.js:3 http GET /api/roles/:param/users inferred', 'call.ts:9 -> add.js:3 http PUT /api/roles/:param/users/:param inferred', 'call.ts:10 -> roles.js:3 http GET /api/users/:param/roles inferred',
+      'call.ts:11 -> members.js:3 http GET /api/roles/:param/users inferred', 'call.ts:12 -> list.js:3 http GET /api/roles inferred',
+    ],
+    excluded: { 'role.js:3 http': 'nothing in the example calls it', 'proxy.js:3 http': 'the call has a route of its own' },
+  },
   'angular-http-resource': {
     lib: 'HttpClient', form: 'httpResource, given a URL or a request',
     files: {
