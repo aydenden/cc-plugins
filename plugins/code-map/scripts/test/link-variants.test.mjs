@@ -31,13 +31,11 @@ const UNFIT = {
   },
 };
 
-const NAMESPACE_CALL = 'a request function called on a namespace is not followed';
 const FAR_NAME = 'a constant of another file is not followed in the name of a thunk, a tag or an event';
 const WHOLE_URL = 'a base is put before a whole URL that a constant holds';
 const far = Object.fromEntries(['rtk-thunk', 'rtk-thunk-namespace', 'rtk-query', 'signalr'].map((id) => [id, FAR_NAME]));
 /** Variants known to lose or make up a link, by variant and row, with what is missing in the extractor. */
 const GAPS = {
-  namespace: { 'fetch-wrapped': NAMESPACE_CALL, 'fetch-wrapped-base': NAMESPACE_CALL, 'fetch-wrapped-twice': NAMESPACE_CALL },
   constant: { 'call-own-base': WHOLE_URL },
   imported: { ...far, 'call-own-base': WHOLE_URL },
   function: { ...far, 'call-own-base': WHOLE_URL },

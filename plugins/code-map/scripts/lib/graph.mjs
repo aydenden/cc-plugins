@@ -1242,10 +1242,10 @@ function globalNames(facts, filesOf, byClass, declared, extensions) {
     return [...own, ...(passers.get(id) ?? []).flatMap(({ h, file }) => requestsOf(h.to, { file, args: h.wraps.args, within: call }, [...met, id]))];
   };
   /** The requests a file makes through functions of the repository, each once though such a function may repeat it. */
-  const sentThrough = (f) => (f.handed ?? []).flatMap(({ to, args, line }) => {
+  const sentThrough = (f) => (f.handed ?? []).map(({ to, args, line }) => {
     const sent = requestsOf(to, { file: f.path, args }).map((p) => ({ ...p, line }));
-    return [...new Map(sent.map((p) => [JSON.stringify(p), { ...p, file: f.path }])).values()];
-  });
+    return { to, line, points: [...new Map(sent.map((p) => [JSON.stringify(p), { ...p, file: f.path }])).values()] };
+  }).filter((h) => h.points.length);
   const mountedAt = new Map(facts.flatMap((f) => (f.points ?? []).map((p) => [p, extensions(f, p)]).filter(([, routers]) => routers)));
   const routers = new Set([...mountedAt.values()].flat().map(({ file, id }) => at(file, id)));
   // an extension method nothing calls is no router: what it is called on is as unknown as any other name
@@ -1268,7 +1268,10 @@ function globalNames(facts, filesOf, byClass, declared, extensions) {
   return facts.flatMap((f) => {
     const use = usedBy(f);
     const nameOf = (name) => use(name) ?? name;
-    return [...sentThrough(f), ...(f.points ?? []).flatMap((p) => (p.key ? spelled(p, readerOf(p)(f.path, p.key)) : [p])).flatMap((p) => {
+    const sent = sentThrough(f);
+    // `api.get('/x')` of a whole module is its function `get`, no verb of a client
+    const followed = (p) => p.rule === CLIENT_CALL && sent.some((h) => h.line === p.line && h.to.startsWith(`${p.base}.`));
+    return [...sent.flatMap((h) => h.points), ...(f.points ?? []).filter((p) => !followed(p)).flatMap((p) => (p.key ? spelled(p, readerOf(p)(f.path, p.key)) : [p])).flatMap((p) => {
       const whole = routed(f.path, p);
       if (whole) return whole;
       if (ON_BUILDER.has(p.rule)) {

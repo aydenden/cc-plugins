@@ -11,7 +11,8 @@ import { exprOf, isFunction, keptKey, leads, scopeAt } from './exprs.mjs';
  * @typedef {{fn: string, url: Expr, method?: Expr|'given'}} Wraps a function declared at the top of a file that
  *   sends a URL made of what it is given: its name, the URL and the method in terms of its parameters;
  *   `given` for a method said among the options a caller passes
- * @typedef {{to: string, args: Array<Expr|null>, line: number, wraps?: {fn: string, args: Array<Expr|null>}}} Handed a call of a function by its name, with
+ * @typedef {{to: string, args: Array<Expr|null>, line: number, wraps?: {fn: string, args: Array<Expr|null>}}} Handed a call of a function by its name,
+ *   after that of the module where the whole of one is imported, with
  *   what of its arguments may be a URL or a method; `wraps` the function around it that hands on what it is
  *   given itself, with the arguments in terms of its parameters
  */
@@ -73,7 +74,7 @@ export function wrapsOf(url, { method, passed }) {
 
 // --- Calls handing a URL on ---
 
-const CALLEE = /([A-Za-z_$][\w$]*)\s*[(<]/y;
+const CALLEE = /(?:([A-Za-z_$][\w$]*)\.)?([A-Za-z_$][\w$]*)\s*[(<]/y;
 const ARGUMENTS_SEEN = 200; // characters from the callee on: a URL stands among the first arguments
 const URL_WRITTEN = /["'`}]\/|["'`]https?:/;
 /** Functions named so are taken to send what they are given, though no URL is written in place. */
@@ -123,26 +124,30 @@ function argumentOf(n, scope, loose) {
  * @param {string} text the file's
  * @param {{nodes: object[], types: string[]}} walk the tree's nodes with their types, every call among them
  * @param {Map<string, string>} binds each name the file imports, by the module it comes from
+ * @param {Map<string, string>} renames of those, the ones the module calls otherwise: `*` for the whole module
  * @param {Set<string>} own the functions of the file itself that send what they are given
  * @returns {Handed[]}
  */
-export function handedOf(text, { nodes, types }, binds, own) {
+export function handedOf(text, { nodes, types }, binds, renames, own) {
   if (!binds.size && !own.size) return [];
   return nodes.flatMap((n, i) => {
     if (types[i] !== 'call_expression') return [];
     // the text turns most calls away: a node's children cost far more to reach
     const start = CALLEE.lastIndex = n.startIndex;
-    const to = CALLEE.exec(text)?.[1];
-    if (!to || READ_ELSEWHERE.test(to) || SENDS_NOTHING.test(to)) return [];
-    const spec = own.has(to) ? '' : binds.get(to);
+    const [, whole, name] = CALLEE.exec(text) ?? [];
+    if (!name || READ_ELSEWHERE.test(name) || SENDS_NOTHING.test(name)) return [];
+    if (whole && renames.get(whole) !== '*') return [];
+    const to = whole ? `${whole}.${name}` : name;
+    const spec = own.has(to) ? '' : binds.get(whole ?? name);
     if (spec === undefined) return [];
-    const loose = SENDS.test(to);
+    const loose = SENDS.test(name);
     // a package may be one of the repository, but most are not: its function has to say so by its name
     if (!loose && PACKAGE.test(spec)) return [];
     if (!loose && !own.has(to) && !URL_WRITTEN.test(text.slice(start, start + ARGUMENTS_SEEN))) return [];
-    if (n.childForFieldName('function')?.type !== 'identifier') return [];
+    // the call may go on from another that starts at the same place: `load(a).then(b)`
+    if (n.childForFieldName('function')?.endIndex !== start + to.length) return [];
     const scope = scopeAt(n);
-    if (scope.has(to)) return [];
+    if (scope.has(whole ?? name)) return [];
     const written = (n.childForFieldName('arguments')?.namedChildren ?? []).filter((a) => a.type !== 'comment');
     const read = (within) => {
       const args = written.map((a) => argumentOf(a, within, loose));

@@ -121,7 +121,7 @@ export async function extractFacts(sources, { grammars = null, forGraph = false 
     if (FAMILIES[grammar] === 'js') shareWalk(tree.rootNode, walk);
     const read = readSyntax(tree.rootNode, pack, walk);
     read.points = pointsOf(tree.rootNode, grammar, path, walk);
-    read.handed = FAMILIES[grammar] === 'js' ? handedOf(text, walk, new Map(read.binds), new Set(read.points.flatMap((p) => p.wraps?.fn ?? []))) : [];
+    read.handed = FAMILIES[grammar] === 'js' ? handedOf(text, walk, new Map(read.binds), new Map(read.renames), new Set(read.points.flatMap((p) => p.wraps?.fn ?? []))) : [];
     read.constants = FAMILIES[grammar] === 'cs' ? constantsOf(tree.rootNode, text, (n) => partsAt(n, grammar)) : [];
     const di = injectionsOf(grammar, { ...walk, root: tree.rootNode, text });
     read.di = di ? [di] : [];
