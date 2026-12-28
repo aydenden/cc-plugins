@@ -42,3 +42,12 @@ test('a file the extractor skipped has no fact and no cache entry', () => {
   assert.deepEqual(facts.map((f) => f.path), ['a.ts']);
   assert.deepEqual(Object.keys(cache.entries), ['a.ts']);
 });
+
+test('the stored facts leave out what is empty in most files and the path they are stored under; read again they are the same', () => {
+  const plain = fact('a.ts', { exports: [] });
+  const full = fact('b.ts', { imports: ['./a'], defs: [{ name: 'b', kind: 'function' }], binds: { b: ['./a', 'a'] }, exports: [{ name: 'b' }], points: [{ kind: 'http' }] });
+  const { cache } = mergeFacts([{ path: 'a.ts', oid: 'a1' }, { path: 'b.ts', oid: 'b1' }], new Map(), [plain, full], 's1');
+  assert.deepEqual(cache.entries['a.ts'], { oid: 'a1', fact: { lang: 'typescript', extractor: 'tree-sitter', refs: [] } }, 'an empty list of refs says they were read');
+  const { reused } = planFacts([{ path: 'a.ts', oid: 'a1' }, { path: 'b.ts', oid: 'b1' }], JSON.parse(JSON.stringify(cache)), 's1');
+  assert.deepEqual([...reused.values()], [plain, full]);
+});

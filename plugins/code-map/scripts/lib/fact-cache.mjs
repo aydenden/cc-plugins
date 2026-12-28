@@ -22,8 +22,33 @@ export function blobOid(bytes) {
   return createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
 }
 
+/** What a fact always has, empty in most files. */
+const EMPTY = { imports: [], modules: [], uses: [], tags: [], defs: [], binds: {}, exports: [] };
+const isEmpty = (v) => Object.keys(v).length === 0;
+
 /**
- * @typedef {{salt: string, entries: Record<string, {oid: string, fact: import('./facts.mjs').Fact}>}} FactCache
+ * A fact as it is stored, under its path: without the path and what is empty in most files.
+ * @param {import('./facts.mjs').Fact} fact
+ * @returns {StoredFact}
+ */
+export function packFact({ path, ...fact }) {
+  return Object.fromEntries(Object.entries(fact).filter(([k, v]) => !(k in EMPTY && isEmpty(v))));
+}
+
+/**
+ * The fact a stored one was made from.
+ * @param {string} path
+ * @param {StoredFact} stored
+ * @returns {import('./facts.mjs').Fact}
+ */
+export function unpackFact(path, stored) {
+  const empty = Object.fromEntries(Object.entries(EMPTY).filter(([k]) => !(k in stored)).map(([k, v]) => [k, structuredClone(v)]));
+  return { path, ...stored, ...empty };
+}
+
+/**
+ * @typedef {Partial<Omit<import('./facts.mjs').Fact, 'path'>>} StoredFact
+ * @typedef {{salt: string, entries: Record<string, {oid: string, fact: StoredFact}>}} FactCache
  */
 
 /**
@@ -39,7 +64,7 @@ export function planFacts(files, cached, salt) {
   const toParse = [];
   for (const { path, oid } of files) {
     const hit = Object.hasOwn(entries, path) ? entries[path] : null;
-    if (hit && hit.oid === oid) reused.set(path, hit.fact);
+    if (hit && hit.oid === oid) reused.set(path, unpackFact(path, hit.fact));
     else toParse.push(path);
   }
   return { reused, toParse };
@@ -61,7 +86,7 @@ export function mergeFacts(files, reused, parsed, salt) {
     const fact = reused.get(path) ?? byPath.get(path);
     if (!fact) continue;
     facts.push(fact);
-    entries[path] = { oid, fact };
+    entries[path] = { oid, fact: packFact(fact) };
   }
   return { facts, extractors: extractorsOf(facts), cache: { salt, entries } };
 }

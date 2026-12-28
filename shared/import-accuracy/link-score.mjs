@@ -42,6 +42,14 @@ export function changesOf(repo, was, now) {
 }
 
 /**
+ * The baseline once a run is accepted. The size stays the one growth is measured from: taken anew each time,
+ * any growth would pass in steps. To start from another, remove the repo from the baseline first.
+ * @param {Totals|undefined} was @param {Totals} now
+ * @returns {Totals}
+ */
+export const accepted = (was, now) => ({ ...now, factsBytes: was?.factsBytes ?? now.factsBytes });
+
+/**
  * Links whose ends may have nothing to do with each other: in two packages of one repository, or a test
  * and the code outside tests. By kind.
  * @param {Array<{from: string, to: string, kind: string}>} links

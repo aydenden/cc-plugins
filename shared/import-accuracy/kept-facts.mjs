@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { extractorSalt, openRepoCache, writeAtomic } from '../../plugins/code-map/scripts/lib/cache.mjs';
-import { MAX_FILE_BYTES } from '../../plugins/code-map/scripts/lib/fact-cache.mjs';
+import { MAX_FILE_BYTES, packFact, unpackFact } from '../../plugins/code-map/scripts/lib/fact-cache.mjs';
 import { extractorsOf } from '../../plugins/code-map/scripts/lib/facts.mjs';
 import { grammarOf, langOf } from '../../plugins/code-map/scripts/lib/packs.mjs';
 import { folderOf, hashOf, readKept, writeKept } from './kept.mjs';
@@ -211,7 +211,7 @@ export async function withKeptFacts(repo, root, cacheDir, extract, opts) {
     if (!langOf(file) || fs.statSync(at).size > MAX_FILE_BYTES) continue;
     texts.set(file, fs.readFileSync(at, 'utf8'));
     const fact = store.get(file, texts.get(file));
-    if (fact) entries[file] = { oid, fact };
+    if (fact) entries[file] = { oid, fact: packFact(fact) };
   }
   const cached = path.join(openRepoCache(root, { env: { CODE_MAP_CACHE_DIR: cacheDir } }).dir, 'facts.json');
   // with no cached facts at all `extract` starts its workers early
@@ -219,7 +219,7 @@ export async function withKeptFacts(repo, root, cacheDir, extract, opts) {
   const result = await extract();
   if (Object.keys(entries).length < texts.size) {
     const now = JSON.parse(fs.readFileSync(cached, 'utf8')).entries;
-    for (const [file, text] of texts) if (!Object.hasOwn(entries, file) && now[file]?.oid === oids.get(file)) store.add(file, text, now[file].fact);
+    for (const [file, text] of texts) if (!Object.hasOwn(entries, file) && now[file]?.oid === oids.get(file)) store.add(file, text, unpackFact(file, now[file].fact));
     store.save();
   }
   return result;

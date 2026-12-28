@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
-import { changesOf, crossingsOf, totalsOf } from '../import-accuracy/link-score.mjs';
+import { accepted, changesOf, crossingsOf, totalsOf } from '../import-accuracy/link-score.mjs';
 
 const link = (from, to, over) => ({ from, to, kind: 'http', key: 'GET /a', lines: [1, 1], conf: 'fact', ...over });
 const isTest = (f) => f.includes('.spec.');
@@ -37,6 +37,12 @@ describe('a run against its baseline', () => {
     assert.deepEqual(changesOf('glorp', was, { ...was, factsBytes: 1150 }), []);
     assert.deepEqual(changesOf('glorp', was, { ...was, factsBytes: 10 }), []);
     assert.deepEqual(changesOf('glorp', was, { ...was, factsBytes: 1151 }), ['glorp: facts.json 1000 → 1151 bytes, more than 15% larger']);
+  });
+
+  test('new totals are accepted with the size growth is measured from as it was, so that growth adds up', () => {
+    const now = { links: { 'http fact': 3 }, unresolved: {}, factsBytes: 1100 };
+    assert.deepEqual(accepted(was, now), { ...now, factsBytes: 1000 });
+    assert.deepEqual(accepted(undefined, now), now);
   });
 
   test('a repo the baseline lacks is a difference, not a pass', () => {

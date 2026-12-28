@@ -27,7 +27,8 @@ node shared/import-accuracy/route-measure.mjs                # 라우트를 저�
 ```
 
 합계를 일부러 바꿨으면 `link-measure.mjs --update` 로 `link-baseline.json` 을 다시 쓰고, `state-corpus.json` 과
-`route-corpus.json` 의 `expect` 를 고친다. 이유는 커밋에 적는다. 링크를 하나씩 보려면 `--details FILE` 을 준다.
+`route-corpus.json` 의 `expect` 를 고친다. 이유는 커밋에 적는다. `--update` 는 `factsBytes` 를
+바꾸지 않는다. 15% 는 처음 적은 크기에서 잰다. 링크를 하나씩 보려면 `--details FILE` 을 준다.
 
 측정은 정답과 결과를 `~/.cache/code-map-accuracy-kept` 에 저장해 두고, 저장소 커밋·계산하는 코드·패키지·node 버전이 모두
 같을 때만 다시 쓴다(`shared/import-accuracy/kept.mjs`). 모두 새로 계산하려면 `KEPT_RESULTS=off` 를 준다. 새 측정이 입력을

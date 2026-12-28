@@ -24,7 +24,7 @@ import { parseArgs, promisify } from 'node:util';
 import { checkout, SetupError } from './clones.mjs';
 import { codeMapCode, codeOf, keep } from './kept.mjs';
 import { withKeptFacts } from './kept-facts.mjs';
-import { changesOf, crossingsOf, totalsOf } from './link-score.mjs';
+import { accepted, changesOf, crossingsOf, totalsOf } from './link-score.mjs';
 
 const CLI = fileURLToPath(new URL('../../plugins/code-map/scripts/code-map.mjs', import.meta.url));
 const BASELINE = new URL('link-baseline.json', import.meta.url);
@@ -88,7 +88,7 @@ async function main() {
 
   const base = fs.existsSync(BASELINE) ? json(BASELINE) : {};
   if (args.update) {
-    const now = { ...base, ...Object.fromEntries(names.map((n) => [n, all[n].totals])) };
+    const now = { ...base, ...Object.fromEntries(names.map((n) => [n, accepted(base[n], all[n].totals)])) };
     fs.writeFileSync(BASELINE, `${JSON.stringify(Object.fromEntries(Object.keys(repos).filter((n) => now[n]).map((n) => [n, now[n]])), null, 2)}\n`);
     return 0;
   }

@@ -21,7 +21,7 @@ import { CHANGES_LISTED, ghChanges, gitChanges, summarize, worktreeFiles } from 
 import { changeNotes, compareBoxes, compareDeps, depLine, depsOf, DEPS_LISTED, overlayDeps, summarizeDeps } from './lib/compare.mjs';
 import { boxEdges, CUTS_SHOWN, findCycles } from './lib/cycles.mjs';
 import { emit, provenanceLine } from './lib/emit.mjs';
-import { blobOid, MAX_FILE_BYTES, mergeFacts, planFacts } from './lib/fact-cache.mjs';
+import { blobOid, MAX_FILE_BYTES, mergeFacts, planFacts, unpackFact } from './lib/fact-cache.mjs';
 import { extractInParallel, openPool, threadsFor } from './lib/fact-pool.mjs';
 import { extractFacts } from './lib/facts.mjs';
 import { DEFAULT_FOCUS_DEPTH, DEFAULT_TOP, fileFocus, hubs, injectionNotes, pathBetween, symbolFocus, textSymbolFocus } from './lib/focus.mjs';
@@ -837,7 +837,7 @@ function workingGraph(root, graph, cached) {
   const regular = (f) => stats.get(f).isFile();
   if (graph.allFiles.every(regular)) return graph;
   const files = graph.allFiles.filter((f) => !stats.get(f).isDirectory());
-  const facts = graph.files.filter(regular).map((f) => cached.entries[f].fact);
+  const facts = graph.files.filter(regular).map((f) => unpackFact(f, cached.entries[f].fact));
   const manifests = Object.fromEntries(files.filter((f) => regular(f) && isManifest(f)).map((f) => [f, fs.readFileSync(path.join(root, f), 'utf8')]));
   return buildGraph({ facts, extractors: graph.extractors }, makeContext(files, manifests), { env: graph.env });
 }
