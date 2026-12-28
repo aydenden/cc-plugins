@@ -21,6 +21,7 @@ const NO_SELECTOR = 'nothing in the example reads this slice of the store';
 const NOT_HTTP = 'not an HTTP client';
 const OTHER_SERVICE = 'the host is of another service';
 const NOT_ACTION = 'what is dispatched is not an action';
+const NOT_READ_IN_APP = 'only another app reads the key, from a store of its own';
 
 /** An Express server with one route, on line 3. */
 const server = (path, method = 'get') => ["import express from 'express';", 'const app = express();', `app.${method}('${path}', handler); // @http`];
@@ -37,7 +38,46 @@ const action = (imports, handled, sent) => ({
 const W_R = (key, conf = 'fact') => [`write.ts:3 -> read.ts:3 state action/${key} ${conf}`];
 const Q = (key, conf = 'fact') => [`write.ts:3 -> read.tsx:3 state query/${key} ${conf}`];
 
+/** The files of a row, moved into a folder. */
+const inside = (dir, files) => Object.fromEntries(Object.entries(files).map(([name, lines]) => [`${dir}/${name}`, lines]));
+const pkg = (name) => [JSON.stringify({ name, main: './index.ts' })];
+
 export const FORMS = {
+  // --- Which files share a store ---
+  'state-two-apps': {
+    lib: 'TanStack Query', form: 'two apps of one repository with one key, and a write only the other app reads',
+    files: {
+      'apps/web/package.json': pkg('web'), ...inside('apps/web', query('', "['todo', id]", "['todo']")),
+      'apps/admin/package.json': pkg('admin'), ...inside('apps/admin', query('', "['todo', id]", "['todo']")),
+      'apps/kiosk/package.json': pkg('kiosk'), 'apps/kiosk/write.ts': query('', '', "['todo']")['write.ts'],
+    },
+    links: ['admin', 'web'].map((app) => `apps/${app}/write.ts:3 -> apps/${app}/read.tsx:3 state query/todo/:param fact`),
+    excluded: { 'apps/kiosk/write.ts:3 state': NOT_READ_IN_APP },
+  },
+  'state-package-inside-app': {
+    lib: 'NgRx', form: 'a package.json inside the one app, whose files import across it',
+    files: {
+      'package.json': pkg('app'), 'src/app/package.json': ['{ "sideEffects": false }'],
+      'src/actions.ts': ["import { createAction } from '@ngrx/store';", "export const load = createAction('[Todo] load');"],
+      ...inside('src/app', { 'read.ts': action("import { load } from '../actions';", 'load', 'load()')['read.ts'] }),
+      ...inside('src', { 'write.ts': action("import { load } from './actions';", 'load', 'load()')['write.ts'] }),
+    },
+    links: ['src/write.ts:3 -> src/app/read.ts:3 state action/[Todo] load fact'],
+  },
+  'state-shared-package': {
+    lib: 'TanStack Query', form: 'two packages one app imports, and an app importing one of them',
+    files: {
+      'apps/web/package.json': pkg('web'), 'apps/web/main.ts': ["import '@x/reads';", "import '@x/writes';"],
+      'packages/reads/package.json': pkg('@x/reads'), 'packages/reads/index.ts': ["export * from './read';"],
+      'packages/writes/package.json': pkg('@x/writes'), 'packages/writes/index.ts': ["export * from './write';"],
+      'packages/reads/read.tsx': query('', "['todo', id]", '')['read.tsx'], 'packages/writes/write.ts': query('', '', "['todo']")['write.ts'],
+      'apps/admin/package.json': pkg('admin'), 'apps/admin/write.ts': query("import '@x/reads';", '', "['todo']")['write.ts'],
+      'apps/kiosk/package.json': pkg('kiosk'), 'apps/kiosk/write.ts': query('', '', "['todo']")['write.ts'],
+    },
+    links: ['apps/admin', 'packages/writes'].map((dir) => `${dir}/write.ts:3 -> packages/reads/read.tsx:3 state query/todo/:param fact`),
+    excluded: { 'apps/kiosk/write.ts:3 state': NOT_READ_IN_APP },
+  },
+
   // --- React: TanStack Query ---
   'tanstack-array': { lib: 'TanStack Query', form: 'the key written as an array', files: query('', "['todo', id]", "['todo']"), links: Q('todo/:param') },
   'tanstack-constant': {

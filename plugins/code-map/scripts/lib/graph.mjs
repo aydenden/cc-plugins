@@ -1027,11 +1027,51 @@ export function buildGraph({ facts, extractors }, ctx, { env = {} } = {}) {
   const barrelTargets = Object.fromEntries([...barrels.files].map((b) => [b, barrels.everything(b)]));
   return {
     files: facts.map((f) => f.path), edges: [...edges.values()], externals, langs, extractors, barrels: barrelTargets,
-    projects: ctx.projects?.refs ?? {}, ...integrationOf(facts, filesOf, env, typeFinder(facts, types, filesOf, unimported, { modules, sees }), declarationFinder(facts, filesOf), { packaged: packagedNames(facts, filesOf), together, projectOf: (file) => ctx.projects?.projectOf(file) ?? null }),
+    projects: ctx.projects?.refs ?? {}, ...integrationOf(facts, filesOf, env, typeFinder(facts, types, filesOf, unimported, { modules, sees }), declarationFinder(facts, filesOf), { packaged: packagedNames(facts, filesOf), together, projectOf: (file) => ctx.projects?.projectOf(file) ?? null, sameApp: appFinder(ctx.packageFolders, targetsOf) }),
   };
 }
 
 // --- Integration links ---
+
+/**
+ * Whether two files may run in one app: their nearest package.json is one, or some package reaches
+ * both by imports. A package.json alone is no border — an app may hold several and import across them.
+ * @param {Map<string, object>} folders folder of each package.json
+ * @param {Map<string, Set<string>>} targetsOf file → the files it imports
+ * @returns {(a: string, b: string) => boolean}
+ */
+function appFinder(folders, targetsOf) {
+  const homes = new Map();
+  const homeOf = (dir) => {
+    if (!homes.has(dir)) homes.set(dir, dir === '' || folders.has(dir) ? dir : homeOf(dirOf(dir)));
+    return homes.get(dir);
+  };
+  let users; // package → the packages that import it, built when two packages are first compared
+  const usersOf = () => {
+    users = new Map();
+    for (const [from, targets] of targetsOf) for (const to of targets) {
+      const [user, used] = [homeOf(dirOf(from)), homeOf(dirOf(to))];
+      if (user === used) continue;
+      if (!users.has(used)) users.set(used, new Set());
+      users.get(used).add(user);
+    }
+    return users;
+  };
+  const above = new Map();
+  /** A package and every package that reaches it. */
+  const reaching = (home) => {
+    if (!above.has(home)) {
+      const all = new Set([home]);
+      for (const h of all) for (const user of (users ?? usersOf()).get(h) ?? []) all.add(user);
+      above.set(home, all);
+    }
+    return above.get(home);
+  };
+  return (a, b) => {
+    const [one, other] = [a, b].map((f) => homeOf(dirOf(f)));
+    return one === other || [...reaching(one)].some((h) => reaching(other).has(h));
+  };
+}
 
 /**
  * What a type name written in a file means, by the lookup its import edges are drawn by: a type of
@@ -1109,12 +1149,12 @@ function packagedNames(facts, filesOf) {
  *   unasked: Array<{file: string, line: number, name: string}>}} an injected type not found has its name in
  *   `key` and its file in `of`; unasked lists the registered classes no file was found to ask for
  */
-function integrationOf(facts, filesOf, env, typeOf, declared, { packaged, together, projectOf }) {
+function integrationOf(facts, filesOf, env, typeOf, declared, { packaged, together, projectOf, sameApp }) {
   const points = withSchemas(globalNames(facts, filesOf, controllerRoutes(facts, typeOf), declared), projectOf);
   const unread = facts.filter((f) => f.extractor === 'regex')
     .map((f) => ({ file: f.path, kinds: pointKinds(grammarOf(f.path)) }))
     .filter((u) => u.kinds.length);
-  const r = link(points, { env, unread });
+  const r = link(points, { env, unread, sameApp });
   const diUnread = facts.filter((f) => f.extractor === 'regex' && diPackOf(grammarOf(f.path))).map((f) => f.path);
   const inTests = (file) => Boolean(diPackOf(grammarOf(file))?.tests?.test(file));
   const isJs = new Map(facts.map((f) => [f.path, f.lang === 'js']));

@@ -49,7 +49,8 @@ const RUNTIME_EVENTS = new Set([
  * `path` by URL segments and method, `name` whole, `keys` by segments with prefix writes.
  * A kind whose ends are one role joins its points with each other. `single`: a call is served by
  * one handler, so several candidates are a tie the reader must settle. `local`: names that never
- * join across files.
+ * join across files. `inApp`: keys of a store in the memory of one app, so an equal key in another
+ * app is another key.
  */
 const KINDS = {
   http: { roles: ['call', 'serve'], match: 'path', single: true },
@@ -57,7 +58,7 @@ const KINDS = {
   event: { roles: ['emit', 'on'], match: 'name', local: RUNTIME_EVENTS },
   // database identifiers compare without case on the common engines' defaults
   table: { roles: ['map', 'map'], match: 'name', fold: true },
-  state: { roles: ['write', 'read'], match: 'keys' },
+  state: { roles: ['write', 'read'], match: 'keys', inApp: true },
 };
 
 /** The kind of a link to an injected class: it joins types, not keys, so di.mjs makes it. */
@@ -191,15 +192,17 @@ function reach(call, route, i = 0, j = 0, filled = false) {
 /**
  * Join points across files.
  * @param {Point[]} points
+ * @param {{env?: Record<string, string>, unread?: Array<{file: string, kinds: string[]}>, sameApp?: (a: string, b: string) => boolean}} [opts]
+ *   sameApp: whether two files may run in one app
  * @returns {{links: Array<{from: Point, to: Point, kind: string, key: string, conf: string}>, unresolved: Array<{point: Point, why: string}>}}
  */
-export function link(points, { env = {}, unread = [] } = {}) {
+export function link(points, { env = {}, unread = [], sameApp = () => true } = {}) {
   const links = [];
   const unresolved = [];
   const spell = speller(points, env);
   const index = new Map(points.map((p, i) => [p, i]));
   const named = explicitTables(points, spell);
-  for (const [kind, { roles: [source, sink], match, fold, single, local }] of Object.entries(KINDS)) {
+  for (const [kind, { roles: [source, sink], match, fold, single, local, inApp }] of Object.entries(KINDS)) {
     // each end with every way its key is spelled; an end that cannot be spelled joins nothing
     const endsOf = (role) => points.filter((p) => p.kind === kind && p.role === role).flatMap((p) => {
       const over = p.entity !== undefined && p.conf !== 'fact' && kind === 'table' ? named.get(p.entity) : null;
@@ -231,6 +234,7 @@ export function link(points, { env = {}, unread = [] } = {}) {
       for (const { to, key } of met) {
         const [from, end] = [s, to];
         if (source === sink && from.p.file >= end.p.file) continue; // each pair once, never a file with itself
+        if (inApp && !sameApp(from.p.file, end.p.file)) continue;
         const schemas = compareSchemas(from.schema, end.schema);
         if (schemas === 'apart') continue;
         const id = `${index.get(from.p)}\0${index.get(end.p)}\0${key}`;
