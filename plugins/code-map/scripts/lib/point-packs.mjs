@@ -63,6 +63,9 @@
  *     one with a matching callee — its receiver, or else its bound name; a list takes the
  *     first found. A row needing `$argN`, `$opt:` or `$outer:` does not apply where that
  *     name is missing
+ *     `$group` the route group a call makes, `$builder` what a call registers routes on, `$extension` the
+ *     router a method handed a builder of routes is, `$mount` what a call hands on and `$mounted` the router it
+ *     is handed to (route-groups.mjs)
  *   - `schema` the argument, named argument or list of either naming the schema a table is in
  *   - `entity` a table mapping's class: `$cls`, `$typeArg0` a member type's first type argument
  *     (`DbSet<User>`), `$recvType` the type argument on the receiver (`Entity<Order>()`)
@@ -128,6 +131,11 @@ export const CLIENT_CALL = 'client-call';
 /** Classes of the language that hold values by a key: a `get` on one asks no server. */
 export const HOLDERS = new Set(['Map', 'WeakMap', 'Set', 'WeakSet', 'Headers', 'FormData', 'URLSearchParams']);
 
+/** The rule of a call that may be of an extension method registering routes. */
+export const ROUTES_CALL = 'aspnet-routes-call';
+/** The rules of what registers routes on a builder, which is the application where nothing else is known of it. */
+export const ON_BUILDER = new Set([ROUTES_CALL, 'aspnet-group']);
+
 export const ROWS = [
   // --- Annotated routes: a class prefix, method routes under it ---
   { rule: 'nest-controller', langs: JS, kind: 'http', role: 'prefix', match: { site: 'ann', callee: '^Controller$', on: 'class' }, take: { key: [0, 'path'], optional: true, id: '$cls' } },
@@ -141,9 +149,12 @@ export const ROWS = [
   { rule: 'spring-request', langs: JVM, kind: 'http', role: 'serve', match: { site: 'ann', callee: '^RequestMapping$', on: 'member' }, take: { ...ROUTE_KEY, method: 'opt:method|*', base: '$cls' } },
 
   // --- ASP.NET Minimal API; conventional routing is noticed, not read ---
-  { rule: 'aspnet-group', langs: CS, kind: 'http', role: 'prefix', match: { site: 'call', callee: '\\.MapGroup$' }, take: { key: 0, id: '$as', base: '$recv' } },
-  { rule: 'aspnet-map', langs: CS, kind: 'http', role: 'serve', anyCase: true, match: { site: 'call', callee: '\\.Map(Get|Post|Put|Patch|Delete)$' }, take: { key: [0, 'pattern'], written: true, method: '$verb', base: '$recv' } },
+  { rule: 'aspnet-group', langs: CS, kind: 'http', role: 'prefix', match: { site: 'call', callee: '\\.MapGroup$' }, take: { key: 0, id: '$group', base: '$builder' } },
+  { rule: 'aspnet-map', langs: CS, kind: 'http', role: 'serve', anyCase: true, match: { site: 'call', callee: '\\.Map(Get|Post|Put|Patch|Delete)$' }, take: { key: [0, 'pattern'], written: true, method: '$verb', base: '$builder' } },
   { rule: 'aspnet-conventional', langs: CS, kind: 'http', role: 'escape', match: { site: 'call', callee: '\\.(MapControllerRoute|MapDefaultControllerRoute|MapAreaControllerRoute)$' }, take: {} },
+  // a method handed a builder of routes is a router, mounted wherever it is called
+  { rule: 'aspnet-extension', langs: CS, kind: 'http', role: 'prefix', mounted: true, match: { site: 'member', on: 'extension' }, take: { id: '$extension' } },
+  { rule: ROUTES_CALL, langs: CS, kind: 'http', role: 'mount', match: { site: 'call', callee: '(^|\\.)(Map(?!(From|Hub|HealthChecks|RazorPages|RazorComponents|Controllers|Fallback|GrpcService|OpenApi)\\b)[A-Z]\\w*|(Use|Add|Register)\\w*(Endpoint|Route)s?)$|(^|\\.)[A-Z]\\w*\\.Map$' }, take: { base: '$mount', onto: '$mounted' } },
 
   // --- FastAPI ---
   { rule: 'fastapi-app', langs: PY, kind: 'http', role: 'prefix', match: { site: 'call', callee: '^(fastapi\\.)?FastAPI$' }, take: { id: '$as' } },

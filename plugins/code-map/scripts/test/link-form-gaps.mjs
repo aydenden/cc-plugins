@@ -11,7 +11,6 @@
 
 export const TICKETS = {
   N4: 'N4 다른 파일의 접두사 상수',
-  N5: 'N5 라우트 그룹을 받는 확장 메서드',
 };
 
 /** @type {Record<string, {missing?: string[], extra?: string[], vanished?: string[], why: string, ticket: string|null}>} */
@@ -22,20 +21,6 @@ export const FORM_GAPS = {
     vanished: ['call.ts:1 http'],
     why: 'a constant of another file is not followed',
     ticket: TICKETS.N4,
-  },
-  'minimal-group-passed': {
-    missing: ['call.ts:1 -> GetAudits.cs:4 http GET /api/audits/recent fact'],
-    extra: ['GetAudits.cs:4 http base-unknown'],
-    vanished: ['call.ts:1 http'],
-    why: 'an extension method is not joined to the group it is called on',
-    ticket: TICKETS.N5,
-  },
-  'minimal-same-name': {
-    missing: ['call.ts:1 -> Users.cs:4 http GET /api/users/list fact'],
-    extra: ['Users.cs:4 http base-unknown'],
-    vanished: ['call.ts:1 http'],
-    why: 'an extension method is not joined to the group it is called on',
-    ticket: TICKETS.N5,
   },
   'fast-endpoints': {
     missing: ['call.ts:1 -> GetUser.cs:4 http GET /api/users/:param fact'],

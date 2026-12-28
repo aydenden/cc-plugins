@@ -1,10 +1,11 @@
 /**
  * The whole routes of ASP.NET controller actions. A controller without a [Route] takes those of the
  * nearest class it extends that has any, and `[controller]` in them is the name of the class that serves,
- * so an action's URL is known only once every file was read. Pure: the caller finds the file a name means.
+ * so an action's URL is known only once every file was read. And the extension methods routes are registered
+ * through. Pure: the caller finds the file a name means.
  */
 
-import { CONTROLLER_BASE } from './point-packs.mjs';
+import { CONTROLLER_BASE, ROUTES_CALL } from './point-packs.mjs';
 import { routeTokens } from './route-tokens.mjs';
 
 const PREFIXES = new Set(['aspnet-controller', 'aspnet-own-route']);
@@ -92,5 +93,34 @@ export function controllerRoutes(facts, typeOf) {
     // served under the classes extending it, or by conventional routing
     if (!routes.length) return cls.abstract || !p.parts.length ? unknown : [point];
     return routes.map((r) => ({ ...point, parts: [...routeTokens(r, { cls: base, fn }), ...(p.parts.length ? [{ lit: '/' }, ...p.parts] : [])] }));
+  };
+}
+
+/** Namespaces the web SDK uses in every file by itself, where extension methods are put to be found. */
+const IMPLICIT = /^Microsoft\./;
+
+/**
+ * Where the extension methods called on a builder of routes are: those of the name whose namespace the
+ * calling file uses.
+ * @param {import('./facts.mjs').Fact[]} facts
+ * @param {{usedBy: (fact: import('./facts.mjs').Fact) => string[], sees: (from: string, to: string) => boolean}} spaces
+ *   the namespaces a file uses, those around its own code among them; and whether its project reaches another's file
+ * @returns {(fact: import('./facts.mjs').Fact, p: object) => Array<{file: string, id: string}>|null} the routers, several where the name
+ *   may mean any of them; null for a point that is no such call
+ */
+export function extensionFinder(facts, { usedBy, sees }) {
+  const byName = new Map();
+  for (const f of facts) for (const p of f.points ?? []) {
+    if (p.rule !== 'aspnet-extension') continue;
+    // called on a builder, it is named without its class
+    for (const name of new Set([p.id, p.id.split('.').pop()])) byName.set(name, (byName.get(name) ?? new Map()).set(`${f.path}\0${p.id}`, { f, id: p.id }));
+  }
+  const used = new Map();
+  return (fact, p) => {
+    if (p.rule !== ROUTES_CALL) return null;
+    const named = byName.get(p.onto);
+    if (!named) return [];
+    if (!used.has(fact)) used.set(fact, new Set(usedBy(fact)));
+    return [...named.values()].filter(({ f }) => sees(fact.path, f.path) && (!f.modules.length || f.modules.some((m) => used.get(fact).has(m) || IMPLICIT.test(m)))).map(({ f, id }) => ({ file: f.path, id }));
   };
 }

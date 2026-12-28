@@ -14,9 +14,9 @@ import { DI_KIND, link } from './link.mjs';
 import { grammarOf, narrowed, narrowOf, packOf } from './packs.mjs';
 import { declarationFinder } from './names.mjs';
 import { keyReader, valueFinder } from './values.mjs';
-import { ACTION_SCOPE, CLIENT_CALL, HOLDERS } from './point-packs.mjs';
+import { ACTION_SCOPE, CLIENT_CALL, HOLDERS, ON_BUILDER } from './point-packs.mjs';
 import { pointKinds, RECEIVER_ROUTES } from './points.mjs';
-import { controllerRoutes } from './routes.mjs';
+import { controllerRoutes, extensionFinder } from './routes.mjs';
 import { withSchemas } from './schemas.mjs';
 import { resolveByRule } from './resolve.mjs';
 
@@ -1028,7 +1028,8 @@ export function buildGraph({ facts, extractors }, ctx, { env = {} } = {}) {
   const barrelTargets = Object.fromEntries([...barrels.files].map((b) => [b, barrels.everything(b)]));
   return {
     files: facts.map((f) => f.path), edges: [...edges.values()], externals, langs, extractors, barrels: barrelTargets,
-    projects: ctx.projects?.refs ?? {}, ...integrationOf(facts, filesOf, env, typeFinder(facts, types, filesOf, unimported, { modules, sees }), declarationFinder(facts, filesOf), { packaged: packagedNames(facts, filesOf), together, projectOf: (file) => ctx.projects?.projectOf(file) ?? null, sameApp: appFinder(ctx.packageFolders, targetsOf) }),
+    projects: ctx.projects?.refs ?? {}, ...integrationOf(facts, filesOf, env, typeFinder(facts, types, filesOf, unimported, { modules, sees }), declarationFinder(facts, filesOf), { packaged: packagedNames(facts, filesOf), together, projectOf: (file) => ctx.projects?.projectOf(file) ?? null, sameApp: appFinder(ctx.packageFolders, targetsOf),
+      extensions: extensionFinder(facts, { sees, usedBy: (f) => [...f.imports, ...enclosing(f.modules), ...globalsOf(f.path).filter((g) => !g.as).map((g) => g.spec)] }) }),
   };
 }
 
@@ -1150,8 +1151,8 @@ function packagedNames(facts, filesOf) {
  *   unasked: Array<{file: string, line: number, name: string}>}} an injected type not found has its name in
  *   `key` and its file in `of`; unasked lists the registered classes no file was found to ask for
  */
-function integrationOf(facts, filesOf, env, typeOf, declared, { packaged, together, projectOf, sameApp }) {
-  const points = withSchemas(globalNames(facts, filesOf, controllerRoutes(facts, typeOf), declared), projectOf);
+function integrationOf(facts, filesOf, env, typeOf, declared, { packaged, together, projectOf, sameApp, extensions }) {
+  const points = withSchemas(globalNames(facts, filesOf, controllerRoutes(facts, typeOf), declared, extensions), projectOf);
   const unread = facts.filter((f) => f.extractor === 'regex')
     .map((f) => ({ file: f.path, kinds: pointKinds(grammarOf(f.path)) }))
     .filter((u) => u.kinds.length);
@@ -1206,8 +1207,9 @@ function spelled({ key, maybe, ...p }, { keys, several, wrapped, none }) {
  * nothing says what declares it — the one its import reaches, or the only prefix of that name anywhere.
  * @param {ReturnType<typeof controllerRoutes>} routed the actions of a controller, whose prefix goes by classes
  * @param {ReturnType<typeof declarationFinder>} declared
+ * @param {ReturnType<typeof extensionFinder>} extensions
  */
-function globalNames(facts, filesOf, routed, declared) {
+function globalNames(facts, filesOf, routed, declared, extensions) {
   const owners = new Map();
   for (const f of facts) {
     for (const p of f.points ?? []) {
@@ -1240,7 +1242,10 @@ function globalNames(facts, filesOf, routed, declared) {
     const sent = requestsOf(to, { file: f.path, args }).map((p) => ({ ...p, line }));
     return [...new Map(sent.map((p) => [JSON.stringify(p), { ...p, file: f.path }])).values()];
   });
-  const inFile = (file, name) => (owners.get(name)?.has(file) ? at(file, name) : null);
+  const mountedAt = new Map(facts.flatMap((f) => (f.points ?? []).map((p) => [p, extensions(f, p)]).filter(([, routers]) => routers)));
+  const routers = new Set([...mountedAt.values()].flat().map(({ file, id }) => at(file, id)));
+  // an extension method nothing calls is no router: what it is called on is as unknown as any other name
+  const inFile = (file, name) => (owners.get(name)?.has(file) && (!name.endsWith('()') || routers.has(at(file, name))) ? at(file, name) : null);
   const usedBy = (f) => (name) => {
     const own = inFile(f.path, name);
     if (own) return own;
@@ -1262,6 +1267,13 @@ function globalNames(facts, filesOf, routed, declared) {
     return [...sentThrough(f), ...(f.points ?? []).flatMap((p) => (p.key ? spelled(p, readerOf(p)(f.path, p.key)) : [p])).flatMap((p) => {
       const whole = routed(f.path, p);
       if (whole) return whole;
+      if (ON_BUILDER.has(p.rule)) {
+        const base = p.base && inFile(f.path, p.base);
+        const { base: _, onto: __, handed, ...own } = p;
+        const q = { ...own, file: f.path, ...(p.id && { id: at(f.path, p.id) }), ...((base || handed) && { base: base ?? p.base }) };
+        const onto = mountedAt.get(p);
+        return onto ? onto.map(({ file, id }) => ({ ...q, onto: at(file, id), ...(onto.length > 1 && { ambiguous: true }) })) : [q];
+      }
       const q = { ...p, file: f.path, ...(p.id && { id: at(f.path, p.id) }), ...(p.onto && { onto: nameOf(p.onto) }) };
       if (!p.base) return [q];
       const base = nameOf(p.base);

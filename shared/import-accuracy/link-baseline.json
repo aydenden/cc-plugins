@@ -88,14 +88,14 @@
   },
   "fullstackhero": {
     "links": {
-      "http inferred": 2,
+      "http inferred": 181,
       "rpc inferred": 1,
       "state fact": 343,
       "table inferred": 31
     },
     "unresolved": {
       "http dynamic-key": 14,
-      "http no-literal": 9,
+      "http no-literal": 2,
       "state dynamic-key": 16
     },
     "factsBytes": 4044626
@@ -181,16 +181,17 @@
   "Practical.CleanArchitecture": {
     "links": {
       "event fact": 32,
-      "http fact": 19,
-      "http inferred": 19,
-      "http inferred ?": 173,
+      "http fact": 1,
+      "http fact ?": 66,
+      "http inferred": 5,
+      "http inferred ?": 174,
       "state fact": 5,
       "table fact": 229,
       "table inferred": 56
     },
     "unresolved": {
       "event dynamic-key": 7,
-      "http base-unknown": 89,
+      "http base-unknown": 86,
       "http dynamic-key": 179,
       "http no-literal": 46
     },
@@ -199,8 +200,7 @@
   "novu": {
     "links": {
       "event fact": 385,
-      "http fact": 32,
-      "http fact ?": 2,
+      "http fact": 33,
       "http inferred": 5,
       "http inferred ?": 32,
       "state fact": 891
@@ -251,7 +251,7 @@
   "bitwarden-server": {
     "links": {},
     "unresolved": {
-      "http base-unknown": 72,
+      "http base-unknown": 36,
       "http dynamic-key": 6
     },
     "factsBytes": 17247690

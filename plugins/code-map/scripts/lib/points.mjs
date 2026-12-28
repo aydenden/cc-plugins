@@ -9,6 +9,7 @@
 
 import { exprOf, keptAction, keptKey, keptOptions, leads, scopeAt } from './exprs.mjs';
 import { CLIENT_CALL, HOLDERS, ROWS } from './point-packs.mjs';
+import { builderOf, extensionOf, groupOf, mountOf } from './route-groups.mjs';
 import { routeTokens } from './route-tokens.mjs';
 import { mayBeUrl, pathOnly, wrapsOf } from './urls.mjs';
 
@@ -44,6 +45,8 @@ export const FAMILIES = {
  * - `host(a)` the declaration an annotation sits on
  * - `marks(host)` the annotations on a declaration; only a family with a `beside` row has it
  * - `member(m, T, consts)` a class member's own fields; only a family that reads members has it
+ * - `group(c)`, `builder(c)`, `mount(c)` the name of the route group a call makes, what a call registers its
+ *   routes on, and what it hands that on to
  * - `exports(root)` the names a module exports; only a family that reads exports has it
  */
 const ADAPTERS = {
@@ -65,7 +68,7 @@ const ADAPTERS = {
     members: ['property_declaration', 'method_declaration'],
     access: { type: 'member_access_expression', obj: 'expression', name: 'name' },
     // C# drops the Attribute suffix when it is written
-    call: fieldCall, ann: (a) => namedAnn(a, /Attribute$/), host: listHost, marks: csMarks, member: csMember,
+    call: fieldCall, ann: (a) => namedAnn(a, /Attribute$/), host: listHost, marks: csMarks, member: csMember, group: groupOf, builder: builderOf, mount: mountOf,
   },
   java: {
     strings: ['string_literal'], subst: [], content: ['string_fragment', 'escape_sequence'],
@@ -289,6 +292,9 @@ function callSite(c, T, consts, gate, around) {
     get as() { return (as ??= [boundName(c)])[0]; },
     get cls() { return (cls ??= [enclosing(c, T)])[0]; },
     outer: (want) => outerCalls(c, T, consts, around, want),
+    get group() { return T.group?.(c); },
+    get builder() { return T.builder?.(c); },
+    get mount() { return T.mount?.(c); },
     get held() { return Boolean(around.keepers.has(who.recv)); },
     get source() { return around.sourceOf((who.recv || who.name).split('.')[0]); },
   };
@@ -488,6 +494,8 @@ function pyMember(m, T, consts) {
 
 function csMember(m) {
   if (m.type === 'method_declaration') {
+    const extension = extensionOf(m);
+    if (extension) return { on: 'extension', name: m.childForFieldName('name')?.text, extension };
     // what other code can reach: a C# method is private unless it says otherwise
     if (!m.children.some((c) => c.type === 'modifier' && c.text === 'public')) return null;
     return { on: 'method', name: m.childForFieldName('name')?.text };
@@ -700,6 +708,11 @@ function nameOf(s, how) {
   if (Array.isArray(how)) return how.map((h) => nameOf(s, h)).find(Boolean);
   if (how === '$as') return s.as;
   if (how === '$recv') return s.recv || undefined;
+  if (how === '$group') return s.group;
+  if (how === '$builder') return s.builder?.name;
+  if (how === '$extension') return s.extension;
+  if (how === '$mount') return s.mount?.base;
+  if (how === '$mounted') return s.mount?.onto;
   if (how === '$cls') return s.cls;
   if (how === '$typeArg0') return s.typeArgs?.[0];
   // `b.Entity<Order>().ToTable(…)`: the type argument written on the receiver
@@ -972,7 +985,7 @@ function pointOf(row, s, path) {
   if (row.tokens === 'sveltekit') parts = parts.map((p) => ('lit' in p ? lit(p.lit.replace(/(^|\/)\[(\.\.\.[^\]]+)\](?=\/|$)/g, '$1[[$2]]')) : p));
   const method = t.method === '$file' ? route?.method ?? '*' : methodOf(from, t.method);
   const names = { id: nameOf(s, t.id), base: nameOf(s, t.base), onto: nameOf(s, t.onto), entity: nameOf(s, t.entity) };
-  if (['id', 'base', 'onto'].some((k) => t[k] && needed(t[k]) && !names[k])) return null;
+  if (['id', 'base', 'onto'].some((k) => t[k] && needed(t[k]) && !names[k]) || (row.role === 'mount' && !names.onto)) return null;
   // an ASP.NET action template starting at the root ignores the controller's route
   if (row.tokens === 'aspnet' && /^~?\//.test(parts[0]?.lit ?? '')) delete names.base;
   // a library's keys live in their own space; a key under a base takes the base's
@@ -987,6 +1000,7 @@ function pointOf(row, s, path) {
     ...(schema && { schema }),
     ...(action && names.base && s.fn && { fn: s.fn }),
     ...(row.mounted && { mounted: true }),
+    ...((t.base === '$builder' ? s.builder : t.base === '$mount' ? s.mount : null)?.unknown && { handed: true }),
     ...(prefix && { match: 'prefix' }),
   };
 }
@@ -1002,7 +1016,7 @@ export function pointKinds(grammar) {
 }
 
 /** The rules of routes registered on a receiver, which may hold a prefix: `group.MapGet("open", …)`. */
-export const RECEIVER_ROUTES = new Set(ROWS.filter((r) => r.role === 'serve' && r.take.base === '$recv').map((r) => r.rule));
+export const RECEIVER_ROUTES = new Set(ROWS.filter((r) => r.role === 'serve' && ['$recv', '$builder'].includes(r.take.base)).map((r) => r.rule));
 
 /**
  * A file's gates: the family's, less the rows taking a receiver that no rule could have bound in

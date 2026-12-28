@@ -27,6 +27,8 @@ import { compareSchemas } from './schemas.mjs';
  * @property {string} [base] id of the prefix the point sits under
  * @property {string} [onto] a mount's: id of the prefix it mounts
  * @property {string} [fn] the method of a controller action, for `[action]` in the route of its class
+ * @property {true} [handed] what it is registered on is a group handed in, whose prefix the file does not say
+ * @property {true} [ambiguous] a mount's: its name may mean another router as well
  * @property {true} [mounted] a prefix that is reached only through its mounts — a router
  * @property {'prefix'} [match] a state write that reaches every key under its own
  * @property {Part[]} [schema] the database schema a table mapping names or falls into
@@ -113,7 +115,7 @@ const keySegments = (text) => (text.startsWith(`${WHOLE_SCOPE}/`) ? text.split('
 /**
  * Spell keys out: every prefix a point sits under — an instance base, a class route, a router and
  * each place it is mounted — joined to its own parts.
- * @returns {(p: Point) => {texts: string[], why?: string}}
+ * @returns {(p: Point) => {texts: string[], why?: string, tie?: boolean}} tie: a mount on the way may mean another router
  */
 function speller(points, env) {
   // any point naming an id prefixes the points based on it — an async thunk is a write and a prefix
@@ -150,19 +152,23 @@ function speller(points, env) {
     if (!ms.length && pre.mounted) return { why: 'base-unknown' };
     const heads = [];
     let why;
+    let tie = false;
     for (const m of ms.length ? ms : [pre]) {
       const above = under(m, next);
       const at = m === pre ? { texts: [''] } : own(m.parts);
       if (above.why || at.why) why ??= above.why ?? at.why;
-      else heads.push(...join(above.texts, at.texts));
+      else {
+        heads.push(...join(above.texts, at.texts));
+        tie ||= Boolean(m.ambiguous || above.tie);
+      }
     }
-    return heads.length ? { texts: join(heads, mine.texts) } : { why };
+    return heads.length ? { texts: join(heads, mine.texts), tie } : { why };
   };
   return (p) => {
     const above = under(p, new Set());
     if (above.why) return above;
     const mine = own(p.parts);
-    return mine.why ? mine : { texts: join(above.texts, mine.texts) };
+    return mine.why ? mine : { texts: join(above.texts, mine.texts), tie: above.tie };
   };
 }
 
@@ -210,14 +216,14 @@ export function link(points, { env = {}, unread = [], sameApp = () => true } = {
     // each end with every way its key is spelled; an end that cannot be spelled joins nothing
     const endsOf = (role) => points.filter((p) => p.kind === kind && p.role === role).flatMap((p) => {
       const over = p.entity !== undefined && p.conf !== 'fact' && kind === 'table' ? named.get(p.entity) : null;
-      const { texts: spelled, why } = over ? { texts: [over.text] } : spell(p);
+      const { texts: spelled, why, tie } = over ? { texts: [over.text] } : spell(p);
       // a route has no query string, and may write `?` after a parameter
       const texts = match === 'path' && role === source ? spelled?.filter((t) => !elsewhere(t)).map((t) => t.replace(/[?#][^]*$/, '')) : spelled;
       if (texts && !texts.length) return [];
       if (texts && local && texts.every((t) => local.has(t))) return [];
       const dynamic = match === 'name' && texts?.some((t) => t.includes(HOLE));
       const ends = texts?.map((t) => [t, match === 'name' ? null : match === 'keys' ? keySegments(t) : segmentsOf(t)]).map(([t, segments]) => ({
-        p, conf: over ? over.conf : p.conf, schema: over ? over.schema : p.schema, method: methodOf(p),
+        p, tie, conf: over ? over.conf : p.conf, schema: over ? over.schema : p.schema, method: methodOf(p),
         text: fold ? t.toLowerCase() : t,
         segments, anyCase: ANY_CASE.has(p.rule), ...(match === 'path' && { low: segments.map((s) => s.toLowerCase()) }),
       }));
@@ -244,7 +250,7 @@ export function link(points, { env = {}, unread = [], sameApp = () => true } = {
         const id = `${index.get(from.p)}\0${index.get(end.p)}\0${key}`;
         if (seen.has(id)) continue;
         seen.add(id);
-        links.push({ from: from.p, to: end.p, kind, key, conf: schemas === 'unsure' ? 'inferred' : weaker(from.conf, end.conf), ...(tie && { ambiguous: true }) });
+        links.push({ from: from.p, to: end.p, kind, key, conf: schemas === 'unsure' ? 'inferred' : weaker(from.conf, end.conf), ...((tie || end.tie) && { ambiguous: true }) });
       }
     }
   }
@@ -270,6 +276,15 @@ function coverageOf(points, unresolved, unread) {
   return coverage;
 }
 
+/** How much of a route is written out, segment by segment: of two a router takes the first in order. */
+const openness = (route) => route.map((s) => (s.startsWith(':rest') ? 3 : s === ':param?' ? 2 : s === ':param' ? 1 : 0)).join('');
+
+/** The routes a router would choose among those that take a call. */
+function closest(goals) {
+  const least = goals.map((g) => openness(g.segments)).sort()[0];
+  return goals.filter((g) => openness(g.segments) === least);
+}
+
 /** The ends a start reaches, by the kind's comparison, with the key each link carries. */
 function meet(match, s, goals) {
   if (match === 'name') return goals.filter((g) => g.text === s.text).map((to) => ({ to, key: s.text }));
@@ -286,7 +301,7 @@ function meet(match, s, goals) {
     const how = g.anyCase ? reach(s.low, g.low) : reach(s.segments, g.segments);
     if (how) found[how].push(g);
   }
-  return (found.exact.length ? found.exact : found.fill).map((to) => ({ to, key: keyText(to.method, to.segments) }));
+  return (found.exact.length ? found.exact : closest(found.fill)).map((to) => ({ to, key: keyText(to.method, to.segments) }));
 }
 
 /** Each entity's table name where a file writes it out: it overrides a name a convention gives. */

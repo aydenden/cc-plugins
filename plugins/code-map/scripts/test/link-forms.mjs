@@ -794,6 +794,56 @@ export const FORMS = {
     links: ['call.ts:1 -> Extensions.cs:4 http PUT /api/named inferred'],
     unresolved: ['Extensions.cs:3 http dynamic-key'],
   },
+  'minimal-group-chain': {
+    lib: 'ASP.NET Minimal API', form: 'groups with more said of them, one name in two methods, a group of a group, one never named, and an extension method handing its builder on',
+    files: {
+      'Modules.cs': [
+        'using App.Items;', 'namespace App;', 'public class ItemsModule : IModule {', '  public void MapEndpoints(IEndpointRouteBuilder endpoints) {',
+        '    var group = endpoints', '      .MapGroup("api/v{version:apiVersion}/items")', '      .WithTags("Items").RequireAuthorization();', '    group.MapItemEndpoints().AllowAnonymous();', '  }', '}',
+        'public class TagsModule : IModule {', '  public void MapEndpoints(IEndpointRouteBuilder endpoints) {', '    var group = endpoints.MapGroup("api/tags").WithTags("Tags");', '    group.MapGet("/all", () => 1); // @http',
+        '    var old = group.MapGroup("old").MapGroup("er");', '    old.MapGet("/list", () => 1); // @http', '    endpoints.MapGroup("api/loose").WithTags("Loose").MapGet("/one", () => 1); // @http', '  }', '}',
+      ],
+      'Items.cs': [
+        'namespace App.Items;', 'public static class ItemEndpoints {', '  internal static RouteGroupBuilder MapItemEndpoints(this RouteGroupBuilder items) {', '    items.MapGet("/{id:int}", (int id) => id); // @http',
+        '    items.MapGroup("parts").MapPartEndpoints();', '    return items;', '  }', '  static void MapPartEndpoints(this IEndpointRouteBuilder e) => e.MapDelete("/{part}", (int id) => id); // @http', '}',
+      ],
+      'call.ts': ['export const one = (id) => fetch(`/api/v1/items/${id}`); // @http', "export const cut = (part) => fetch(`/api/v1/items/parts/${part}`, { method: 'DELETE' }); // @http", "export const all = () => fetch('/api/tags/all'); // @http", "export const old = () => fetch('/api/tags/old/er/list'); // @http", "export const loose = () => fetch('/api/loose/one'); // @http"],
+    },
+    links: [
+      'call.ts:1 -> Items.cs:4 http GET /api/:param/items/:param fact', 'call.ts:2 -> Items.cs:8 http DELETE /api/:param/items/parts/:param fact', 'call.ts:3 -> Modules.cs:14 http GET /api/tags/all fact',
+      'call.ts:4 -> Modules.cs:16 http GET /api/tags/old/er/list fact', 'call.ts:5 -> Modules.cs:17 http GET /api/loose/one fact',
+    ],
+  },
+  'minimal-static-call': {
+    lib: 'ASP.NET Minimal API', form: 'a group handed to a method by the name of its class, several of which have the same, and to one of the class itself',
+    files: {
+      'Module.cs': ['using App.Features;', 'namespace App;', 'public class TenantsModule {', '  public void MapEndpoints(IEndpointRouteBuilder endpoints) {', '    var group = endpoints.MapGroup("api/v{version:apiVersion}/tenants").WithTags("Tenants");', '    CreateTenant.Map(group);', '    ListTenants.Map(group);', '    MapOwn(group);', '    var dto = Mapper.Map(source);', '  }', '  private static void MapOwn(RouteGroupBuilder own) => own.MapGet("/own", () => 1); // @http', '}'],
+      'Create.cs': ['namespace App.Features;', 'public static class CreateTenant {', '  public static RouteHandlerBuilder Map(this IEndpointRouteBuilder endpoints) {', '    return endpoints.MapPost("/", () => 1); // @http', '  }', '}'],
+      'List.cs': ['namespace App.Features;', 'public static class ListTenants {', '  public static void Map(IEndpointRouteBuilder endpoints) {', '    endpoints.MapGet("/", () => 1); // @http', '  }', '}'],
+      'call.ts': ["export const add = (body) => fetch('/api/v1/tenants', { method: 'POST', body }); // @http", "export const list = () => fetch('/api/v1/tenants'); // @http", "export const own = () => fetch('/api/v1/tenants/own'); // @http"],
+    },
+    links: ['call.ts:1 -> Create.cs:4 http POST /api/:param/tenants fact', 'call.ts:2 -> List.cs:4 http GET /api/:param/tenants fact', 'call.ts:3 -> Module.cs:11 http GET /api/:param/tenants/own fact'],
+  },
+  'route-literal-first': {
+    lib: 'ASP.NET Minimal API', form: 'a segment one route writes out and another takes as a value, behind a value both take',
+    files: {
+      'Program.cs': ['var files = app.MapGroup("api/v{version:apiVersion}/files");', 'files.MapGet("/{id:guid}", (Guid id) => id); // @http', 'files.MapGet("/trash", () => 1); // @http'],
+      'call.ts': ["export const trash = () => fetch('/api/v1/files/trash'); // @http", 'export const one = (id) => fetch(`/api/v1/files/${id}`); // @http'],
+    },
+    links: ['call.ts:1 -> Program.cs:3 http GET /api/:param/files/trash fact', 'call.ts:2 -> Program.cs:2 http GET /api/:param/files/:param fact'],
+  },
+  'minimal-ambiguous-name': {
+    lib: 'ASP.NET Minimal API', form: 'two extension methods of one name, both in a namespace the caller uses; one of the application itself, and one in a namespace the web SDK uses by itself',
+    files: {
+      'Program.cs': ['using App.Users;', 'using App.Orders;', 'var app = builder.Build();', 'app.MapGroup("api").MapEndpoints();', 'app.MapHealth();', 'app.MapOpenApi();', 'app.MapGroup("sys").MapInfo();'],
+      'Info.cs': ['namespace Microsoft.AspNetCore.Builder;', 'public static class InfoExtensions {', '  public static void MapInfo(this IEndpointRouteBuilder e) {', '    e.MapGet("info", () => 1); // @http', '  }', '}'],
+      'Users.cs': ['namespace App.Users;', 'public static class UserEndpoints {', '  public static void MapEndpoints(this IEndpointRouteBuilder e) {', '    e.MapGet("users", () => 1); // @http', '  }', '}'],
+      'Orders.cs': ['namespace App.Orders;', 'public static class OrderEndpoints {', '  public static void MapEndpoints(this RouteGroupBuilder e) {', '    e.MapGet("orders", () => 1); // @http', '  }', '}'],
+      'Health.cs': ['public static class Health {', '  public static void MapHealth(this WebApplication app) {', '    app.MapGet("/alive", () => 1); // @http', '  }', '}'],
+      'call.ts': ["export const users = () => fetch('/api/users'); // @http", "export const orders = () => fetch('/api/orders'); // @http", "export const alive = () => fetch('/alive'); // @http", "export const info = () => fetch('/sys/info'); // @http"],
+    },
+    links: ['call.ts:1 -> Users.cs:4 http GET /api/users fact ambiguous', 'call.ts:2 -> Orders.cs:4 http GET /api/orders fact ambiguous', 'call.ts:3 -> Health.cs:3 http GET /alive inferred', 'call.ts:4 -> Info.cs:4 http GET /sys/info fact'],
+  },
   'minimal-group-parameter': {
     lib: 'ASP.NET Minimal API', form: 'routes on a group handed in, its prefix set by whoever finds the class',
     files: {
