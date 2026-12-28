@@ -85,6 +85,26 @@ describe('query keys', () => {
     assert.deepEqual(wanted(sites), ['w.ts:2 → read.ts']);
   });
 
+  test('keys of one general function are told apart by what each caller gives it', (t) => {
+    const sites = sitesOf(t, {
+      'util.ts': 'export function makeKey(root: string, args: object) { return [root, args]; }',
+      'keys.ts': "import { makeKey } from './util'; export const USERS = 'users'; export const user = (id) => makeKey(USERS, { id }); export const post = (id) => makeKey('posts', { id });",
+      'read.ts': `${RQ}import { user } from './keys';\nexport const a = (id) => useQuery({ queryKey: user(id) });`,
+      'w.ts': "import { user, post, USERS } from './keys';\nexport const a = (qc, i) => qc.invalidateQueries({ queryKey: user(i) });\nexport const b = (qc, i) => qc.invalidateQueries({ queryKey: post(i) });\nexport const c = (qc) => qc.invalidateQueries({ queryKey: [USERS] });",
+      'posts.ts': `${RQ}import { post } from './keys';\nexport const a = (id) => useQuery({ queryKey: post(id) });`,
+    });
+    assert.deepEqual(wanted(sites), ['w.ts:2 → read.ts', 'w.ts:3 → posts.ts', 'w.ts:4 → read.ts']);
+    assert.deepEqual(reasons(sites), []);
+  });
+
+  test('a key whose first part only a caller could tell is left out', (t) => {
+    const sites = sitesOf(t, {
+      'util.ts': 'export const makeKey = (root: string, id: string) => [root, id];',
+      'w.ts': "import { makeKey } from './util';\nexport const a = (qc, root, i) => qc.invalidateQueries({ queryKey: makeKey(root, i) });\nexport const b = (qc, scope) => qc.invalidateQueries({ queryKey: [scope] });",
+    });
+    assert.deepEqual(reasons(sites), ['w.ts:2 first part not known', 'w.ts:3 first part not known']);
+  });
+
   test('a key that changes after it is made, or is not written, is left out', (t) => {
     const sites = sitesOf(t, {
       'w.ts': "export function a(qc, id) { const key = ['a']; if (id) key.push(id); qc.invalidateQueries({ queryKey: key }); }\nexport const b = (qc) => qc.invalidateQueries();\nexport const c = (qc, queryKey) => qc.removeQueries({ queryKey });",

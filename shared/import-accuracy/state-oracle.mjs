@@ -26,6 +26,7 @@ const CLIENT = {
   ...Object.fromEntries(['invalidateQueries', 'refetchQueries', 'resetQueries', 'removeQueries', 'setQueriesData'].map((n) => [n, ['write', 'prefix', 'option']])),
 };
 const CHANGES = new Set(['push', 'unshift', 'splice', 'pop', 'shift']);
+const NO_ARGS = new Map();
 
 /**
  * @typedef {object} Key
@@ -99,33 +100,46 @@ export function stateSites({ program, root, files, sources }) {
     return out;
   };
 
+  /** The arguments of a call as its function's parameters see them, over what the function closes over. */
+  function given({ fn, env }, args, callerEnv) {
+    const own = new Map(env);
+    fn.parameters.forEach((p, i) => {
+      own.delete(p);
+      if (!ts.isIdentifier(p.name) || p.dotDotDotToken || args.slice(0, i + 1).some(ts.isSpreadElement)) return;
+      if (args[i]) own.set(p, { e: args[i], env: callerEnv }); else if (p.initializer) own.set(p, { e: p.initializer, env: own });
+    });
+    return own;
+  }
+
   /**
    * What an expression can stand for, one entry per alternative: `{creator}` a createAction call,
    * `{action}` what calling one gives, `{object}`, `{array}`, `{text}`, `{fn}`, or `{why}` it is not known.
+   * `env` holds what the calls on the way here gave each parameter, and goes with every value found.
+   * @param {ts.Node} e @param {Map<ts.Node, {e: ts.Node, env: Map}>} [env]
    */
-  function values(e, seen = new Set()) {
+  function values(e, env = NO_ARGS, seen = new Set()) {
     e = bare(e);
     if (seen.has(e)) return [{ why: 'refers to itself' }];
     const inner = new Set(seen).add(e);
-    const go = (x) => values(x, inner);
+    const go = (x, at = env) => values(x, at, inner);
     if (ts.isStringLiteralLike(e) || ts.isNumericLiteral(e)) return [{ text: e.text }];
-    if (ts.isArrayLiteralExpression(e)) return [{ array: e }];
-    if (ts.isObjectLiteralExpression(e)) return [{ object: e }];
-    if (ts.isFunctionLike(e)) return [{ fn: e }];
+    if (ts.isArrayLiteralExpression(e)) return [{ array: e, env }];
+    if (ts.isObjectLiteralExpression(e)) return [{ object: e, env }];
+    if (ts.isFunctionLike(e)) return [{ fn: e, env }];
     if (ts.isConditionalExpression(e)) return [...go(e.whenTrue), ...go(e.whenFalse)];
     if (ts.isBinaryExpression(e) && [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken].includes(e.operatorToken.kind)) return [...go(e.left), ...go(e.right)];
     if (ts.isCallExpression(e)) {
-      if (from(e.expression, REDUX) === 'createAction') return [{ creator: e }];
+      if (from(e.expression, REDUX) === 'createAction') return [{ creator: e, env }];
       if (OPTIONS.has(from(e.expression, TANSTACK)) && e.arguments[0]) return go(e.arguments[0]);
       if (outsider(e.expression)) return [{ why: 'made by a library' }];
-      return go(e.expression).flatMap((v) => (v.creator ? [{ action: v.creator }] : v.fn ? returnsOf(v.fn).flatMap(go) : [v.why ? v : { why: 'not a function of the repo' }]));
+      return go(e.expression).flatMap((v) => (v.creator ? [{ action: v.creator, env: v.env }] : v.fn ? returnsOf(v.fn).flatMap((r) => go(r, given(v, e.arguments, env))) : [v.why ? v : { why: 'not a function of the repo' }]));
     }
     if (ts.isIdentifier(e) || ts.isPropertyAccessExpression(e)) {
       const d = declOf(last(e));
       if (d) {
         if (changed.has(d)) return [{ why: 'reassigned' }];
-        if (ts.isFunctionLike(d)) return [{ fn: d }];
-        if (ts.isParameter(d)) return [{ why: 'parameter' }];
+        if (ts.isFunctionLike(d)) return [{ fn: d, env }];
+        if (ts.isParameter(d)) return env.has(d) ? go(env.get(d).e, env.get(d).env) : [{ why: 'parameter' }];
         if (ts.isBindingElement(d)) return [{ why: ts.findAncestor(d, (x) => ts.isParameter(x) || ts.isVariableDeclaration(x)).kind === ts.SyntaxKind.Parameter ? 'parameter' : 'destructured' }];
         if (ts.isShorthandPropertyAssignment(d)) return go(d.name);
         if ((ts.isVariableDeclaration(d) || ts.isPropertyAssignment(d) || ts.isPropertyDeclaration(d) || ts.isEnumMember(d)) && d.initializer) return go(d.initializer);
@@ -133,19 +147,19 @@ export function stateSites({ program, root, files, sources }) {
       }
       if (outsider(e)) return [{ why: 'made by a library' }];
       // a property of what an expression gives: `getOptions(id).queryKey`
-      if (ts.isPropertyAccessExpression(e)) return go(e.expression).flatMap((v) => (v.object ? prop(v.object, e.name.text, inner) : [v.why ? v : { why: 'only its type is known' }]));
+      if (ts.isPropertyAccessExpression(e)) return go(e.expression).flatMap((v) => (v.object ? prop(v.object, e.name.text, v.env, inner) : [v.why ? v : { why: 'only its type is known' }]));
     }
     return [{ why: 'computed' }];
   }
 
   /** The values of an object's property; a spread is looked into, the last one written wins. */
-  function prop(o, name, seen) {
+  function prop(o, name, env, seen) {
     for (const p of o.properties.toReversed()) {
       if (ts.isSpreadAssignment(p)) {
-        const got = values(p.expression, seen).flatMap((v) => (v.object ? prop(v.object, name, seen) ?? [] : []));
+        const got = values(p.expression, env, seen).flatMap((v) => (v.object ? prop(v.object, name, v.env, seen) ?? [] : []));
         if (got.length) return got;
       } else if (p.name && p.name.getText().replace(/['"]/g, '') === name) {
-        return values(ts.isPropertyAssignment(p) ? p.initializer : ts.isShorthandPropertyAssignment(p) ? p.name : p, seen);
+        return values(ts.isPropertyAssignment(p) ? p.initializer : ts.isShorthandPropertyAssignment(p) ? p.name : p, env, seen);
       }
     }
     return [{ why: 'no key' }];
@@ -153,32 +167,47 @@ export function stateSites({ program, root, files, sources }) {
 
   // --- keys ---
 
-  /** The id of the constant an expression names, if it names one. */
-  const constant = (e) => {
-    const d = ts.isIdentifier(bare(e)) || ts.isPropertyAccessExpression(bare(e)) ? declOf(last(bare(e))) : null;
-    return d && !ts.isParameter(d) && !ts.isBindingElement(d) ? [idOf(d)] : [];
-  };
-  const textOf = (e) => { const vs = values(e); return vs.length === 1 && vs[0].text !== undefined ? vs[0].text : null; };
+  /**
+   * What the first part of a key says of its identity: the constant it names, or, where a caller gave it,
+   * the place it was given. `passed`: the array around it is then every caller's and identifies none.
+   */
+  function headOf(e, env) {
+    e = bare(e);
+    const d = ts.isIdentifier(e) || ts.isPropertyAccessExpression(e) ? declOf(last(e)) : null;
+    if (d && ts.isParameter(d)) {
+      const arg = env.get(d);
+      if (!arg) return { ids: [], named: false, passed: true };
+      const head = headOf(arg.e, arg.env);
+      return { ids: head.ids.length ? head.ids : [idOf(bare(arg.e))], named: head.named, passed: true };
+    }
+    const named = Boolean(d) && !ts.isBindingElement(d);
+    return { ids: named ? [idOf(d)] : [], named, passed: false };
+  }
+  const textOf = (e, env) => { const vs = values(e, env); return vs.length === 1 && vs[0].text !== undefined ? vs[0].text : null; };
 
-  function arrayKey(a) {
-    const ids = [idOf(a)];
+  /** The key an array writes, or `{why}` when nothing says what it starts with. */
+  function arrayKey(a, env) {
+    let ids = [idOf(a)];
     const segments = [];
-    a.elements.forEach((e, i) => {
-      if (!ts.isSpreadElement(e)) {
-        if (!i) ids.push(...constant(e));
-        segments.push(textOf(e));
-        return;
+    for (const [i, e] of a.elements.entries()) {
+      const spread = ts.isSpreadElement(e);
+      const under = spread ? values(e.expression, env) : null;
+      const inner = under?.length === 1 && under[0].array ? arrayKey(under[0].array, under[0].env) : null;
+      const parts = spread ? inner?.segments ?? [null] : [textOf(e, env)];
+      if (!i) {
+        const head = headOf(spread ? e.expression : e, env);
+        if (spread ? !inner : parts[0] === null && !head.named) return { why: inner?.why ?? 'first part not known' };
+        if (inner?.why) return inner;
+        ids = [...(head.passed ? [] : ids), ...(inner?.ids ?? head.ids)];
       }
-      const vs = values(e.expression);
-      const under = vs.length === 1 && vs[0].array ? arrayKey(vs[0].array) : null;
-      if (!i && under) ids.push(...under.ids);
-      segments.push(...(under?.segments ?? [null]));
-    });
+      segments.push(...parts);
+    }
     return { ids, segments };
   }
-  const actionKey = (creator) => {
+  const actionKey = (creator, env) => {
     const [type] = creator.arguments;
-    return { ids: [idOf(creator), ...(type ? constant(type) : [])], segments: [type ? textOf(type) : null] };
+    const head = type ? headOf(type, env) : { ids: [], passed: false };
+    return { ids: [...(head.passed ? [] : [idOf(creator)]), ...head.ids], segments: [type ? textOf(type, env) : null] };
   };
 
   const sites = [];
@@ -187,22 +216,22 @@ export function stateSites({ program, root, files, sources }) {
     const keys = [];
     const why = new Set();
     for (const v of vs) {
-      const k = v.why ? null : read(v);
-      if (k) keys.push(k); else why.add(v.why ?? `not ${kind === 'action' ? 'an action' : 'an array'}`);
+      const k = v.why ? v : read(v);
+      if (k && !k.why) keys.push(k); else why.add(k?.why ?? `not ${kind === 'action' ? 'an action' : 'an array'}`);
     }
     const file = relative(call);
     sites.push({ file, line: lineOf(call), kind, role, match, keys, why: [...why], home: homeOf(file) });
   }
-  const queryKey = (v) => (v.array ? arrayKey(v.array) : null);
-  const optionKey = (arg) => (arg ? values(arg).flatMap((v) => (v.object ? prop(v.object, 'queryKey') : v.array ? [v] : [v.why ? v : { why: 'no key' }])) : [{ why: 'no key' }]);
+  const queryKey = (v) => (v.array ? arrayKey(v.array, v.env) : null);
+  const optionKey = (arg) => (arg ? values(arg).flatMap((v) => (v.object ? prop(v.object, 'queryKey', v.env) : v.array ? [v] : [v.why ? v : { why: 'no key' }])) : [{ why: 'no key' }]);
   const written = (v) => {
-    if (v.action) return actionKey(v.action);
+    if (v.action) return actionKey(v.action, v.env);
     const p = v.object?.properties.find((x) => ts.isPropertyAssignment(x) && x.name.getText() === 'type');
-    return p ? { ids: constant(p.initializer), segments: [textOf(p.initializer)] } : null;
+    return p ? { ids: headOf(p.initializer, v.env).ids, segments: [textOf(p.initializer, v.env)] } : null;
   };
-  const handled = (v) => (v.creator ? actionKey(v.creator) : v.text !== undefined ? { ids: [], segments: [v.text] } : null);
+  const handled = (v) => (v.creator ? actionKey(v.creator, v.env) : v.text !== undefined ? { ids: [], segments: [v.text] } : null);
   /** The values of listed arguments, a spread array's elements among them. */
-  const listed = (args) => args.flatMap((a) => (ts.isSpreadElement(a) ? values(a.expression).flatMap((v) => (v.array ? listed(v.array.elements) : [{ why: v.why ?? 'computed' }])) : values(a)));
+  const listed = (args) => args.flatMap((a) => (ts.isSpreadElement(a) ? values(a.expression).flatMap((v) => (v.array ? listed([...v.array.elements]) : [{ why: v.why ?? 'computed' }])) : values(a)));
 
   for (const c of calls) {
     const name = last(c.expression).text;
