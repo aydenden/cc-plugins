@@ -35,9 +35,8 @@ import { nestInjections } from './injections-nest.mjs';
  *   `unread` as its text; `byType` when only a type is written; `to` the class a factory passes it to
  * @typedef {{line: number, token: Expr, uses?: Expr[], makes?: Expr[], via?: Expr[]}} DiTokenGive a token
  *   registered: the classes named for it, the values holding one, and the tokens it stands for
- * @typedef {{types: DiType[], wants: Array<DiWant|DiTokenWant>, gives: Array<DiGive|DiTokenGive>, values?: Record<string, Expr>,
- *   renames?: Record<string, string>}} Injections values: constants, static fields and functions by
- *   name; renames: local name → the name in the module imported from
+ * @typedef {{types: DiType[], wants: Array<DiWant|DiTokenWant>, gives: Array<DiGive|DiTokenGive>, values?: Record<string, Expr>}} Injections
+ *   values: constants, static fields and functions by name
  */
 
 const DECLARATIONS = new Set(['class_declaration', 'interface_declaration', 'enum_declaration', 'record_declaration', 'annotation_type_declaration']);

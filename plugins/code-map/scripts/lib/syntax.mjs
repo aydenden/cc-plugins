@@ -245,6 +245,20 @@ function boundNames(n) {
   return out;
 }
 
+/** Of the names a JS import brings in, those called otherwise in the module: `default`, `*` for all of it. */
+function renamed(n) {
+  const out = [];
+  for (const c of n.namedChildren.find((x) => x.type === 'import_clause')?.namedChildren ?? []) {
+    if (c.type === 'identifier') out.push([c.text, 'default']);
+    else if (c.type === 'namespace_import') out.push([c.namedChildren[0].text, '*']);
+    else for (const s of c.namedChildren) {
+      const alias = s.type === 'import_specifier' && s.childForFieldName('alias');
+      if (alias) out.push([alias.text, unquote(s.childForFieldName('name').text)]);
+    }
+  }
+  return out;
+}
+
 function scriptLang(script) {
   const tag = script.namedChildren.find((c) => c.type === 'start_tag');
   for (const a of tag?.namedChildren ?? []) {
@@ -330,6 +344,7 @@ function defName(n) {
  *   project (C# `global using`), with the alias they give; one of a type's static members is left out,
  *   since the files using them name no type
  * @property {string[]} attributes attribute names written without the suffix their class may carry (C#)
+ * @property {Array<[string, string]>} renames local name → the name in the JS module it is imported from
  * @property {Array<[string, string]>} binds
  * @property {Array<{grammar: string, text: string, at: number}>} embeds code of another language the tree carries
  * @property {Array<{name: string, from?: string, orig?: string}>} exports names the file makes public,
@@ -346,7 +361,7 @@ function defName(n) {
  * @returns {SyntaxFacts}
  */
 export function readSyntax(root, pack = {}, walk = walkTree(root, pack)) {
-  const out = { imports: [], modules: [], uses: [], tags: [], defs: [], refs: [], globals: [], attributes: [], binds: [], embeds: [], exports: [] };
+  const out = { imports: [], modules: [], uses: [], tags: [], defs: [], refs: [], globals: [], attributes: [], binds: [], renames: [], embeds: [], exports: [] };
   // The C side finds the nodes of the types any rule reads, in document order (parents before
   // their children); visiting only those, rather than every node from JS, is most of the speed.
   // What a walk from the root would skip — the inside of an import — is skipped by its span, and a
@@ -558,6 +573,7 @@ function visit(n, t, k, top, out, { pack, raw, sep, asPath, heads }) {
     if (strings.length) {
       out.imports.push(...strings.map(asPath));
       if (strings.length === 1) for (const name of boundNames(n)) out.binds.push([name, strings[0]]);
+      if (named && !source) out.renames.push(...renamed(n));
       if (source) out.exports.push(...reexported(n, asPath(strings[0])));
     } else {
       const specs = modulePaths(n, sep).flatMap((x) => expand(x, sep)).map(squash);

@@ -67,6 +67,8 @@ function injectionMatches(query, root) {
  * @property {Array<{spec: string, as?: string}>} [globals] imports that hold for the whole project, and
  * @property {string[]} [attributes] attributes written without their suffix (syntax.mjs SyntaxFacts)
  * @property {Record<string, string>} binds local name → the import specifier that brings it in
+ * @property {Record<string, string>} [renames] of the names in `binds`, those a JS module calls otherwise:
+ *   `default`, or `*` for the whole module
  * @property {Array<{name: string, from?: string, orig?: string}>} exports names the file makes public;
  *   a re-export carries the specifier it passes on (syntax.mjs SyntaxFacts). Empty when regex read it
  * @property {Array<Omit<import('./link.mjs').Point, 'file'>>} [points] integration points (points.mjs);
@@ -152,6 +154,7 @@ export async function extractFacts(sources, { grammars = null, forGraph = false 
       ...(read.globals?.length && { globals: read.globals }),
       ...(read.attributes?.length && { attributes: unique(read.attributes) }),
       binds: Object.fromEntries(read.binds),
+      ...(read.renames?.length && { renames: Object.fromEntries(read.renames) }),
       exports: read.exports,
       ...(read.points?.length && { points: read.points }),
       ...(read.di?.length && { di: read.di[0] }),

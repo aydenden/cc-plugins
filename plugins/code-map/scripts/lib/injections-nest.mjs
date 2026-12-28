@@ -104,18 +104,6 @@ const heritageOf = (n) => (n.type === 'interface_declaration' ? kids(n, 'extends
   .flatMap((c) => c.namedChildren.filter((t) => t.type !== 'type_arguments').map(typeName)).filter(Boolean);
 const constructorOf = (n) => kids(n.childForFieldName('body'), 'method_definition').find((m) => m.childForFieldName('name').text === 'constructor') ?? null;
 
-/** Local name → the name it has in the module it is imported from; `*` for the whole module. */
-function renamed(statement) {
-  const clause = kids(statement, 'import_clause')[0];
-  const out = [];
-  for (const c of clause?.namedChildren ?? []) {
-    if (c.type === 'identifier') out.push([c.text, 'default']);
-    else if (c.type === 'namespace_import') out.push([c.namedChildren[0].text, '*']);
-    else for (const s of kids(c, 'import_specifier')) if (s.childForFieldName('alias')) out.push([s.childForFieldName('alias').text, nameOf(s.childForFieldName('name'))]);
-  }
-  return out;
-}
-
 /**
  * @param {typeof import('./di-packs.mjs').DI_PACKS[number]} pack
  * @param {{root: import('web-tree-sitter').Node, text: string}} source
@@ -123,7 +111,7 @@ function renamed(statement) {
  */
 export function nestInjections(pack, { root, text }) {
   const out = { types: [], wants: [], gives: [] };
-  const [values, renames] = [{}, {}];
+  const values = {};
   const nest = NEST_FILE.test(text) && !ANGULAR.test(text);
   const tops = new Set();
 
@@ -175,7 +163,7 @@ export function nestInjections(pack, { root, text }) {
       if (n.children.some((c) => c.type === 'default')) { const name = d?.childForFieldName('name')?.text ?? n.childForFieldName('value')?.text; if (name && /^[\w$]+$/.test(name)) values.default = { ref: name }; }
       return;
     }
-    if (n.type === 'import_statement') { if (!nest) return; if (!n.children.some((c) => c.type === 'type')) for (const [to, from] of renamed(n)) renames[to] = from; for (const id of n.descendantsOfType(['identifier'])) tops.add(id.text); return; }
+    if (n.type === 'import_statement') { if (!nest) return; for (const id of n.descendantsOfType(['identifier'])) tops.add(id.text); return; }
     if (n.type === 'lexical_declaration' || n.type === 'variable_declaration') {
       for (const d of kids(n, 'variable_declarator')) { tops.add(d.childForFieldName('name').text); readValue(d.childForFieldName('name').text, d.childForFieldName('value')); }
       return;
@@ -245,6 +233,5 @@ export function nestInjections(pack, { root, text }) {
     if (text.includes('NestFactory') || pack.locators.some((l) => text.includes(l))) readLookups(root.descendantsOfType(['call_expression']));
   }
   if (Object.keys(values).length) out.values = values;
-  if (Object.keys(renames).length) out.renames = renames;
   return out;
 }

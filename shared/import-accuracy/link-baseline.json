@@ -6,7 +6,7 @@
       "http dynamic-key": 4,
       "state dynamic-key": 29
     },
-    "factsBytes": 335209
+    "factsBytes": 339703
   },
   "actual": {
     "links": {
@@ -21,7 +21,7 @@
       "state base-unknown": 606,
       "state dynamic-key": 60
     },
-    "factsBytes": 2700162
+    "factsBytes": 2751222
   },
   "social-app": {
     "links": {
@@ -37,7 +37,7 @@
       "state base-unknown": 55,
       "state dynamic-key": 464
     },
-    "factsBytes": 3453501
+    "factsBytes": 3577237
   },
   "dub": {
     "links": {
@@ -51,7 +51,7 @@
       "http no-literal": 4,
       "state base-unknown": 2
     },
-    "factsBytes": 1813526
+    "factsBytes": 1844227
   },
   "tensorboard": {
     "links": {
@@ -62,7 +62,7 @@
       "http no-literal": 7,
       "state base-unknown": 173
     },
-    "factsBytes": 1802653
+    "factsBytes": 1813940
   },
   "ngrx-platform": {
     "links": {
@@ -73,14 +73,14 @@
       "http dynamic-key": 2,
       "state base-unknown": 177
     },
-    "factsBytes": 1284296
+    "factsBytes": 1297880
   },
   "Kavita": {
     "links": {},
     "unresolved": {
       "http dynamic-key": 425
     },
-    "factsBytes": 6236294
+    "factsBytes": 6236742
   },
   "fullstackhero": {
     "links": {
@@ -94,7 +94,7 @@
       "state base-unknown": 2,
       "state dynamic-key": 38
     },
-    "factsBytes": 4070858
+    "factsBytes": 4073648
   },
   "SimplCommerce": {
     "links": {
@@ -116,7 +116,7 @@
       "http base-unknown": 9,
       "http dynamic-key": 5
     },
-    "factsBytes": 184880
+    "factsBytes": 185008
   },
   "mattermost": {
     "links": {
@@ -127,7 +127,7 @@
       "http no-literal": 591,
       "state base-unknown": 3092
     },
-    "factsBytes": 11338721
+    "factsBytes": 11663998
   },
   "super-productivity": {
     "links": {
@@ -139,7 +139,7 @@
       "http no-literal": 10,
       "state base-unknown": 613
     },
-    "factsBytes": 7239340
+    "factsBytes": 7256363
   },
   "spartacus": {
     "links": {
@@ -150,7 +150,7 @@
       "http no-literal": 82,
       "state base-unknown": 286
     },
-    "factsBytes": 12038612
+    "factsBytes": 12107433
   },
   "Sonarr": {
     "links": {
@@ -163,7 +163,7 @@
       "http no-literal": 1,
       "state dynamic-key": 16
     },
-    "factsBytes": 7354898
+    "factsBytes": 7488170
   },
   "Squidex": {
     "links": {
@@ -174,7 +174,7 @@
       "http dynamic-key": 282,
       "http no-literal": 2
     },
-    "factsBytes": 6929184
+    "factsBytes": 6930208
   },
   "Practical.CleanArchitecture": {
     "links": {
@@ -193,7 +193,7 @@
       "http no-literal": 53,
       "state base-unknown": 83
     },
-    "factsBytes": 4901576
+    "factsBytes": 4924768
   },
   "novu": {
     "links": {
@@ -212,7 +212,7 @@
       "state base-unknown": 35,
       "state dynamic-key": 393
     },
-    "factsBytes": 15536024
+    "factsBytes": 15641212
   },
   "SigNoz": {
     "links": {
@@ -225,7 +225,7 @@
       "state base-unknown": 34,
       "state dynamic-key": 264
     },
-    "factsBytes": 9856556
+    "factsBytes": 10076241
   },
   "dspace-angular": {
     "links": {
@@ -236,7 +236,7 @@
       "http no-literal": 25,
       "state base-unknown": 78
     },
-    "factsBytes": 6145671
+    "factsBytes": 6162786
   },
   "angular-spotify": {
     "links": {
@@ -246,7 +246,7 @@
       "http dynamic-key": 26,
       "state base-unknown": 3
     },
-    "factsBytes": 414967
+    "factsBytes": 415270
   },
   "bitwarden-server": {
     "links": {},
@@ -254,7 +254,7 @@
       "http base-unknown": 72,
       "http dynamic-key": 6
     },
-    "factsBytes": 17562082
+    "factsBytes": 17562194
   },
   "ErsatzTV": {
     "links": {
