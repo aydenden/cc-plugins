@@ -36,6 +36,8 @@
  *     `GetTodos`); anything but a name drops the row
  *   - `each` a point for every element of an array key (or of the one a function returns); an object
  *     element is keyed by the fields named, in order
+ *   - `options` where the key is not written, the first argument may be options made elsewhere: a call, an
+ *     object they are spread into, or a name if the callee comes from a package this regex takes
  *   - `prefix` a state write reaches every key under its own: `true`, the name of an option that
  *     turns it off when `true` (`exact`), or `partial` — an `each` element naming fewer fields
  *   - `nest` regex on the names of the calls around this one whose first argument is a key it
@@ -99,6 +101,8 @@ export const CONTROLLER_BASE = /^(Controller|ControllerBase|ApiController|ODataC
 const TRPC_ROUTER = '^([\\w$]+\\.)?(router|createTRPCRouter)$';
 const GQL_ROOT = '^(Query|Mutation|Subscription)$';
 const QUERY = { langs: JS, kind: 'state', scope: 'query' };
+/** What another library calls `useQuery` takes a document by its name. */
+const OPTIONS = { key: 'queryKey', segments: true, options: '^(@tanstack/|react-query$)' };
 const ACTION = { langs: JS, kind: 'state', scope: 'action' };
 const STORE = { langs: JS, kind: 'state', scope: 'store' };
 const DOCUMENT = { langs: JS, kind: 'state', scope: 'document', conf: 'inferred' };
@@ -205,10 +209,10 @@ export const ROWS = [
   { rule: 'js-raw-sql', ...ESCAPE, langs: JS, match: { site: 'call', callee: '\\.\\$(queryRaw|executeRaw)(Unsafe)?$|^(?!String\\.)[\\w$.]*\\.raw$|(^|\\.)sequelize\\.query$|^sql(\\.raw|\\.unsafe)?$|(^|\\.)([dD]ataSource|[mM]anager|queryRunner)\\.query$' } },
 
   // --- FE state: TanStack Query keys, read by hooks and filled or invalidated through the client ---
-  { rule: 'tanstack-read', ...QUERY, role: 'read', match: { site: 'call', callee: '^(useQuery|useSuspenseQuery|useInfiniteQuery|useSuspenseInfiniteQuery|queryOptions|infiniteQueryOptions)$' }, take: { key: 'queryKey', segments: true } },
+  { rule: 'tanstack-read', ...QUERY, role: 'read', match: { site: 'call', callee: '^(useQuery|useSuspenseQuery|useInfiniteQuery|useSuspenseInfiniteQuery|queryOptions|infiniteQueryOptions)$' }, take: OPTIONS },
   { rule: 'tanstack-get', ...QUERY, role: 'read', match: { site: 'call', callee: '\\.(getQueryData|getQueryState)$' }, take: { key: 0, segments: true } },
   { rule: 'tanstack-set', ...QUERY, role: 'write', match: { site: 'call', callee: '\\.setQueryData$' }, take: { key: 0, segments: true } },
-  { rule: 'tanstack-fetch', ...QUERY, role: 'write', match: { site: 'call', callee: '\\.(fetchQuery|prefetchQuery|ensureQueryData|fetchInfiniteQuery|prefetchInfiniteQuery)$' }, take: { key: 'queryKey', segments: true } },
+  { rule: 'tanstack-fetch', ...QUERY, role: 'write', match: { site: 'call', callee: '\\.(fetchQuery|prefetchQuery|ensureQueryData|fetchInfiniteQuery|prefetchInfiniteQuery)$' }, take: { ...OPTIONS, options: '' } },
   { rule: 'tanstack-filter', ...QUERY, role: 'write', match: { site: 'call', callee: '\\.(invalidateQueries|refetchQueries|resetQueries|removeQueries|setQueriesData)$' }, take: { key: ['queryKey', 0], segments: true, optional: true, prefix: 'exact' } },
 
   // --- FE state: RTK Query cache tags, `type` then `id` ---

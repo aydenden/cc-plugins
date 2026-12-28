@@ -12,9 +12,14 @@
  *   entry: `loadTodos` for `Load Todos`. The case is not compared, for NgRx changed it in version 15
  * - `members` actions of their own under each action, `type/member`
  * - `gives` the function it makes, by the `call` of another row
+ * - `is` what it makes when that is no action: `argument` its first argument as it is, `queryKeys` the keys of a
+ *   query key factory, which values.mjs puts together
  */
 
-export const VALUE_FIELDS = ['call', 'type', 'under', 'each', 'members', 'gives'];
+export const VALUE_FIELDS = ['call', 'type', 'under', 'each', 'members', 'gives', 'is'];
+
+/** Where an object of options, given whole to a hook or a client, says its key. */
+export const OPTIONS_KEY = 'queryKey';
 
 const THUNK = ['pending', 'fulfilled', 'rejected'];
 
@@ -30,4 +35,9 @@ export const VALUE_ROWS = [
   // --- NgRx ---
   { call: 'createActionGroup', type: '[$source] $member', each: 'events' },
   { call: 'eventGroup', type: '[$source] $member' },
+
+  // --- TanStack Query ---
+  { call: 'queryOptions', is: 'argument' },
+  { call: 'infiniteQueryOptions', is: 'argument' },
+  { call: 'createQueryKeys', is: 'queryKeys' },
 ];

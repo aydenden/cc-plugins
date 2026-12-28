@@ -41,6 +41,11 @@ test('a member and an element of what a call returns', needsInstall, async () =>
   assert.deepEqual(await valueOf('keys.all.key'), ref('keys.all.key'));
 });
 
+test('of an array a function passed along gives, an object is a cell not known', needsInstall, async () => {
+  assert.deepEqual(await valueOf("createQueryKeys('todos', { list: (f) => ({ queryKey: [{ f }] }), rows: [{ a: 1 }] })"),
+    { call: 'createQueryKeys', args: [text('todos'), { obj: { list: { fn: [{ obj: { queryKey: { list: [null] } } }] }, rows: null } }] });
+});
+
 test('names taken apart from a value lead to their part of it', needsInstall, async () => {
   const made = { call: 'make', args: [text('a')] };
   assert.deepEqual(await valuesOf("export const [a, , b] = make('a');"), { a: { of: made, at: 0 }, b: { of: made, at: 2 } });

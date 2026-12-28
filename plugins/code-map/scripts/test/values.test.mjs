@@ -139,11 +139,41 @@ test('an action sent by a function around it is told apart', () => {
   assert.deepEqual(key(call('same')), { keys: [['[Todo] Load']] });
 });
 
+test('the key of options is that of the object they are, given whole, passed through or spread', () => {
+  const key = reader({
+    one: { fn: [call('queryOptions', { obj: { queryKey: list(text('todo'), param(0)), staleTime: null } })] },
+    plain: { obj: { queryKey: list(text('plain')) } }, over: { obj: { queryKey: list(text('over')) } }, none: { obj: { retry: text('1') } },
+  });
+  assert.deepEqual(key(call('one', text('a'))), { keys: [['todo', 'a']] });
+  assert.deepEqual(key(ref('plain')), { keys: [['plain']] });
+  assert.deepEqual(key({ obj: {}, with: [ref('plain'), ref('over'), ref('nowhere')] }), { keys: [['over']] }, 'the last one written wins');
+  assert.deepEqual(key(ref('none')), UNKNOWN);
+});
+
+test('the keys of a query key factory are the group, the entry, then what the entry gives', () => {
+  const key = reader({ todos: call('createQueryKeys', text('todos'), { obj: {
+    all: null, fixed: list(text('x')), detail: { fn: [list(param(0))] },
+    list: { fn: [{ obj: { queryKey: list(param(0)), contextQueries: { obj: { search: { fn: [{ obj: { queryKey: list(param(0)) } }] } } } } }] },
+  } }), bare: call('createQueryKeys', text('bare')) });
+  const at = (of, ...names) => names.reduce((e, name) => ({ of: e, at: name }), of);
+  assert.deepEqual(key(ref('todos._def')), { keys: [['todos']] });
+  assert.deepEqual(key(ref('bare._def')), { keys: [['bare']] });
+  assert.deepEqual(key(ref('todos.all.queryKey')), { keys: [['todos', 'all']] });
+  assert.deepEqual(key(ref('todos.fixed.queryKey')), { keys: [['todos', 'fixed', 'x']] });
+  assert.deepEqual(key(ref('todos.detail._def')), { keys: [['todos', 'detail']] });
+  assert.deepEqual(key(at(call('todos.detail', ref('id')), 'queryKey')), { keys: [['todos', 'detail', null]] });
+  assert.deepEqual(key(call('todos.detail', text('7'))), { keys: [['todos', 'detail', '7']] }, 'given whole, as options');
+  assert.deepEqual(key(at(call('todos.list', text('f')), '_ctx', 'search', '_def')), { keys: [['todos', 'list', 'f', 'search']] });
+  const searched = { of: at(call('todos.list', text('f')), '_ctx'), at: 'search' };
+  assert.deepEqual(key(at(searched, 'queryKey')), UNKNOWN, 'a function not called has no key');
+  assert.deepEqual(key(ref('todos.gone.queryKey')), UNKNOWN);
+});
+
 test('a row of what a library makes stays a row', () => {
   assert.ok(VALUE_FIELDS.length <= 7, 'more fields than this make a program of the rows');
   for (const row of VALUE_ROWS) {
     assert.deepEqual(Object.keys(row).filter((k) => !VALUE_FIELDS.includes(k)), [], row.call);
-    assert.ok(Boolean(row.type) !== Boolean(row.gives), `${row.call} says what it makes, one way`);
+    assert.equal(['type', 'gives', 'is'].filter((k) => row[k]).length, 1, `${row.call} says what it makes, one way`);
   }
   assert.equal(new Set(VALUE_ROWS.map((r) => r.call)).size, VALUE_ROWS.length);
 });

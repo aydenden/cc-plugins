@@ -24,7 +24,7 @@ const SEEN_THROUGH = new Set(['parenthesized_expression', 'as_expression', 'sati
 const IN_BODY = [...FUNCTIONS, 'class_body', 'return_statement', 'variable_declarator', 'for_in_statement'];
 const PATTERNS = new Set(['object_pattern', 'array_pattern']);
 
-const LONGEST_TEXT = 120; // longer strings are data, and would swell the cached facts
+const LONGEST_TEXT = 80; // longer strings are data, and would swell the cached facts
 const LARGEST_VALUE = 6144; // as JSON; a table of this many entries is data as well, but for those giving an array
 const LARGEST_FUNCTION = 512; // as JSON; one that makes a key says little more than the key
 const MOST_ANSWERS = 4; // a function returning more than this leads to no key in particular
@@ -294,20 +294,21 @@ const starts = (e) => Boolean(e && !('param' in e || 'of' in e));
 
 /**
  * An expression without the parts no key can come from; null when nothing is left.
- * @param {{given?: boolean, names?: boolean, asked?: boolean}} [at] asked: a call is kept though nothing it
+ * @param {{given?: boolean, names?: boolean, asked?: boolean, answer?: boolean}} [at] answer: what a function a
+ *   call is given returns, where an array may be the end of a key a library starts; asked: a call is kept though nothing it
  *   is given is known; given: inside what a call is given; names: beside
  *   something to be named by, where a library may make a key of a member's name alone
  */
-function keyed(e, { given = false, names = false, asked = false } = {}) {
+function keyed(e, { given = false, names = false, asked = false, answer = false } = {}) {
   if (!e) return null;
-  const go = (x) => keyed(x, { given, asked });
+  const go = (x) => keyed(x, { given, asked, answer });
   if ('text' in e) return e.text.includes('\n') ? null : e;
   if ('ref' in e || 'param' in e || 'env' in e) return e;
   if (e.any) return anyOf(e.any.map(go));
   if (e.fn) {
     if (given && !givesList(e)) return null;
     const fn = e.fn.map((x) => {
-      const kept = keyed(x);
+      const kept = keyed(x, { answer: given });
       if (!kept?.obj) return kept?.of || kept?.new ? null : kept;
       const obj = Object.entries(kept.obj).filter(([, v]) => starts(v));
       const spread = kept.with?.filter(starts);
@@ -321,11 +322,12 @@ function keyed(e, { given = false, names = false, asked = false } = {}) {
   if (e.tmpl) return e.tmpl.some((p) => typeof p === 'string' && p.includes('\n')) ? null : { tmpl: e.tmpl.map((p) => (typeof p === 'string' ? p : go(p))) };
   if (e.list) {
     const list = e.list.map((x) => { if (!x?.spread) return go(x); const spread = go(x.spread); return spread && { spread }; });
+    if (answer) return { list: list.map((x) => (x?.obj || x?.list ? null : x)) };
     // a key whose first cell is not known is none, and a list of objects or of rows is data
     return list[0] && !list[0].obj && !list[0].list ? { list } : null;
   }
   if (e.obj) {
-    const obj = Object.entries(e.obj).map(([k, v]) => [k, keyed(v, { given, names: given && Object.values(e.obj).some(isName) })]).filter(([, v]) => v || names);
+    const obj = Object.entries(e.obj).map(([k, v]) => [k, keyed(v, { given, answer, names: given && Object.values(e.obj).some(isName) })]).filter(([, v]) => v || names);
     const spread = (e.with ?? []).map(go).filter(Boolean);
     return obj.length || spread.length ? { obj: Object.fromEntries(obj), ...(spread.length && { with: spread }) } : null;
   }
@@ -361,6 +363,14 @@ export function keptAction(e) {
   while (args.length && !args.at(-1)) args.pop();
   return keptKey({ call: e.call, ...(args.length && { args }) });
 }
+
+/**
+ * What is worth keeping of options a hook is given: the options they are made of elsewhere. Those written
+ * in place say no key, or there would be nothing to follow.
+ * @param {Expr|null} e
+ * @returns {Expr|null}
+ */
+export const keptOptions = (e) => (e?.obj ? e.with && keyed(e.with.length > 1 ? { obj: {}, with: e.with } : e.with[0], { asked: true }) : keptKey(e)) ?? null;
 
 const isCall = (e) => 'call' in e || Boolean(e.of && isCall(e.of));
 

@@ -630,6 +630,24 @@ test('Redux and NgRx action types: the cases, reducers and effects handling one 
   ]);
 });
 
+test('options made elsewhere are followed for their key: given whole, spread, or by a name where the hook takes no document so', needsInstall, async () => {
+  assert.deepEqual(brief(await pointsOf('web/todos.ts', [
+    "import { useQuery } from '@tanstack/react-query';",
+    'useQuery(todoOptions(id));',
+    'useQuery({ ...todoOptions(id), retry: 1 });',
+    'useQuery({ ...todoOptions(id), ...more });',
+    'useQuery(shared);',
+    'client.prefetchQuery(shared);',
+    'useQuery({ retry: 1 });',
+  ])), [
+    'state read query key={"call":"todoOptions","args":[{"ref":"id"}]} @2',
+    'state read query key={"call":"todoOptions","args":[{"ref":"id"}]} @3',
+    'state read query key={"obj":{},"with":[{"call":"todoOptions","args":[{"ref":"id"}]},{"ref":"more"}]} @4',
+    'state read query key={"ref":"shared"} @5',
+    'state write query key={"ref":"shared"} @6',
+  ]);
+});
+
 test('store paths: a slice or feature owns every path under its name, a selector reads the path its function returns', needsInstall, async () => {
   assert.deepEqual(brief(await pointsOf('web/store.ts', [
     "export const todosSlice = createSlice({ name: 'todos', initialState, reducers: {} });",

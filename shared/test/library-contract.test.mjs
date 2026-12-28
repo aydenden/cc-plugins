@@ -117,6 +117,15 @@ test('query-key-factory: a key is the group, the entry, then what the entry give
   });
   assert.deepEqual([todos._def, todos.all.queryKey, todos.fixed.queryKey, todos.detail._def], [['todos'], ['todos', 'all'], ['todos', 'fixed', 'x'], ['todos', 'detail']]);
   assert.deepEqual([todos.list('f').queryKey, todos.list('f')._ctx.search('s').queryKey], [['todos', 'list', 'f'], ['todos', 'list', 'f', 'search', 's']]);
+  const param = { param: 0 };
+  const call = { call: 'createQueryKeys', args: [text('todos'), { obj: {
+    all: null, fixed: { list: [text('x')] }, detail: { fn: [{ list: [param] }] },
+    list: { fn: [{ obj: { queryKey: { list: [param] }, contextQueries: { obj: { search: { fn: [{ obj: { queryKey: { list: [param] } } }] } } } } }] },
+  } }] };
+  const { keyOf } = keyReader(new Map([['a.ts', { todos: call }]]), (file, name) => (name.split('.')[0] === 'todos' ? { file, name } : { outside: true, name }));
+  const read = (e) => keyOf('a.ts', e).keys?.[0];
+  assert.deepEqual([read({ ref: 'todos._def' }), read({ ref: 'todos.all.queryKey' }), read({ ref: 'todos.fixed.queryKey' }), read({ ref: 'todos.detail._def' })], [todos._def, todos.all.queryKey, todos.fixed.queryKey, todos.detail._def].map((k) => [...k]));
+  assert.deepEqual(read({ of: { call: 'todos.list', args: [text('f')] }, at: 'queryKey' }), [...todos.list('f').queryKey]);
   expects('query-key-factory', `query/${todos.detail(':param').queryKey.join('/')}`);
 });
 

@@ -11,7 +11,6 @@
 
 export const TICKETS = {
   K7: 'K7 NgRx 클래스 액션, isAnyOf, 액션이 아닌 dispatch 빼기',
-  K8: 'K8 queryOptions 와 createQueryKeys',
   K9: 'K9 SWR mutate 와 NgRx Signals 이벤트',
   K10: 'K10 감싼 HTTP 호출',
   F1: 'F1 HTTP 오탐, cy.get 과 params.get',
@@ -21,19 +20,6 @@ export const TICKETS = {
 
 /** @type {Record<string, {missing?: string[], extra?: string[], vanished?: string[], why: string, ticket: string|null}>} */
 export const FORM_GAPS = {
-  'tanstack-options': {
-    missing: ['write.ts:3 -> def.ts:2 state query/todo/:param fact', 'write.ts:3 -> read.tsx:3 state query/todo/:param fact'],
-    extra: ['write.ts:3 state dynamic-key'],
-    vanished: ['def.ts:2 state', 'read.tsx:3 state'],
-    why: 'the value queryOptions returns is unknown: a hook given it whole has no key and is dropped, and its queryKey is a name',
-    ticket: TICKETS.K8,
-  },
-  'query-key-factory': {
-    missing: ['write.ts:3 -> read.tsx:3 state query/todos/detail/:param fact'],
-    extra: ['read.tsx:3 state dynamic-key', 'write.ts:3 state dynamic-key'],
-    why: 'the keys createQueryKeys makes are unknown',
-    ticket: TICKETS.K8,
-  },
   'rtk-any-of': {
     missing: ['write.ts:2 -> read.ts:3 state action/todos/loaded fact', 'write.ts:3 -> read.ts:3 state action/todos/failed fact'],
     vanished: ['read.ts:3 state', 'write.ts:2 state', 'write.ts:3 state'],

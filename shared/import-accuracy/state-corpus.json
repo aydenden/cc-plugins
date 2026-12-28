@@ -1,12 +1,12 @@
 {
   "repos": {
     "bulletproof-react": {"url": "https://github.com/alan2207/bulletproof-react.git", "commit": "9506629ed003a561c6627735480cce4994244bb4",
-      "expect": {"pairs": 48, "recall": 0, "silent": 19, "links": 0, "wrong": 0, "unjudged": 0}},
+      "expect": {"pairs": 48, "recall": 100, "silent": 0, "links": 477, "wrong": 315, "unjudged": 0}},
     "tensorboard": {"url": "https://github.com/tensorflow/tensorboard.git", "commit": "1b1504b52cd3f6cabee391a2fc6e3330d72d7ec7",
       "expect": {"pairs": 201, "recall": 100, "silent": 0, "links": 203, "wrong": 0, "unjudged": 0}},
     "social-app": {"url": "https://github.com/bluesky-social/social-app.git", "commit": "946700f30a6fcb239e477a9f5eaf3aeffff344b5",
-      "expect": {"pairs": 278, "recall": 96.04, "silent": 11, "links": 488, "wrong": 0, "unjudged": 147}},
+      "expect": {"pairs": 278, "recall": 97.12, "silent": 8, "links": 496, "wrong": 0, "unjudged": 151}},
     "actual": {"url": "https://github.com/actualbudget/actual.git", "commit": "b0ce4120ab3ffdd8c50d4d4de9d15eea4e2ddbe9",
-      "expect": {"pairs": 117, "recall": 17.95, "silent": 82, "links": 104, "wrong": 0, "unjudged": 71}}
+      "expect": {"pairs": 117, "recall": 100, "silent": 0, "links": 233, "wrong": 0, "unjudged": 71}}
   }
 }

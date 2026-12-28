@@ -77,6 +77,27 @@ export const FORMS = {
     },
     links: ['write.ts:3 -> def.ts:2 state query/todo/:param fact', ...Q('todo/:param')],
   },
+  'tanstack-options-spread': {
+    lib: 'TanStack Query', form: 'options spread into those of the hook, kept in a constant of the function, given whole to the client',
+    files: {
+      'def.ts': ["import { queryOptions } from '@tanstack/react-query';", 'export const todoQueries = {', "  all: () => ['todo'],", "  list: (page) => queryOptions({ queryKey: [...todoQueries.all(), 'list', page], queryFn }), // @state", '};'],
+      'read.tsx': [TANSTACK, "import { todoQueries } from './def';", 'export const useTodos = (page, config) => useQuery({ ...todoQueries.list(page), ...config }); // @state'],
+      'write.ts': ["import { todoQueries } from './def';", 'export const load = (client) => async (page) => { const query = todoQueries.list(page);', '  return client.getQueryData(query.queryKey) // @state', '    ?? client.fetchQuery(query); // @state', '};', 'export const drop = (client) => client.invalidateQueries(todoQueries.list(1)); // @state'],
+    },
+    links: [
+      ...['def.ts:4', 'read.tsx:3', 'write.ts:3'].flatMap((to) => [`write.ts:4 -> ${to} state query/todo/list/:param fact`, `write.ts:6 -> ${to} state query/todo/list/:param fact`]),
+    ].sort(),
+  },
+  'tanstack-options-unknown': {
+    lib: 'TanStack Query', form: 'options handed in, and an Apollo document passed by its name',
+    files: {
+      'read.tsx': [TANSTACK, 'export const useAny = (options) => useQuery(options); // @state', 'export const useMore = (options) => useQuery({ ...options, retry: 1 }); // @state'],
+      'apollo.tsx': ["import { useQuery } from '@apollo/client';", 'export const useTodos = () => useQuery(GET_TODOS); // @state'],
+      'write.ts': ['export const save = (cache) => cache.writeQuery({ query: GET_TODOS, data }); // @state'],
+    },
+    links: ['write.ts:1 -> apollo.tsx:2 state document/GET_TODOS inferred'],
+    unresolved: ['read.tsx:2 state dynamic-key', 'read.tsx:3 state dynamic-key'],
+  },
   'query-key-factory': {
     lib: '@lukemorales/query-key-factory', form: 'createQueryKeys',
     files: {

@@ -1,12 +1,12 @@
 {
   "bulletproof-react": {
     "links": {
-      "state fact": 3
+      "state fact": 264,
+      "state inferred": 225
     },
     "unresolved": {
       "http base-unknown": 102,
-      "http dynamic-key": 4,
-      "state dynamic-key": 23
+      "http dynamic-key": 4
     },
     "factsBytes": 339703
   },
@@ -15,15 +15,15 @@
       "event fact": 104,
       "http fact": 1,
       "http inferred": 4,
-      "state fact": 138,
-      "state inferred": 11
+      "state fact": 397,
+      "state inferred": 40
     },
     "unresolved": {
       "http base-unknown": 63,
       "http dynamic-key": 27,
       "http env-missing": 1,
       "http no-literal": 9,
-      "state dynamic-key": 70
+      "state dynamic-key": 33
     },
     "factsBytes": 2757322
   },
@@ -31,7 +31,7 @@
     "links": {
       "event fact": 28,
       "http fact ?": 2,
-      "state fact": 987,
+      "state fact": 1000,
       "state inferred": 9
     },
     "unresolved": {
@@ -129,30 +129,31 @@
     "unresolved": {
       "http dynamic-key": 85,
       "http no-literal": 592,
-      "state base-unknown": 3092
+      "state dynamic-key": 3092
     },
     "factsBytes": 11663962
   },
   "super-productivity": {
     "links": {
       "event fact": 60,
-      "state fact": 1507
+      "state fact": 3780,
+      "state inferred": 130
     },
     "unresolved": {
       "http dynamic-key": 44,
       "http no-literal": 10,
-      "state base-unknown": 588
+      "state dynamic-key": 186
     },
     "factsBytes": 7268718
   },
   "spartacus": {
     "links": {
-      "state fact": 7
+      "state fact": 11
     },
     "unresolved": {
       "http dynamic-key": 2,
       "http no-literal": 77,
-      "state base-unknown": 306
+      "state dynamic-key": 35
     },
     "factsBytes": 12110828
   },
@@ -192,9 +193,9 @@
     "unresolved": {
       "event dynamic-key": 7,
       "http base-unknown": 89,
-      "http dynamic-key": 169,
+      "http dynamic-key": 171,
       "http no-literal": 48,
-      "state base-unknown": 82
+      "state dynamic-key": 82
     },
     "factsBytes": 4921504
   },
@@ -205,30 +206,28 @@
       "http fact ?": 2,
       "http inferred": 3,
       "http inferred ?": 14,
-      "state fact": 549
+      "state fact": 891
     },
     "unresolved": {
       "http base-unknown": 1,
       "http dynamic-key": 161,
       "http env-missing": 50,
       "http no-literal": 47,
-      "state base-unknown": 35,
-      "state dynamic-key": 14
+      "state dynamic-key": 80
     },
     "factsBytes": 15641203
   },
   "SigNoz": {
     "links": {
       "http inferred": 1,
-      "state fact": 234,
-      "state inferred": 23
+      "state fact": 264,
+      "state inferred": 474
     },
     "unresolved": {
       "http base-unknown": 1090,
       "http dynamic-key": 3,
       "http env-missing": 3,
-      "state base-unknown": 34,
-      "state dynamic-key": 26
+      "state dynamic-key": 60
     },
     "factsBytes": 10076241
   },
@@ -240,7 +239,7 @@
       "http base-unknown": 1,
       "http dynamic-key": 93,
       "http no-literal": 21,
-      "state base-unknown": 86
+      "state dynamic-key": 9
     },
     "factsBytes": 6163544
   },
@@ -269,7 +268,7 @@
     "unresolved": {
       "event dynamic-key": 5,
       "http dynamic-key": 1,
-      "state base-unknown": 1
+      "state dynamic-key": 1
     },
     "factsBytes": 6409212
   }

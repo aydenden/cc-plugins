@@ -7,7 +7,7 @@
  * turn the sites they match into points. Framework knowledge lives in the rows only.
  */
 
-import { exprOf, keptAction, keptKey, leads, scopeAt } from './exprs.mjs';
+import { exprOf, keptAction, keptKey, keptOptions, leads, scopeAt } from './exprs.mjs';
 import { ROWS } from './point-packs.mjs';
 import { routeTokens } from './route-tokens.mjs';
 
@@ -288,6 +288,7 @@ function callSite(c, T, consts, gate, around) {
     get as() { return (as ??= [boundName(c)])[0]; },
     get cls() { return (cls ??= [enclosing(c, T)])[0]; },
     outer: (want) => outerCalls(c, T, consts, around, want),
+    get source() { return around.sourceOf((who.recv || who.name).split('.')[0]); },
   };
 }
 
@@ -316,12 +317,16 @@ function outerCalls(c, T, consts, around, want) {
 /**
  * What the sites of one file share about the calls around them: each call read once, and every
  * callee the file names — known only once its calls were read as sites.
+ * @param {import('web-tree-sitter').Node} root
  * @param {boolean} readsCalls whether the file's calls are read as sites at all
  */
-function aroundOf(readsCalls) {
+function aroundOf(readsCalls, root) {
   const callees = new Set();
   const asked = new Map();
+  let sources;
   return {
+    /** The module a JS name is imported from; '' for any other name. */
+    sourceOf: (name) => (sources ??= sourcesOf(root)).get(name) ?? '',
     calls: new Map(),
     // per call node id, what it calls (callOf), read for every call before any site
     called: new Map(),
@@ -336,6 +341,14 @@ function aroundOf(readsCalls) {
       return asked.get(pattern);
     },
   };
+}
+
+/** Each word of a JS file's import clauses, by the module it is imported from. */
+function sourcesOf(root) {
+  return new Map(root.namedChildren.filter((n) => n.type === 'import_statement').flatMap((n) => {
+    const from = n.childForFieldName('source')?.text.slice(1, -1) ?? '';
+    return [...(n.namedChildren.find((c) => c.type === 'import_clause')?.text.matchAll(/[\w$]+/g) ?? [])].map(([word]) => [word, from]);
+  }));
 }
 
 /** A call as the calls inside its arguments see it; its own arguments are read on demand. */
@@ -626,7 +639,7 @@ export function pointTypes(grammar) {
 function sitesOf(root, plan, { nodes, types }) {
   const { T, kinds, readers, byType, keys, callTypes } = plan;
   const consts = constsOf(nodes.filter((_, i) => types[i] === 'variable_declarator'), T);
-  const around = aroundOf(kinds.has('call'));
+  const around = aroundOf(kinds.has('call'), root);
   // every call first: which callees the file names decides which rows can take any site
   for (let at = 0; at < nodes.length; at++) {
     if (!callTypes.has(types[at])) continue;
@@ -795,6 +808,15 @@ function segmentParts(a) {
   });
 }
 
+const GRAPHQL_TAG = /(^|\.)(gql|graphql)$/;
+
+/** The options made elsewhere that a call is given in place of a key, as an expression; undefined where it is given none. */
+function optionsOf(s, from) {
+  const [a] = s.args;
+  if (!a?.node || GRAPHQL_TAG.test(a.call ?? '') || (nameIn(a) ? !re(from).test(s.source) : !a.call && !(a.obj && a.node.namedChildren.some((c) => c.type === 'spread_element')))) return undefined;
+  return keptOptions(exprOf(a.node, scopeAt(a.node)));
+}
+
 /** A URL up to its query string, which is no part of its path. */
 function pathOnly(e) {
   const at = e?.tmpl?.findIndex((x) => typeof x === 'string' && /[?#]/.test(x)) ?? -1;
@@ -895,9 +917,10 @@ function pointOf(row, s, path) {
     if (!key) parts = [{ ref: 'expr', name: nameIn(a) ?? a.call }];
   } else if (t.key !== undefined && t.segments) {
     const a = argOf(from, t.key);
-    if (!a && !t.optional) return null;
-    parts = a ? segmentParts(a) : [];
-    key = a?.node && row.langs.includes('js') ? followed(a, parts) : null;
+    const options = a || t.options === undefined ? undefined : optionsOf(s, t.options);
+    if (!a && options === undefined && !t.optional) return null;
+    parts = a || options === null ? segmentParts(a) : [];
+    key = a?.node && row.langs.includes('js') ? followed(a, parts) : options ?? null;
     if (key) parts = [];
   } else if (t.key !== undefined) {
     const a = first(t.written ? writtenArg(from, t.key) : argOf(from, t.key));
