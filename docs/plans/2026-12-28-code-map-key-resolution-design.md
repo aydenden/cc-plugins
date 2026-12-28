@@ -1,6 +1,6 @@
 # code-map — 다른 파일에 정의된 키 풀기
 
-- 상태: **설계안, 구현 전**
+- 상태: **구현 완료.** 지금 동작은 [`integration-links.md`](../../plugins/code-map/skills/code-map/references/integration-links.md), 실제 저장소에서 판정한 기록은 [`표본 판정`](../research/2026-12-28-code-map-link-samples.md) 에 있다
 - 작성일: 2026-12-28
 - 대상 플러그인: `plugins/code-map` 0.15.1
 - 선행 설계: [`2026-12-26-code-map-di-design.md`](2026-12-26-code-map-di-design.md)

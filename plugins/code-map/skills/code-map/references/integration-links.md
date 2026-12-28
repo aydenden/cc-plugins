@@ -40,24 +40,35 @@ import 가 잇지 않는 파일 사이의 연결 — 프론트 호출과 그 요
 
 애너테이션과 메서드의 이름은 `scripts/lib/di-packs.mjs` 가 정한다.
 
-## 그림과 명령
+## 키와 URL 을 푸는 규칙
 
-- 상태 키(`state`)는 한 앱 안에서만 잇는다. 가장 가까운 `package.json` 이 같거나, 두 패키지에 import 로 함께 닿는 패키지가 있으면 한 앱으로 본다. 다른 앱만 읽는 키는 읽는 곳이 없는 키와 같아 `unresolved` 에 남지 않는다.
+- 다른 파일에 적힌 키는 선언까지 따라가 푼다. 상수, 객체의 속성, 키 함수, 템플릿 문자열, 클래스 필드, `environment` 의 값, `queryOptions`·`createQueryKeys`·`createActionGroup`·`slice.actions` 가 만드는 값이 그렇다. import 이름을 바꾸거나 `import * as` 로 불러도, 다시 내보내는 파일을 거쳐도 같다. store·slice·thunk 의 이름, RTK Query 태그, 이벤트 이름, HTTP 메서드를 상수로 적은 것도 푼다. 만든 뒤 바뀌는 값은 풀지 않는다.
+- 값을 모르는 칸은 `:param` 이다. 첫 칸을 모르면 `dynamic-key` 로 남는다.
+- 상태 키(`state`)는 한 앱 안에서만 잇는다. 가장 가까운 `package.json` 이 같거나, 두 패키지에 import 로 함께 닿는 패키지가 있으면 한 앱으로 본다. `package.json` 하나를 나눠 쓰는 Nx·Angular 작업 공간에서는 `project.json` 과 `angular.json` 에 application 으로 적힌 폴더가 앱의 경계다. 다른 앱만 읽는 키는 읽는 곳이 없는 키와 같아 `unresolved` 에 남지 않는다.
+- 테스트 파일(`*.test.*`, `*.spec.*`)의 상태는 그 파일 안에만 있다. 서로 다른 테스트 파일끼리는 잇지 않고, 테스트가 키 없이 부른 `refetchQueries()` 도 앱의 쿼리에 잇지 않는다. 테스트가 키를 적어 부른 것은 제품 코드에 잇는다.
+- TanStack Query 의 배열 키는 칸 단위로 견준다. `['/api/users']` 는 `['/api/users/roles']` 의 앞부분이 아니다. 객체로 적은 칸과 이름이 `id` 이거나 `Id` 로 끝나는 값의 칸은 잇지 않는다. 이름으로 알 수 없는 값의 칸은 무엇과도 맞으므로, `['todos', filter]` 는 둘 다에 이어진다.
+- `ComponentStore` 를 상속한 클래스의 `this.select` 는 자기 상태를 고르는 것이라 `state` 로 치지 않는다.
 - 액션은 만드는 함수(`createAction` 등), 클래스의 `type` 필드(`new Load()`), `{ type: 상수 }` 객체를 따라가 타입으로 잇는다. 보낸 것이 함수(thunk)로 풀리면 액션이 아니므로 `unresolved` 에 남기지 않는다. 받는 쪽 이름이 store 가 아닌 `x.dispatch(…)` 와 `@ngrx/*` 에서 오지 않은 `on(…)` 은 타입이 풀릴 때만 액션으로 친다.
 - SWR 의 `useSWR(키)` 는 HTTP 호출이면서 상태를 읽는 곳이다. `mutate(키)` 와는 쿼리 문자열까지 통째로 같을 때만 잇는다. 훅이 돌려준 `mutate(데이터)` 와 `mutate` 를 감싼 저장소의 함수는 읽지 않는다.
 - `x.get(글자)` 처럼 아무 객체에나 있는 이름은 `x` 가 HTTP 클라이언트로 풀리거나 글자가 URL 꼴일 때만 HTTP 호출로 친다. `Map`·`Headers` 처럼 값을 담는 객체의 `get` 은 뺀다. 그래서 `cy.get('.btn')`, `redis.get('import:…')` 는 `unresolved` 에도 남지 않는다.
-- `apiFetch('/api/…')` 처럼 저장소의 함수가 받은 경로를 `fetch`·`axios` 로 보내면 그 함수를 부르는 곳을 HTTP 호출로 친다. 감싼 함수를 다시 감싸도 따라가고, 앞에 붙는 base 와 메서드도 함께 푼다. 링크는 추정이다. 파일의 최상위에 선언한 함수만 읽는다. 클래스의 메서드와, URL 이 그 자리에 적혀 있지 않은데 이름에 `fetch`·`request`·`http`·`api` 도 없는 함수의 호출은 읽지 않는다.
+- `apiFetch('/api/…')` 처럼 저장소의 함수가 받은 경로를 `fetch`·`axios` 로 보내면 그 함수를 부르는 곳을 HTTP 호출로 친다. 감싼 함수를 다시 감싸도 따라가고, 앞에 붙는 base 와 메서드도 함께 푼다. 링크는 추정이다. `api.apiFetch(…)` 처럼 `import * as api` 로 불러도 된다. 파일의 최상위에 선언한 함수만 읽는다. 클래스의 메서드와, URL 이 그 자리에 적혀 있지 않은데 이름에 `fetch`·`request`·`http`·`api` 도 없는 함수의 호출은 읽지 않는다.
+- 경로의 글자 바로 뒤에 붙은 값은 쿼리 문자열일 수 있다. `/folders/count${query}` 는 `/folders/count` 라우트가 있으면 그쪽에 잇고, 없으면 칸 전체를 값으로 보아 `/folders/{id}` 에 잇는다.
+- 메서드가 실행할 때 정해지는 호출은 같은 경로의 어느 메서드와도 잇는다.
+- 밖에서 채우는 필드의 빈 초기값(`@Input() roleId = ''`)은 모르는 값으로 둔다. `private`·`readonly`·`#` 필드의 초기값과 비어 있지 않은 초기값은 그대로 읽는다.
 - ASP.NET 의 부모 컨트롤러에 적힌 액션은 상속한 클래스마다 라우트가 하나씩 된다. 추상 클래스 자신은 라우트를 열지 않는다. 그래서 여러 URL 의 링크가 부모의 같은 줄로 모일 수 있다. 상속한 클래스가 저장소에 없으면 `base-unknown` 이다.
 - ASP.NET 최소 API 의 그룹은 넘겨받는 메서드까지 따라간다. `group.MapUsers()` 와 `UserEndpoints.Map(group)` 이 부르는 메서드 안의 라우트에 그룹의 접두사가 붙는다. 이름이 같은 메서드는 `using` 과 프로젝트 참조로 좁히고, 그래도 여럿이면 링크 라벨 끝에 `?` 가 붙는다. 저장소 안에서 부르는 곳이 없으면 앱의 루트로 보고 추정으로 잇는다.
 - FastEndpoints 는 엔드포인트의 `Configure()` 에 적은 동사와 URL 을 읽는다. 앞에는 `UseFastEndpoints` 의 `RoutePrefix` 와 `Group<T>()` 의 접두사를 붙인다. `Version(…)` 을 쓴 엔드포인트는 버전이 붙는 자리가 설정에 달려 있어 `base-unknown` 이다. 클래스에 붙인 `[HttpGet]` 은 읽지 않는다.
 - ASP.NET 의 라우트와 테이블 이름에 쓴 문자열 상수(`[Route(Constants.Prefix)]`)는 다른 파일의 선언까지 따라가 푼다. 상수를 이어 붙인 상수도 된다.
 - 라우트 여럿이 한 호출을 받으면 앞에서부터 글자로 적힌 칸이 있는 쪽을 고른다. `/files/trash` 는 `/files/{id}` 에 잇지 않는다.
+
+## 그림과 명령
+
 - path 와 focus --file 은 import 간선과 통합 링크를 함께 건너간다. Mermaid 에서 import 는 `-->`, 확인된 링크는 `==>`, 추정 링크는 `-.->` 이고 라벨은 `종류 키`(동점이면 끝에 `?`)다. 따라갈 종류는 `--kinds` 로 고른다. map·hubs·cycles 는 의존 간선만 본다.
 - `extract --env VITE_API=/api,…` 는 URL·키를 만드는 환경 변수 값을 준다. `.env` 파일은 읽지 않는다. 준 값은 `graph.json` 에 남아 다음 실행이 그대로 쓰고, 값이 바뀌면 그래프를 다시 만든다.
 - `skeleton --from <파일> --out flow.model.mjs` 는 그 파일에서 `--depth` 홉 안에 건너는 링크마다 `SEND_…`·`RECEIVE_…` 이벤트를 model.json 그룹별 병렬 영역에 넣은 states 모델을 쓴다. `di` 링크는 따라가기만 하고 이벤트로 만들지 않는다. 규칙은 비워 둔다 — 쓰는 법은 `states-model.md` "통합 지점에서 시작하기".
 
 ## 잇지 않는 것
 
-무엇과도 맞아 버리는 것은 잇지 않는다: 경로가 매개변수뿐인 라우트(prefix 를 못 찾은 `/:id`, 루트 `/`)는 `no-literal` 로 unresolved 에 남고, 런타임이 모든 객체에 주는 이벤트(`close`·`error`·`data`·`exit` 등)는 이름이 같아도 잇지 않으며, 클라이언트를 모르는 `x.get('key')` 는 문자열에 `/` 가 있을 때만 HTTP 호출로 본다. EF 가 마이그레이션마다 쓰는 스냅샷 파일의 테이블 매핑은 읽지 않는다.
+무엇과도 맞아 버리는 것은 잇지 않는다: 경로가 매개변수뿐인 라우트(prefix 를 못 찾은 `/:id`, 루트 `/`)는 `no-literal` 로 unresolved 에 남고, 런타임이 모든 객체에 주는 이벤트(`close`·`error`·`data`·`exit` 등)는 이름이 같아도 잇지 않으며, 클라이언트를 모르는 `x.get('key')` 는 문자열에 `/` 가 있을 때만 HTTP 호출로 본다. EF 가 마이그레이션마다 쓰는 스냅샷 파일의 테이블 매핑은 읽지 않는다. 다른 서비스의 도메인이 적힌 URL(`https://api.example.dev/users`)은 경로가 같아도 저장소의 라우트에 잇지 않는다. `localhost`, 점이 없는 이름, IP, 예시용 도메인은 저장소의 서버일 수 있어 잇는다. 이름이 같아도 스키마가 다른 테이블은 잇지 않는다.
 
 지원하는 라이브러리·프레임워크 목록과 행 형식은 `scripts/lib/point-packs.mjs` 머리 주석이 정한다.

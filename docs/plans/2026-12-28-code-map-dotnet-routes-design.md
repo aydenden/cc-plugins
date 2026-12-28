@@ -1,6 +1,6 @@
 # code-map — ASP.NET 라우트와 테이블
 
-- 상태: **설계안, 구현 전**
+- 상태: **구현 완료.** 지금 동작은 [`integration-links.md`](../../plugins/code-map/skills/code-map/references/integration-links.md) 에 있다
 - 작성일: 2026-12-28
 - 대상 플러그인: `plugins/code-map` 0.15.1
 - 테스트: [`2026-12-28-code-map-link-test-plan.md`](2026-12-28-code-map-link-test-plan.md)

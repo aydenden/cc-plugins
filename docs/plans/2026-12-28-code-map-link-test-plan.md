@@ -1,6 +1,6 @@
 # code-map — 통합 링크 테스트의 큰 그림
 
-- 상태: **계획안, 구현 전.** [`키 풀기 설계`](2026-12-28-code-map-key-resolution-design.md) 의 0단계다
+- 상태: **구현 완료.** 돌리는 법은 `plugins/code-map/CLAUDE.md` 의 «통합 링크 테스트»에 있다. [`키 풀기 설계`](2026-12-28-code-map-key-resolution-design.md) 의 0단계다
 - 작성일: 2026-12-28
 - .NET 쪽 설계: [`ASP.NET 라우트와 테이블`](2026-12-28-code-map-dotnet-routes-design.md)
 - 대상: `plugins/code-map` 0.15.1
