@@ -30,8 +30,10 @@
  *   - `selector` the key is the path the function passed returns, past its parameter and without a
  *     method called at the end (`(s) => s.todos.items` → `todos/items`); anything but a function
  *     drops the row
- *   - `named` the key is what the name passed stands for (`A.load.fulfilled`), or the call passed makes
- *     (`dispatch(A.load())`), wherever it is declared; anything else drops the row
+ *   - `named` the key is what the name passed stands for (`A.load.fulfilled`), or the call, the class or the
+ *     object with a `type` passed makes (`dispatch(A.load())`), wherever it is declared; anything else drops the row
+ *   - `sure` what tells that the call is of the library: a regex on the callee, one on the module it is imported
+ *     from. A call neither takes is none of its kind unless its key turns out to be one
  *   - `ref` the key is the name of a document passed by name, its last name only (`ops.GetTodos` →
  *     `GetTodos`); anything but a name drops the row
  *   - `each` a point for every element of an array key (or of the one a function returns); an object
@@ -103,11 +105,17 @@ const GQL_ROOT = '^(Query|Mutation|Subscription)$';
 const QUERY = { langs: JS, kind: 'state', scope: 'query' };
 /** What another library calls `useQuery` takes a document by its name. */
 const OPTIONS = { key: 'queryKey', segments: true, options: '^(@tanstack/|react-query$)' };
-const ACTION = { langs: JS, kind: 'state', scope: 'action' };
+/** The first segment of an action's key. */
+export const ACTION_SCOPE = 'action';
+const ACTION = { langs: JS, kind: 'state', scope: ACTION_SCOPE };
 const STORE = { langs: JS, kind: 'state', scope: 'store' };
 const DOCUMENT = { langs: JS, kind: 'state', scope: 'document', conf: 'inferred' };
 const ACTION_CASE = '^on$|\\.addCase$';
+/** Many a function is called `on`; what is called on a builder is no such name. */
+const CASE_SURE = { callee: '\\.', from: '^@ngrx/' };
 const DISPATCH = '(^|\\.)dispatch$';
+/** Editors, navigators and event targets dispatch as well: a store is told by its name. */
+const DISPATCH_SURE = { callee: '^dispatch$|([sS]tore[\\w$)]*|[pP]rops|[aA][pP][iI]|[dD]ispatcher)\\.dispatch$' };
 const EF_SOURCE = `^(?!.*${EF_GENERATED})`;
 const ESCAPE = { kind: 'table', role: 'escape', take: {} };
 
@@ -222,11 +230,12 @@ export const ROWS = [
   // --- FE state: Redux and NgRx action types, handled and sent by the creator, whose type value-packs.mjs tells ---
   { rule: 'redux-thunk', ...ACTION, role: 'write', match: { site: 'call', callee: '^createAsyncThunk$' }, take: { key: 0, literal: true, prefix: true } },
   { rule: 'action-case-type', ...ACTION, role: 'read', apart: 'front', match: { site: 'call', callee: ACTION_CASE }, take: { key: 0, literal: true } },
-  { rule: 'action-case', ...ACTION, role: 'read', apart: 'front', match: { site: 'call', callee: ACTION_CASE }, take: { key: 0, named: true } },
+  { rule: 'action-case', ...ACTION, role: 'read', apart: 'front', match: { site: 'call', callee: ACTION_CASE }, take: { key: 0, named: true, sure: CASE_SURE } },
   { rule: 'action-filter-type', ...ACTION, role: 'read', apart: 'all', match: { site: 'call', callee: '^ofType$' }, take: { key: 0, literal: true } },
   { rule: 'action-filter', ...ACTION, role: 'read', apart: 'all', match: { site: 'call', callee: '^ofType$' }, take: { key: 0, named: true } },
+  { rule: 'action-any-of', ...ACTION, role: 'read', apart: 'all', match: { site: 'call', callee: '^isAnyOf$' }, take: { key: 0, named: true } },
   { rule: 'dispatch-type', ...ACTION, role: 'write', match: { site: 'call', callee: DISPATCH }, take: { key: 'type', literal: true } },
-  { rule: 'dispatch', ...ACTION, role: 'write', match: { site: 'call', callee: DISPATCH }, take: { key: 0, named: true, prefix: true } },
+  { rule: 'dispatch', ...ACTION, role: 'write', match: { site: 'call', callee: DISPATCH }, take: { key: 0, named: true, prefix: true, sure: DISPATCH_SURE } },
 
   // --- FE state: store paths, owned by a slice or feature name and read by selectors ---
   { rule: 'store-slice', ...STORE, role: 'write', match: { site: 'call', callee: '^(createSlice|createFeature)$' }, take: { key: 'name', literal: true, prefix: true } },

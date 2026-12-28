@@ -914,9 +914,12 @@ function pointOf(row, s, path) {
     parts = [lit(lastName(name))];
   } else if (t.key !== undefined && t.named) {
     const a = argOf(from, t.key);
-    if (!nameIn(a) && !a?.call) return null;
-    key = keptAction(exprOf(a.node, scopeAt(a.node)));
-    if (!key) parts = [{ ref: 'expr', name: nameIn(a) ?? a.call }];
+    const type = a?.obj?.type;
+    if (!nameIn(a) && !a?.call && !type && a?.node.type !== 'new_expression') return null;
+    key = keptAction(exprOf((type ?? a).node, scopeAt(a.node)));
+    maybe = Boolean(t.sure) && !(re(t.sure.callee).test(callee(s)) || (t.sure.from && re(t.sure.from).test(s.source)));
+    if (!key && maybe) return null;
+    if (!key) parts = [{ ref: 'expr', name: nameIn(a) ?? a.call ?? '?' }];
   } else if (t.key !== undefined && t.segments) {
     const a = argOf(from, t.key);
     const options = a || t.options === undefined ? undefined : optionsOf(s, t.options);

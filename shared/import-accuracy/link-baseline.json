@@ -23,7 +23,7 @@
       "http dynamic-key": 28,
       "http env-missing": 1,
       "http no-literal": 9,
-      "state dynamic-key": 33
+      "state dynamic-key": 5
     },
     "factsBytes": 2757322
   },
@@ -39,7 +39,7 @@
       "http base-unknown": 63,
       "http dynamic-key": 39,
       "http no-literal": 4,
-      "state dynamic-key": 83
+      "state dynamic-key": 28
     },
     "factsBytes": 3577237
   },
@@ -52,8 +52,7 @@
       "http base-unknown": 11,
       "http dynamic-key": 57,
       "http env-missing": 9,
-      "http no-literal": 4,
-      "state dynamic-key": 2
+      "http no-literal": 4
     },
     "factsBytes": 1844218
   },
@@ -70,11 +69,11 @@
   },
   "ngrx-platform": {
     "links": {
-      "state fact": 43
+      "state fact": 46
     },
     "unresolved": {
       "http base-unknown": 1,
-      "state dynamic-key": 125
+      "state dynamic-key": 86
     },
     "factsBytes": 1300804
   },
@@ -97,7 +96,7 @@
     "unresolved": {
       "http dynamic-key": 12,
       "http no-literal": 9,
-      "state dynamic-key": 18
+      "state dynamic-key": 16
     },
     "factsBytes": 4044626
   },
@@ -110,8 +109,7 @@
       "event dynamic-key": 16,
       "http base-unknown": 32,
       "http no-literal": 6,
-      "rpc dynamic-key": 2,
-      "state dynamic-key": 20
+      "rpc dynamic-key": 2
     },
     "factsBytes": 1910621
   },
@@ -130,31 +128,31 @@
     "unresolved": {
       "http dynamic-key": 89,
       "http no-literal": 592,
-      "state dynamic-key": 3092
+      "state dynamic-key": 1169
     },
     "factsBytes": 11663962
   },
   "super-productivity": {
     "links": {
       "event fact": 60,
-      "state fact": 3780,
-      "state inferred": 130
+      "state fact": 3803,
+      "state inferred": 108
     },
     "unresolved": {
       "http dynamic-key": 45,
       "http no-literal": 10,
-      "state dynamic-key": 186
+      "state dynamic-key": 165
     },
     "factsBytes": 7268718
   },
   "spartacus": {
     "links": {
-      "state fact": 11
+      "state fact": 470
     },
     "unresolved": {
       "http dynamic-key": 2,
       "http no-literal": 77,
-      "state dynamic-key": 35
+      "state dynamic-key": 6
     },
     "factsBytes": 12110828
   },
@@ -195,8 +193,7 @@
       "event dynamic-key": 7,
       "http base-unknown": 89,
       "http dynamic-key": 179,
-      "http no-literal": 48,
-      "state dynamic-key": 82
+      "http no-literal": 48
     },
     "factsBytes": 4921504
   },
@@ -214,7 +211,7 @@
       "http dynamic-key": 165,
       "http env-missing": 50,
       "http no-literal": 47,
-      "state dynamic-key": 80
+      "state dynamic-key": 53
     },
     "factsBytes": 15641203
   },
@@ -228,19 +225,19 @@
       "http base-unknown": 1090,
       "http dynamic-key": 3,
       "http env-missing": 3,
-      "state dynamic-key": 60
+      "state dynamic-key": 59
     },
     "factsBytes": 10076241
   },
   "dspace-angular": {
     "links": {
-      "state fact": 16
+      "state fact": 62
     },
     "unresolved": {
       "http base-unknown": 1,
       "http dynamic-key": 93,
       "http no-literal": 21,
-      "state dynamic-key": 9
+      "state dynamic-key": 11
     },
     "factsBytes": 6163544
   },
@@ -268,8 +265,7 @@
     },
     "unresolved": {
       "event dynamic-key": 5,
-      "http dynamic-key": 1,
-      "state dynamic-key": 1
+      "http dynamic-key": 1
     },
     "factsBytes": 6409212
   }

@@ -618,7 +618,7 @@ test('Redux and NgRx action types: the cases, reducers and effects handling one 
   ]);
   assert.deepEqual(brief(await pointsOf('web/users.effects.ts', [
     "export const loadUsers = createAction('[Users Page] Load');",
-    'export const reducer = createReducer(initial, on(loadUsers, (s) => ({ ...s, loading: true })));',
+    "import { on } from '@ngrx/store'; export const reducer = createReducer(initial, on(loadUsers, (s) => ({ ...s, loading: true })));",
     'load$ = createEffect(() => this.actions$.pipe(ofType(loadUsers), switchMap(() => api.get())));',
     'this.store.dispatch(loadUsers());',
     "ofType('[Users API] Loaded');",

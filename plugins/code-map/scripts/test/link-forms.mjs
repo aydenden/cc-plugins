@@ -247,11 +247,22 @@ export const FORMS = {
     lib: 'Redux', form: 'dispatch of a function thunk, which is no action',
     files: {
       'def.ts': ['export const fetchUser = (id) => async (dispatch) => {', "  dispatch({ type: 'user/loaded', id }); // @state", '};'],
+      'made.ts': ['const request = (options) => async (dispatch) => { await options.send(); };', 'export function fetchTeam(id) {', '  return request({ send: client.team, id });', '}'],
       'read.ts': ["export const cases = (b) => b.addCase('user/loaded', (s) => s); // @state"],
-      'write.ts': ["import { fetchUser } from './def';", 'export const run = (dispatch) => dispatch(fetchUser(1)); // @state'],
+      'write.ts': ["import { fetchUser } from './def';", 'export const run = (dispatch) => dispatch(fetchUser(1)); // @state', "import { fetchTeam } from './made';", 'export const team = (dispatch) => dispatch(fetchTeam(1)); // @state'],
     },
     links: ['def.ts:2 -> read.ts:1 state action/user/loaded fact'],
-    excluded: { 'write.ts:2 state': NOT_ACTION },
+    excluded: { 'write.ts:2 state': NOT_ACTION, 'write.ts:4 state': NOT_ACTION },
+  },
+  'redux-type-constant': {
+    lib: 'Redux', form: 'an action object whose type is a constant, written in place or returned by a function',
+    files: {
+      'def.ts': ["export const LOADED = 'user/loaded';", "export const FAILED = 'user/failed';", 'export const failed = (error) => ({ type: FAILED, error });'],
+      'read.ts': ["import { LOADED, FAILED } from './def';", 'export const cases = (b) => b.addCase(LOADED, (s) => s); // @state', 'export const errors = (b) => b.addCase(FAILED, (s) => s); // @state'],
+      'write.ts': ["import { LOADED, failed } from './def';", 'export const ok = (dispatch, user) => dispatch({ type: LOADED, user }); // @state', 'export const no = (dispatch, e) => dispatch(failed(e)); // @state', 'export const any = (dispatch, kind) => dispatch({ type: kind }); // @state'],
+    },
+    links: ['write.ts:2 -> read.ts:2 state action/user/loaded fact', 'write.ts:3 -> read.ts:3 state action/user/failed fact'],
+    unresolved: ['write.ts:4 state dynamic-key'],
   },
 
   // --- React: SWR ---
@@ -400,11 +411,12 @@ export const FORMS = {
   'ngrx-class': {
     lib: 'NgRx', form: 'class actions: ofType(Actions.LOAD), dispatch(new Actions.Load())',
     files: {
-      'def.ts': ["export const LOAD = '[Todo] Load';", 'export class Load { readonly type = LOAD; }'],
+      'def.ts': ["export const LOAD = '[Todo] Load';", 'export class Load { readonly type = LOAD; constructor(public payload?: object) {} }', 'export class Untyped { }'],
       'read.ts': ["import { ofType } from '@ngrx/effects';", "import * as Actions from './def';", 'export const load$ = (actions$) => actions$.pipe(ofType(Actions.LOAD)); // @state'],
-      'write.ts': ["import { Store } from '@ngrx/store';", "import * as Actions from './def';", 'export const run = (store) => store.dispatch(new Actions.Load()); // @state'],
+      'write.ts': ["import { Store } from '@ngrx/store';", "import * as Actions from './def';", 'export const run = (store) => store.dispatch(new Actions.Load()); // @state', 'export const again = (store, id) => {', '  const action = new Actions.Load({ id });', '  store.dispatch(action); // @state', '};', 'export const bare = (store) => store.dispatch(new Actions.Untyped()); // @state'],
     },
-    links: W_R('[Todo] Load'),
+    links: [...W_R('[Todo] Load'), 'write.ts:6 -> read.ts:3 state action/[Todo] Load fact'],
+    unresolved: ['write.ts:8 state dynamic-key'],
   },
   'ngrx-signals-events': {
     lib: 'NgRx Signals', form: 'eventGroup, handled in withReducer and sent by a Dispatcher',
@@ -420,9 +432,29 @@ export const FORMS = {
     files: {
       'def.ts': ["import { createAction } from '@ngrx/store';", "export const load = createAction('[Todo] Load');"],
       'read.ts': [NGRX, "import { load } from './def';", 'export const reducer = createReducer(init, on(load, (s) => s)); // @state'],
-      'write.ts': ['export const type = (view) => {', '  const change = view.state.tr;', '  view.dispatch(change); // @state', '};', "export const tell = (target) => target.dispatch(new Event('load')); // @state"],
+      'write.ts': ['export const type = (view) => {', '  const change = view.state.tr;', '  view.dispatch(change); // @state', '};', "export const tell = (target) => target.dispatch(new Event('load')); // @state", 'export const go = (navigation) => navigation.dispatch(StackActions.pop()); // @state', 'export const send = (store, action) => store.dispatch(action); // @state'],
     },
-    excluded: { 'read.ts:3 state': 'nothing in the example sends it', 'write.ts:3 state': NOT_ACTION, 'write.ts:5 state': NOT_ACTION },
+    excluded: { 'read.ts:3 state': 'nothing in the example sends it', 'write.ts:3 state': NOT_ACTION, 'write.ts:5 state': NOT_ACTION, 'write.ts:6 state': NOT_ACTION },
+    unresolved: ['write.ts:7 state dynamic-key'],
+  },
+  'dispatch-any-receiver': {
+    lib: 'NgRx', form: 'an action sent through an object not named a store',
+    files: {
+      'def.ts': ["import { createAction } from '@ngrx/store';", "export const load = createAction('[Todo] Load');"],
+      'read.ts': [NGRX, "import { load } from './def';", 'export const reducer = createReducer(init, on(load, (s) => s)); // @state'],
+      'write.ts': ['', "import { load } from './def';", 'export const run = (state$) => state$.dispatch(load()); // @state'],
+    },
+    links: W_R('[Todo] Load'),
+  },
+  'on-not-ngrx': {
+    lib: 'jQuery and Solid', form: 'a function called on that is not of NgRx',
+    files: {
+      'own.js': ['function on(elem, types, fn) { return elem.add(types, fn); }', 'export const bind = (elem, types, fn) => on(elem, types, fn); // @state x2'],
+      'solid.ts': ["import { on, createEffect } from 'solid-js';", 'export const watch = (value, run) => createEffect(on(value, () => run())); // @state'],
+      'read.ts': ["import { on } from '@ngrx/store';", 'export const handle = (action, run) => on(action, run); // @state'],
+    },
+    unresolved: ['read.ts:2 state dynamic-key'],
+    excluded: { 'own.js:2 state': 'a function of the file itself', 'solid.ts:2 state': 'it watches a value' },
   },
 
   // --- Angular: HTTP ---

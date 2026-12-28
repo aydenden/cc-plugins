@@ -10,7 +10,6 @@
  */
 
 export const TICKETS = {
-  K7: 'K7 NgRx 클래스 액션, isAnyOf, 액션이 아닌 dispatch 빼기',
   K9: 'K9 SWR mutate 와 NgRx Signals 이벤트',
   K10: 'K10 감싼 HTTP 호출',
   F1: 'F1 HTTP 오탐, cy.get 과 params.get',
@@ -20,17 +19,6 @@ export const TICKETS = {
 
 /** @type {Record<string, {missing?: string[], extra?: string[], vanished?: string[], why: string, ticket: string|null}>} */
 export const FORM_GAPS = {
-  'rtk-any-of': {
-    missing: ['write.ts:2 -> read.ts:3 state action/todos/loaded fact', 'write.ts:3 -> read.ts:3 state action/todos/failed fact'],
-    vanished: ['read.ts:3 state', 'write.ts:2 state', 'write.ts:3 state'],
-    why: 'addMatcher is no action case, so the actions isAnyOf names are not read',
-    ticket: TICKETS.K7,
-  },
-  'redux-function-thunk': {
-    extra: ['write.ts:2 state dynamic-key'],
-    why: 'every dispatch is taken for an action, a function thunk included',
-    ticket: TICKETS.K7,
-  },
   'swr-mutate': {
     missing: ['write.ts:2 -> read.tsx:2 state swr/api/todos fact'],
     vanished: ['read.tsx:2 state', 'write.ts:2 state'],
@@ -47,17 +35,6 @@ export const FORM_GAPS = {
     extra: ['read.ts:2 http base-unknown', 'read.ts:4 -> server.js:3 http GET /users/:param inferred'],
     why: 'any `x.get(key)` whose key has a slash or whose receiver is imported passes for an HTTP call',
     ticket: TICKETS.F1,
-  },
-  'ngrx-class': {
-    missing: ['write.ts:3 -> read.ts:3 state action/[Todo] Load fact'],
-    vanished: ['read.ts:3 state', 'write.ts:3 state'],
-    why: '`new` in a dispatch is not read',
-    ticket: TICKETS.K7,
-  },
-  'dispatch-not-action': {
-    extra: ['write.ts:3 state dynamic-key'],
-    why: 'every dispatch is taken for an action, whatever the receiver',
-    ticket: TICKETS.K7,
   },
   'get-not-http': {
     extra: ['call.ts:2 http no-literal', 'call.ts:5 http no-literal', 'call.ts:7 http no-literal'],

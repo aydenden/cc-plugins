@@ -24,6 +24,7 @@ const SEEN_THROUGH = new Set(['parenthesized_expression', 'as_expression', 'sati
 const IN_BODY = [...FUNCTIONS, 'class_body', 'return_statement', 'variable_declarator', 'for_in_statement'];
 const PATTERNS = new Set(['object_pattern', 'array_pattern']);
 
+const ACTION_TYPE = 'type'; // the member an action says its type in
 const LONGEST_TEXT = 80; // longer strings are data, and would swell the cached facts
 const LARGEST_VALUE = 6144; // as JSON; a table of this many entries is data as well, but for those giving an array
 const LARGEST_FUNCTION = 512; // as JSON; one that makes a key says little more than the key
@@ -309,6 +310,8 @@ function keyed(e, { given = false, names = false, asked = false, answer = false 
     if (given && !givesList(e)) return null;
     const fn = e.fn.map((x) => {
       const kept = keyed(x, { answer: given });
+      // that a function makes a function says it makes no key
+      if (!kept && x?.fn && !given) return { fn: [] };
       if (!kept?.obj) return kept?.of || kept?.new ? null : kept;
       const obj = Object.entries(kept.obj).filter(([, v]) => starts(v));
       const spread = kept.with?.filter(starts);
@@ -358,7 +361,7 @@ export function keptKey(e) {
  * @returns {Expr|null}
  */
 export function keptAction(e) {
-  if (!e?.args) return keptKey(e);
+  if (!e?.args || 'new' in e) return keptKey(e);
   const args = e.args.map((a) => (a?.obj ? null : a));
   while (args.length && !args.at(-1)) args.pop();
   return keptKey({ call: e.call, ...(args.length && { args }) });
@@ -383,7 +386,7 @@ function sized(e) {
 
 /**
  * What the constants, functions, enum members and static fields a file declares at its top stand for,
- * by name; a member of a type under `Type.member`, and what is exported by default under `default`.
+ * by name; a member of a type under `Type.member`, the `type` its instances have as well, and what is exported by default under `default`.
  * @param {import('web-tree-sitter').Node} root
  * @param {{every?: boolean}} [opts] every: also what no key can come from, for a file whose values are
  *   injected
@@ -406,6 +409,10 @@ export function valuesOf(root, { every = false } = {}) {
         const name = m.childForFieldName('name') ?? m.childForFieldName('property');
         const e = read(m.type === 'method_definition' ? m : m.childForFieldName('value'));
         keep(`${type}.${name.text}`, m.type === 'method_definition' && has(m, 'get') ? anyOf(e.fn) : e);
+      } else if (m.type === 'public_field_definition' || m.type === 'field_definition') {
+        // the type of an action a class makes is that of each it makes
+        const name = m.childForFieldName('name') ?? m.childForFieldName('property');
+        if (name?.text === ACTION_TYPE) keep(`${type}.${ACTION_TYPE}`, read(m.childForFieldName('value')));
       }
     }
   }

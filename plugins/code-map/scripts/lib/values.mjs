@@ -44,10 +44,11 @@ function combined(lists) {
 /**
  * @param {Map<string, Record<string, Expr>>} valuesOf file → what its names stand for
  * @param {(file: string, ref: string) => {file: string, name: string}|{outside: true, name: string}|null} declared
- * @returns {{keyOf: Reader, urlOf: Reader}} keyOf: every key an expression of a file may be, cell by cell; urlOf: the
- *   same for a URL, one cell that may start at a base of the environment. `several` when it is one of
+ * @returns {{keyOf: Reader, actionOf: Reader, urlOf: Reader}} keyOf: every key an expression of a file may be, cell by
+ *   cell; actionOf: the same for the type of an action, `none` where a function stands in its place — a thunk, which a
+ *   store runs; urlOf: the same for a URL, one cell that may start at a base of the environment. `several` when it is one of
  *   them, or of these and others that could not be read; `wrapped` for an action a function around it sends
- * @typedef {(file: string, expr: Expr|null) => {keys: Array<Array<Piece|Piece[]>>, several?: true, wrapped?: true}|{why: string}} Reader
+ * @typedef {(file: string, expr: Expr|null) => {keys: Array<Array<Piece|Piece[]>>, several?: true, wrapped?: true}|{why: string, none?: true}} Reader
  */
 export function keyReader(valuesOf, declared) {
   let steps = 0;
@@ -78,6 +79,7 @@ export function keyReader(valuesOf, declared) {
     if (e.tmpl) return combined(e.tmpl.map((p) => (typeof p === 'string' ? [p] : go(p).map(cellOf)))).map((parts) => together(parts.flat()));
     if (e.of) return go(e.of).flatMap((v) => member(v, e.at, depth));
     if (e.ref) return named(file, e.ref, depth);
+    if (e.new) return named(file, `${e.new}.type`, depth);
     if (!e.call) return [null];
     if (e.call === 'Object.freeze') return go(e.args?.[0]);
     const given = (e.args ?? []).map((a) => { let v; return () => (v ??= a?.spread ? [null] : go(a)); });
@@ -196,6 +198,7 @@ export function keyReader(valuesOf, declared) {
     try { found = read(file, expr, null, 0).flatMap(opened); } catch (e) { if (e instanceof TooFar) return UNKNOWN; throw e; }
     const keys = found.map(spell);
     const known = new Map(keys.filter(Boolean).map((k) => [JSON.stringify(k), k]));
+    if (!known.size && found.length && found.every((v) => v?.fn)) return { ...UNKNOWN, none: true };
     if (!known.size || known.size > MOST_KEYS) return UNKNOWN;
     return { keys: [...known.values()], ...((known.size > 1 || !keys.every(Boolean)) && { several: true }), ...(found.some((v) => v?.wrapped) && { wrapped: true }) };
   };
@@ -203,11 +206,13 @@ export function keyReader(valuesOf, declared) {
     const url = cellOf(v);
     return (typeof url === 'string' ? url : url?.[0]) ? [url] : null;
   });
+  const spell = (v) => {
+    const key = v?.cells?.map(cellOf) ?? (v?.action ? [cellOf(v.action)] : v && 'text' in v ? [v.text] : []);
+    return starts(key[0]) ? key : null;
+  };
   return {
-    keyOf: reader((v) => {
-      const key = v?.cells?.map(cellOf) ?? (v?.action ? [cellOf(v.action)] : v && 'text' in v ? [v.text] : []);
-      return starts(key[0]) ? key : null;
-    }, (v) => (v?.obj || v?.entry ? member(v, OPTIONS_KEY, 0) : [v])),
+    keyOf: reader(spell, (v) => (v?.obj || v?.entry ? member(v, OPTIONS_KEY, 0) : [v])),
+    actionOf: reader(spell, (v) => (v?.obj ? member(v, 'type', 0) : [v])),
     urlOf(file, expr) {
       const { keys, ...more } = urls(file, expr);
       if (!keys) return more;

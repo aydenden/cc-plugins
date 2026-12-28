@@ -76,7 +76,7 @@ test('each action handed to `ofType` is read, a written type among them; the red
 
 test('a name declared as something else is not joined to the only action of that name', needsInstall, async () => {
   assert.deepEqual(await joined({ ...DEFS, 'thunks.ts': ['export const load = () => (dispatch) => {};'], 'r.ts': ["import { load } from './def';", 'export const r = createReducer(0, on(load, f));'],
-    'x.ts': ["import { load } from './thunks';", 'export const x = (s) => s.dispatch(load());'] }), ['w.ts:2 -> r.ts:2 state action/[T] Load fact', 'x.ts:2 state dynamic-key']);
+    'x.ts': ["import { load } from './thunks';", 'export const x = (s) => s.dispatch(load());'] }), ['w.ts:2 -> r.ts:2 state action/[T] Load fact']);
 });
 
 test('an HTTP client is found through a renamed import and a namespace, and a member of it is no client', needsInstall, async () => {

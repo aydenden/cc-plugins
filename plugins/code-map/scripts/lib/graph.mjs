@@ -14,6 +14,7 @@ import { DI_KIND, link } from './link.mjs';
 import { grammarOf, narrowed, narrowOf, packOf } from './packs.mjs';
 import { declarationFinder } from './names.mjs';
 import { keyReader } from './values.mjs';
+import { ACTION_SCOPE } from './point-packs.mjs';
 import { pointKinds, RECEIVER_ROUTES } from './points.mjs';
 import { controllerRoutes } from './routes.mjs';
 import { withSchemas } from './schemas.mjs';
@@ -1176,9 +1177,10 @@ function integrationOf(facts, filesOf, env, typeOf, declared, { packaged, togeth
 }
 
 /** A point for every key its expression may be, after what its parts already say. */
-function spelled({ key, maybe, ...p }, { keys, several, wrapped }) {
+function spelled({ key, maybe, ...p }, { keys, several, wrapped, none }) {
+  if (none || (maybe && !keys)) return [];
   // `x.get(KEY)` may be any map, and one prefix cannot be two
-  if (maybe && !keys?.some(([url]) => [url].flat().some((c) => typeof c === 'string' && c.includes('/')))) return [];
+  if (maybe && p.kind === 'http' && !keys.some(([url]) => [url].flat().some((c) => typeof c === 'string' && c.includes('/')))) return [];
   if (keys?.length > 1 && p.id) return spelled({ ...p, key }, {});
   if (!keys) return [{ ...p, parts: [...p.parts, { ref: 'expr', name: '?' }] }];
   const partOf = (c) => (typeof c === 'string' ? { lit: c } : c ?? { param: '?' });
@@ -1205,7 +1207,8 @@ function globalNames(facts, filesOf, routed, declared) {
     }
   }
   const at = (file, name) => `${file}#${name}`;
-  const { keyOf, urlOf } = keyReader(new Map(facts.filter((f) => f.values).map((f) => [f.path, f.values])), declared);
+  const { keyOf, actionOf, urlOf } = keyReader(new Map(facts.filter((f) => f.values).map((f) => [f.path, f.values])), declared);
+  const readerOf = (p) => (p.kind !== 'state' ? urlOf : p.parts[0]?.lit === ACTION_SCOPE ? actionOf : keyOf);
   const inFile = (file, name) => (owners.get(name)?.has(file) ? at(file, name) : null);
   const usedBy = (f) => (name) => {
     const own = inFile(f.path, name);
@@ -1225,7 +1228,7 @@ function globalNames(facts, filesOf, routed, declared) {
   return facts.flatMap((f) => {
     const use = usedBy(f);
     const nameOf = (name) => use(name) ?? name;
-    return (f.points ?? []).flatMap((p) => (p.key ? spelled(p, (p.kind === 'state' ? keyOf : urlOf)(f.path, p.key)) : [p])).flatMap((p) => {
+    return (f.points ?? []).flatMap((p) => (p.key ? spelled(p, readerOf(p)(f.path, p.key)) : [p])).flatMap((p) => {
       const whole = routed(f.path, p);
       if (whole) return whole;
       const q = { ...p, file: f.path, ...(p.id && { id: at(f.path, p.id) }), ...(p.onto && { onto: nameOf(p.onto) }) };
