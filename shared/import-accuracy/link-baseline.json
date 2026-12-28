@@ -58,7 +58,7 @@
   },
   "tensorboard": {
     "links": {
-      "state fact": 205
+      "state fact": 217
     },
     "unresolved": {
       "http dynamic-key": 9,
@@ -69,10 +69,10 @@
   },
   "ngrx-platform": {
     "links": {
-      "state fact": 46
+      "state fact": 51
     },
     "unresolved": {
-      "state dynamic-key": 86
+      "state dynamic-key": 88
     },
     "factsBytes": 1300804
   },
@@ -135,7 +135,7 @@
   "super-productivity": {
     "links": {
       "event fact": 60,
-      "state fact": 3803,
+      "state fact": 3843,
       "state inferred": 108
     },
     "unresolved": {
@@ -147,7 +147,7 @@
   },
   "spartacus": {
     "links": {
-      "state fact": 470
+      "state fact": 621
     },
     "unresolved": {
       "http dynamic-key": 1,
@@ -241,7 +241,7 @@
   },
   "angular-spotify": {
     "links": {
-      "state fact": 38
+      "state fact": 45
     },
     "unresolved": {
       "http dynamic-key": 26

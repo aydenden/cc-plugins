@@ -49,7 +49,8 @@
  *   - `optional` a missing key is an empty one (`@Get()`); `literal` the key must have written
  *     text, not be a bare name — keeps `map.get(k)` out; `tail` the key starts at its first written
  *     text, dropping a base computed before it
- *   - `follow` beside `literal`: a bare name is followed to the text it stands for in another file
+ *   - `follow` beside `literal`: a bare name is followed to the text it stands for in another file;
+ *     `'text'` one that leads to none makes no point
  *   - `over` the options of the call that give the base in place of the client's
  *   - `written` the key is the first argument with written text, wherever it stands: a repository's own
  *     overload may take the handler first. A handler alone has an empty key; `key` says where to look
@@ -203,10 +204,10 @@ export const ROWS = [
   { rule: 'nswag-url', langs: JS, kind: 'http', role: 'call', conf: 'inferred', match: { site: 'var', callee: '^url_$' }, take: { key: 0, literal: true, tail: true } },
 
   // --- Events and hubs: the name is the key ---
-  { rule: 'event-emit', langs: [...JS, ...PY], kind: 'event', role: 'emit', match: { site: 'call', callee: '\\.emit$' }, take: { key: 0, literal: true, follow: true } },
-  { rule: 'event-on', langs: JS, kind: 'event', role: 'on', match: { site: 'call', callee: '\\.(on|once)$' }, take: { key: 0, literal: true, follow: true } },
+  { rule: 'event-emit', langs: [...JS, ...PY], kind: 'event', role: 'emit', match: { site: 'call', callee: '\\.emit$' }, take: { key: 0, literal: true, follow: 'text' } },
+  { rule: 'event-on', langs: JS, kind: 'event', role: 'on', match: { site: 'call', callee: '\\.(on|once)$' }, take: { key: 0, literal: true, follow: 'text' } },
   { rule: 'event-on-decorator', langs: PY, kind: 'event', role: 'on', match: { site: 'ann', callee: '\\.on$' }, take: { key: 0, literal: true } },
-  { rule: 'signalr-invoke', langs: JS, kind: 'rpc', role: 'call', match: { site: 'call', callee: '\\.invoke$' }, take: { key: 0, literal: true, follow: true } },
+  { rule: 'signalr-invoke', langs: JS, kind: 'rpc', role: 'call', match: { site: 'call', callee: '\\.invoke$' }, take: { key: 0, literal: true, follow: 'text' } },
   { rule: 'signalr-hub-method', langs: CS, kind: 'rpc', role: 'serve', conf: 'inferred', match: { site: 'member', on: 'method', within: 'Hub$' }, take: { key: '$name' } },
   { rule: 'signalr-send', langs: CS, kind: 'event', role: 'emit', match: { site: 'call', callee: '(^|\\.)Clients\\..+\\.SendAsync$' }, take: { key: 0, literal: true } },
 
@@ -275,9 +276,9 @@ export const ROWS = [
   { rule: 'dispatch', ...ACTION, role: 'write', match: { site: 'call', callee: DISPATCH }, take: { key: 0, named: true, prefix: true, sure: DISPATCH_SURE } },
 
   // --- FE state: store paths, owned by a slice or feature name and read by selectors ---
-  { rule: 'store-slice', ...STORE, role: 'write', match: { site: 'call', callee: '^(createSlice|createFeature)$' }, take: { key: 'name', literal: true, prefix: true } },
-  { rule: 'store-feature', ...STORE, role: 'write', match: { site: 'call', callee: '^(StoreModule\\.forFeature|provideState)$' }, take: { key: [0, 'name'], literal: true, prefix: true } },
-  { rule: 'store-feature-selector', ...STORE, role: 'read', match: { site: 'call', callee: '^createFeatureSelector$' }, take: { key: 0, literal: true } },
+  { rule: 'store-slice', ...STORE, role: 'write', match: { site: 'call', callee: '^(createSlice|createFeature)$' }, take: { key: 'name', literal: true, follow: true, prefix: true } },
+  { rule: 'store-feature', ...STORE, role: 'write', match: { site: 'call', callee: '^(StoreModule\\.forFeature|provideState)$' }, take: { key: [0, 'name'], literal: true, follow: 'text', prefix: true } },
+  { rule: 'store-feature-selector', ...STORE, role: 'read', match: { site: 'call', callee: '^createFeatureSelector$' }, take: { key: 0, literal: true, follow: true } },
   { rule: 'store-select', ...STORE, role: 'read', match: { site: 'call', callee: '^use\\w*Selector$|(^|\\.)select$' }, take: { key: 0, selector: true } },
   { rule: 'store-selector-var', ...STORE, role: 'read', conf: 'inferred', match: { site: 'var', callee: '^select[A-Z]' }, take: { key: 0, selector: true } },
 

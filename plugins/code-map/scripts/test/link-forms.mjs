@@ -258,6 +258,23 @@ export const FORMS = {
     files: { 'def.ts': ["import { createAsyncThunk } from '@reduxjs/toolkit';", 'export const made = (name) => createAsyncThunk(name, load); // @state'] },
     unresolved: ['def.ts:2 state dynamic-key'],
   },
+  'ngrx-feature-constant': {
+    lib: 'NgRx', form: 'the name of a feature in a constant of another file, registered and selected by it; and a feature registered as the object that has the name',
+    files: {
+      'key.ts': ["export const todosKey = 'todos';", 'export const chosen = load();'],
+      'feature.ts': ["import { createFeature } from '@ngrx/store';", "import { todosKey } from './key';", 'export const todosFeature = createFeature({ name: todosKey, reducer }); // @state'],
+      'module.ts': ["import { todosKey } from './key';", "import { todosFeature } from './feature';", 'export const old = StoreModule.forFeature(todosKey, reducer); // @state', 'export const now = provideState(todosFeature); // @state'],
+      'read.ts': ["import { todosKey, chosen } from './key';", 'export const todos = createFeatureSelector(todosKey); // @state', 'export const other = createFeatureSelector(chosen); // @state'],
+    },
+    links: ['feature.ts:3 -> read.ts:2 state store/todos fact', 'module.ts:3 -> read.ts:2 state store/todos fact'],
+    unresolved: ['read.ts:3 state dynamic-key'],
+    excluded: { 'module.ts:4 state': 'the feature it registers is named where it is made' },
+  },
+  'rtk-slice-constant': {
+    lib: 'Redux Toolkit', form: 'the name of a slice in a constant of another file',
+    files: { 'key.ts': ["export const NAME = 'todos';"], 'slice.ts': ["import { NAME } from './key';", 'export const slice = createSlice({ name: NAME, initialState, reducers: {} }); // @state'], 'read.ts': ['export const items = (id) => useSelector((s) => s.todos.items); // @state'] },
+    links: ['slice.ts:2 -> read.ts:1 state store/todos/items fact'],
+  },
   'rtk-query': {
     lib: 'RTK Query', form: 'endpoints under a base URL, and the tags they provide and invalidate',
     files: {

@@ -1014,7 +1014,6 @@ function pointOf(row, s, path) {
     const found = a?.parts;
     if (a?.node && row.kind === 'http' && row.langs.includes('js') && !row.tokens && !t.tail) key = followed(a, found ?? [], true);
     if (!mayBeUrl(key)) key = null;
-    // `on(NAME)` of any object is an event only if the name leads to text; a thunk is one whatever its name
     const names = t.follow && row.langs.includes('js') && !found?.some((p) => 'lit' in p);
     if (names && a?.node) { const e = exprOf(a.node, scopeAt(a.node)); key = leads(e) ? keptKey(e) : null; }
     // a base written at the call takes the place of the client's; a whole URL takes none
@@ -1031,7 +1030,7 @@ function pointOf(row, s, path) {
     // a call made with something not read is a call all the same
     const unread = a?.other && row.role === 'call' && row.kind === 'http' && !t.literal;
     if (!found && !key && !t.optional && !unread) return null;
-    maybe = Boolean(t.literal && !found?.some((p) => 'lit' in p)) && !(names && row.kind === 'state');
+    maybe = Boolean(t.literal && !found?.some((p) => 'lit' in p)) && !(names && t.follow === true);
     if (maybe && !key && found) return null;
     parts = key ? [] : found ?? (unread ? [{ ref: 'expr', name: '?' }] : []);
     if (a?.node && row.kind === 'http' && row.role === 'call' && row.langs.includes('js') && !t.literal && !ownPath(found)) wraps = wrapsAt(from, a, t.method);
