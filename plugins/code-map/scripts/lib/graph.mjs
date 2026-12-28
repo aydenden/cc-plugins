@@ -13,6 +13,7 @@ import { pairInjections } from './di.mjs';
 import { DI_KIND, link } from './link.mjs';
 import { grammarOf, narrowed, narrowOf, packOf } from './packs.mjs';
 import { declarationFinder } from './names.mjs';
+import { keyReader } from './values.mjs';
 import { pointKinds, RECEIVER_ROUTES } from './points.mjs';
 import { controllerRoutes } from './routes.mjs';
 import { withSchemas } from './schemas.mjs';
@@ -1134,6 +1135,16 @@ function integrationOf(facts, filesOf, env, typeOf, declared, { packaged, togeth
   };
 }
 
+/** A point for every key its expression may be, after what its parts already say. */
+function spelled({ key, ...p }, { keys, several }) {
+  if (!keys) return [{ ...p, parts: [...p.parts, { ref: 'expr', name: '?' }] }];
+  const partOf = (c) => (typeof c === 'string' ? { lit: c } : { param: '?' });
+  return keys.map((cells) => ({
+    ...p, ...(several && { conf: 'inferred' }),
+    parts: [...p.parts, ...cells.flatMap((c, i) => [...(i || p.parts.length ? [{ lit: '/' }] : []), ...(Array.isArray(c) ? c : [c]).map(partOf)])],
+  }));
+}
+
 /**
  * Every point with its file, its names made repository-wide: a prefix a file defines is
  * `file#name`; a name it uses is its own file's prefix, else the one its declaration is, else — where
@@ -1152,6 +1163,7 @@ function globalNames(facts, filesOf, routed, declared) {
     }
   }
   const at = (file, name) => `${file}#${name}`;
+  const { keyOf } = keyReader(new Map(facts.filter((f) => f.values).map((f) => [f.path, f.values])), declared);
   /** The longest start of a name that is a prefix of the file `fileOf` gives for it, and what comes after. */
   const longest = (name, fileOf) => {
     const parts = name.split('.');
@@ -1181,6 +1193,7 @@ function globalNames(facts, filesOf, routed, declared) {
     const use = usedBy(f);
     const nameOf = (name) => { const found = use(name); return found && !found.rest.length ? found.id : name; };
     return (f.points ?? []).flatMap((p) => {
+      if (p.key) return spelled({ ...p, file: f.path }, keyOf(f.path, p.key));
       const whole = routed(f.path, p);
       if (whole) return whole;
       const q = { ...p, file: f.path, ...(p.id && { id: at(f.path, p.id) }), ...(p.onto && { onto: nameOf(p.onto) }) };

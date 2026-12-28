@@ -7,6 +7,7 @@
  * turn the sites they match into points. Framework knowledge lives in the rows only.
  */
 
+import { exprOf, leads, scopeAt } from './exprs.mjs';
 import { ROWS } from './point-packs.mjs';
 import { routeTokens } from './route-tokens.mjs';
 
@@ -145,15 +146,20 @@ function partsOf(n, T, consts, first = true) {
   return null;
 }
 
+/** @returns {Arg} with the node it was read from, for a row that keeps its key as an expression */
 function argOfNode(n, T, consts) {
+  return { ...readArg(n, T, consts), node: n };
+}
+
+function readArg(n, T, consts) {
   const parts = partsOf(n, T, consts);
   if (parts) return { parts };
-  if (n.type === 'parenthesized_expression' && n.namedChildren[0]) return argOfNode(n.namedChildren[0], T, consts);
+  if (n.type === 'parenthesized_expression' && n.namedChildren[0]) return readArg(n.namedChildren[0], T, consts);
   if (T.objects.includes(n.type)) {
     const obj = {};
     for (const p of n.namedChildren) {
       // `{ baseQuery }`: the option is the name itself
-      if (p.type === 'shorthand_property_identifier') obj[p.text] = { parts: [{ ref: 'const', name: p.text }] };
+      if (p.type === 'shorthand_property_identifier') obj[p.text] = { parts: [{ ref: 'const', name: p.text }], node: p };
       if (p.type !== 'pair') continue;
       const k = p.childForFieldName('key');
       const key = T.strings.includes(k.type) ? partsOf(k, T, consts).map((x) => x.lit ?? '').join('') : k.text;
@@ -790,6 +796,13 @@ function segmentParts(a) {
   });
 }
 
+/** The key as an expression, where a name or a call in it may be told by another place; null where it says all there is. */
+function followed(a, parts) {
+  if (parts.every((p) => 'lit' in p)) return null;
+  const e = exprOf(a.node, scopeAt(a.node));
+  return leads(e) ? e : null;
+}
+
 /**
  * The state path a selector function returns, past its parameter: `(s) => s.todos.items` →
  * `todos/items`; a method called at the end is not part of it. Null for anything but a function.
@@ -835,6 +848,7 @@ function pointOf(row, s, path) {
   const keys = t.beside && bare(s) ? s.beside(re(t.beside)) : [];
   if (keys.length) return keys.flatMap((k) => pointOf(row, { ...s, ...k, beside: () => [] }, path) ?? []);
   let parts = [];
+  let key = null;
   if (row.role === 'escape') parts = [lit(s.name)];
   else if (t.unsaid) parts = [{ ref: 'expr', name: s.name }];
   const route = t.key === '$file' ? fileRoute(row, path) : null;
@@ -864,6 +878,8 @@ function pointOf(row, s, path) {
     const a = argOf(from, t.key);
     if (!a && !t.optional) return null;
     parts = a ? segmentParts(a) : [];
+    key = a?.node && row.langs.includes('js') ? followed(a, parts) : null;
+    if (key) parts = [];
   } else if (t.key !== undefined) {
     const found = first(t.written ? writtenArg(from, t.key) : argOf(from, t.key))?.parts;
     if (!found && !t.optional) return null;
@@ -896,7 +912,7 @@ function pointOf(row, s, path) {
   const schema = t.schema && first(argOf(s, t.schema))?.parts;
   const prefix = t.prefix && !(typeof t.prefix === 'string' && argOf(s, t.prefix)?.bool);
   return {
-    kind: row.kind, role: row.role, ...(method && { method }), parts, line: s.line,
+    kind: row.kind, role: row.role, ...(method && { method }), parts, ...(key && { key }), line: s.line,
     conf: row.conf ?? 'fact', rule: row.rule,
     ...Object.fromEntries(Object.entries(names).filter(([, v]) => v)),
     ...(schema && { schema }),

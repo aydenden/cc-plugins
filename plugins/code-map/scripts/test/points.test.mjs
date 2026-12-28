@@ -19,7 +19,7 @@ async function pointsOf(path, lines) {
 // a point in one line: `kind role METHOD key [extras]`, the key spelled from its parts
 const spell = (parts) => parts.map((p) => p.lit ?? (p.param !== undefined ? `{${p.param}}` : p.env !== undefined ? `$${p.env}` : `<${p.name}>`)).join('');
 const brief = (ps) => ps.map((p) => [
-  p.kind, p.role, p.method, spell(p.parts),
+  p.kind, p.role, p.method, spell(p.parts), p.key && `key=${JSON.stringify(p.key)}`,
   p.id && `id=${p.id}`, p.base && `base=${p.base}`, p.onto && `onto=${p.onto}`, p.mounted && 'mounted',
   p.entity && `entity=${p.entity}`, p.match && `match=${p.match}`, p.conf !== 'fact' && p.conf, `@${p.line}`,
 ].filter(Boolean).join(' '));
@@ -542,12 +542,12 @@ test('TanStack Query: a query key array is the key, segment by segment; invalida
     'useQuery({ queryKey: todoKeys.all });',
   ])), [
     'state read query/todos @1',
-    'state read query/todo/{id} @2',
+    'state read query key={"list":[{"text":"todo"},{"ref":"id"}]} @2',
     'state write query/todo/{id} @3',
     'state write query/todos match=prefix @4',
     'state write query/todos @5',
     'state write query match=prefix @6',
-    'state read query/<todoKeys.all> @7',
+    'state read query key={"ref":"todoKeys.all"} @7',
   ]);
 });
 

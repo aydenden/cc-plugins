@@ -57,6 +57,13 @@ test('a function is what it returns, with its parameters by position', needsInst
   assert.deepEqual(await valuesOf("export function key(id = 1) { return ['todo', id]; }", 'keys.js'), { key: { fn: [{ list: [text('todo'), { param: 0 }] }] } });
 });
 
+test('an answer or a side that is not known is said to be there; nothing returned is no answer', needsInstall, async () => {
+  assert.deepEqual(await valueOf("(id) => { if (!id) return null; if (id > 1) return id > 2; return ['a']; }"), { fn: [{ list: [text('a')] }, null] });
+  assert.deepEqual(await valueOf("(id) => { if (!id) return; return ['a']; }"), { fn: [{ list: [text('a')] }] });
+  assert.deepEqual(await valueOf("on ? ['a'] : 1 > 2"), { any: [{ list: [text('a')] }, null] });
+  assert.deepEqual(await valueOf("on ? ['a'] : undefined"), { list: [text('a')] });
+});
+
 test('a getter is its value, a method a function', needsInstall, async () => {
   assert.deepEqual(await valueOf("{ get all() { return ['a']; }, one(id) { return ['a', id]; } }"), {
     obj: { all: { list: [text('a')] }, one: { fn: [{ list: [text('a'), { param: 0 }] }] } },
@@ -103,6 +110,9 @@ test('a string of several lines and a table too large to be keys are left out', 
   const table = (n) => `{ ${Array.from({ length: n }, (_, i) => `k${i}: 'value ${i}'`).join(', ')} }`;
   assert.equal(Object.keys((await valueOf(table(100))).obj).length, 100);
   assert.equal(await valueOf(table(1000)), undefined);
+  const factory = `{ label: 'x', ${Array.from({ length: 300 }, (_, i) => `k${i}: (id) => ['key ${i}', id]`).join(', ')} }`;
+  const kept = Object.keys((await valueOf(factory)).obj);
+  assert.deepEqual([kept.length, kept[0]], [300, 'k0'], 'a large key factory keeps what gives a key');
 });
 
 test('of what a function returns only what a key can start with is kept', needsInstall, async () => {

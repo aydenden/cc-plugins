@@ -11,7 +11,8 @@
  *   | {tmpl: Array<string|Expr|null>} | {of: Expr, at: string|number}} Expr what an expression may stand
  *   for: a string, a name with its members, a parameter of the function around it, any of several, a
  *   function by what it returns, a class made, a call, an array, an object with those spread into it, a
- *   string put together from parts, a member or an element of another. null where a part is not known
+ *   string put together from parts, a member or an element of another. null where a part is not known,
+ *   among the answers of a function and the sides of a condition too
  * @typedef {Map<string, () => Expr|null>} Scope the names of the functions around, by what they hold
  */
 
@@ -23,12 +24,14 @@ const IN_BODY = [...FUNCTIONS, 'class_body', 'return_statement', 'variable_decla
 const PATTERNS = new Set(['object_pattern', 'array_pattern']);
 
 const LONGEST_TEXT = 120; // longer strings are data, and would swell the cached facts
-const LARGEST_VALUE = 8192; // as JSON; a table of this many entries is data as well
+const LARGEST_VALUE = 8192; // as JSON; a table of this many entries is data as well, but for those giving an array
 const LARGEST_FUNCTION = 512; // as JSON; one that makes a key says little more than the key
 const MOST_ANSWERS = 4; // a function returning more than this leads to no key in particular
 const CHANGES = '(?:(?:[-+*/%&|^]|\\*\\*|<<|>>>?|&&|\\|\\||\\?\\?)?=(?![=>])|\\+\\+|--)';
 const MEMBERS = '(?:\\.[\\w$]+|\\[[^\\]]*\\])';
 const CHANGERS = '\\.(?:push|pop|shift|unshift|splice|sort|reverse|fill|copyWithin)\\(';
+const SET = new RegExp(`\\s*${CHANGES}`, 'y');
+const SET_WITHIN = new RegExp(`${MEMBERS}+\\s*${CHANGES}|${MEMBERS}*${CHANGERS}`, 'y');
 // components and hooks: what they return is no key, and there are many of them
 const RENDERS = /^(use[A-Z]|[A-Z][a-z])/;
 // what the language itself is called for gives no key, but for an object it freezes
@@ -54,10 +57,16 @@ export function pathOf(n) {
 
 const member = (e, at) => (!e ? null : 'ref' in e && typeof at === 'string' && /^[\w$]+$/.test(at) ? { ref: `${e.ref}.${at}` } : { of: e, at });
 
-/** Whether a name declared before `rest` is given another value there, or what it holds is changed. */
-function changes(name, rest, holds) {
-  const id = `(?<![\\w$.])${name.replaceAll('$', '\\$')}`;
-  return new RegExp(`${id}\\s*${CHANGES}`).test(rest) || (holds && new RegExp(`${id}(?:${MEMBERS}+\\s*${CHANGES}|${MEMBERS}*${CHANGERS})`).test(rest));
+/** Whether a name declared before `from` is given another value after it, or what it holds is changed. */
+function changes(name, text, from, holds) {
+  for (let i = text.indexOf(name, from); i >= 0; i = text.indexOf(name, i + name.length)) {
+    if (i && /[\w$.]/.test(text[i - 1])) continue;
+    for (const re of holds ? [SET, SET_WITHIN] : [SET]) {
+      re.lastIndex = i + name.length;
+      if (re.test(text)) return true;
+    }
+  }
+  return false;
 }
 const holdsMore = (e) => Boolean(e && ('list' in e || 'obj' in e));
 
@@ -100,7 +109,10 @@ function objectOf(n, scope) {
   return { obj: Object.fromEntries(obj), ...(known.length && { with: known }) };
 }
 
-const anyOf = (es) => { const any = es.filter(Boolean); return any.length > 1 ? { any } : any[0] ?? null; };
+/** One of several; what was not read stands among them once, or the rest would pass for all there is. */
+const anyOf = (es) => { const any = answers(es); return any.length > 1 ? { any } : any[0] ?? null; };
+const answers = (es) => { const known = es.filter(Boolean); return known.length && known.length < es.length ? [...known, null] : known; };
+const isNothing = (n) => !n || n.type === 'null' || n.type === 'undefined';
 const named = (name, scope) => (scope.has(name) ? scope.get(name)() : { ref: name });
 
 /**
@@ -117,7 +129,7 @@ export function exprOf(n, scope = new Map()) {
   const text = stringOf(n);
   if (text !== null) return text.length > LONGEST_TEXT ? null : { text };
   switch (n.type) {
-    case 'identifier': return named(n.text, scope);
+    case 'identifier': case 'shorthand_property_identifier': return named(n.text, scope);
     case 'member_expression': return member(go(field('object')), field('property').text);
     case 'subscript_expression': {
       const at = field('index');
@@ -127,10 +139,10 @@ export function exprOf(n, scope = new Map()) {
     case 'array': return { list: real(n).map((c) => { const e = go(c); return e && c.type === 'spread_element' ? { spread: e } : e; }) };
     case 'object': return objectOf(n, scope);
     case 'template_string': return templateOf(n, scope);
-    case 'ternary_expression': return anyOf([go(field('consequence')), go(field('alternative'))]);
+    case 'ternary_expression': return anyOf([field('consequence'), field('alternative')].filter((x) => !isNothing(x)).map(go));
     case 'binary_expression': switch (field('operator')?.type) {
       case '&&': return go(field('right'));
-      case '||': case '??': return anyOf([go(field('left')), go(field('right'))]);
+      case '||': case '??': return anyOf([field('left'), field('right')].filter((x) => !isNothing(x)).map(go));
       case '+': return joined([go(field('left')), go(field('right'))]);
       default: return null;
     }
@@ -178,10 +190,12 @@ function bound(pattern, from) {
  * leads to it: most of a function has no part in what it returns.
  * @param {import('web-tree-sitter').Node} fn
  * @param {Scope} [around] names of the functions around it, which are not known within
- * @returns {{found: Expr[], scope: Scope}}
+ * @param {{running?: boolean}} [opts] running: read from within, where `around` holds what it says and
+ *   the parameters are what only the run knows
+ * @returns {{found: Array<Expr|null>, scope: Scope}} found: null last when one of the answers was not read
  */
-export function readFunction(fn, around = new Map()) {
-  const scope = new Map([...around.keys()].map((name) => [name, () => null]));
+export function readFunction(fn, around = new Map(), { running = false } = {}) {
+  const scope = running ? new Map(around) : new Map([...around.keys()].map((name) => [name, () => null]));
   const body = fn.childForFieldName('body');
   const text = body?.text ?? '';
   const bind = (pattern, from, start) => {
@@ -192,7 +206,7 @@ export function readFunction(fn, around = new Map()) {
         reading = true;
         const e = value();
         reading = false;
-        return e && changes(name, text.slice(start), holdsMore(e)) ? null : e;
+        return e && changes(name, text, start, holdsMore(e)) ? null : e;
       });
     }
   };
@@ -200,7 +214,7 @@ export function readFunction(fn, around = new Map()) {
   params.forEach((p, i) => {
     const pattern = p.childForFieldName('pattern') ?? p;
     const rest = pattern.type === 'rest_pattern';
-    bind(rest ? real(pattern)[0] : pattern, () => ({ param: i, ...(rest && { rest }) }), 0);
+    bind(rest ? real(pattern)[0] : pattern, () => (running ? null : { param: i, ...(rest && { rest }) }), 0);
   });
   if (!body) return { found: [], scope };
   if (body.type !== 'statement_block') return { found: [exprOf(body, scope)].filter(Boolean), scope };
@@ -208,7 +222,7 @@ export function readFunction(fn, around = new Map()) {
   let inside = -1; // the end of the function within that is being passed over
   for (const n of body.descendantsOfType(IN_BODY)) {
     if (n.startIndex < inside) continue;
-    if (n.type === 'return_statement') { const e = exprOf(real(n)[0], scope); if (e) found.push(e); }
+    if (n.type === 'return_statement') { if (!running && !isNothing(real(n)[0])) found.push(exprOf(real(n)[0], scope)); }
     else if (n.type === 'variable_declarator') bind(n.childForFieldName('name'), () => exprOf(n.childForFieldName('value'), scope), n.endIndex - body.startIndex);
     else if (n.type === 'for_in_statement') bind(n.childForFieldName('left'), () => null, 0);
     else {
@@ -216,8 +230,29 @@ export function readFunction(fn, around = new Map()) {
       inside = n.endIndex;
     }
   }
-  return { found, scope };
+  return { found: answers(found), scope };
 }
+
+/** What was read of the functions of a tree, for the next node in one of them. */
+const scopes = new WeakMap();
+
+/**
+ * The names the functions around a node hold, as they are when it runs.
+ * @param {import('web-tree-sitter').Node} n
+ * @returns {Scope}
+ */
+export function scopeAt(n) {
+  let fn = n.parent;
+  while (fn && !FUNCTIONS.has(fn.type)) fn = fn.parent;
+  if (!fn) return new Map();
+  if (!scopes.has(n.tree)) scopes.set(n.tree, new Map());
+  const known = scopes.get(n.tree);
+  if (!known.has(fn.id)) known.set(fn.id, readFunction(fn, scopeAt(fn), { running: true }).scope);
+  return known.get(fn.id);
+}
+
+/** Whether following names could tell more of an expression than it says itself. */
+export const leads = (e) => Boolean(e && ('ref' in e || e.call || [...(e.any ?? e.list ?? e.tmpl ?? []), e.of, e.spread].some((x) => typeof x === 'object' && leads(x))));
 
 // --- Values of a file ---
 
@@ -246,8 +281,9 @@ function keyed(e, { given = false, names = false } = {}) {
       const obj = Object.entries(kept.obj).filter(([, v]) => starts(v));
       const spread = kept.with?.filter(starts);
       return obj.length || spread?.length ? { obj: Object.fromEntries(obj), ...(spread?.length && { with: spread }) } : null;
-    }).filter(Boolean);
-    return fn.length && fn.length <= MOST_ANSWERS && JSON.stringify(fn).length <= LARGEST_FUNCTION ? { fn } : null;
+    });
+    const told = answers(fn);
+    return told.length && told.length <= MOST_ANSWERS && JSON.stringify(told).length <= LARGEST_FUNCTION ? { fn: told } : null;
   }
   if ('new' in e) return e.new ? { new: e.new } : null;
   if (e.of) { const of = go(e.of); return of && { of, at: e.at }; }
@@ -269,6 +305,13 @@ function keyed(e, { given = false, names = false } = {}) {
   return { call: e.call, ...(args.length && { args }) };
 }
 
+/** A value small enough to keep: of a large object, what may be keys. */
+function sized(e) {
+  if (!e || JSON.stringify(e).length <= LARGEST_VALUE) return e;
+  const obj = Object.entries(e.obj ?? {}).filter(([, v]) => givesList(v));
+  return obj.length ? { ...e, obj: Object.fromEntries(obj) } : null;
+}
+
 /**
  * What the constants, functions, enum members and static fields a file declares at its top stand for,
  * by name; a member of a type under `Type.member`, and what is exported by default under `default`.
@@ -281,8 +324,8 @@ export function valuesOf(root, { every = false } = {}) {
   const values = [];
   const text = root.text;
   const keep = (name, e, after) => {
-    const kept = every ? e : keyed(e);
-    if (kept && (every || JSON.stringify(kept).length <= LARGEST_VALUE) && !(after !== undefined && changes(name, text.slice(after), holdsMore(kept)))) values.push([name, kept]);
+    const kept = every ? e : sized(keyed(e));
+    if (kept && !(after !== undefined && changes(name, text, after, holdsMore(kept)))) values.push([name, kept]);
   };
   const renders = (name, n) => !every && n && FUNCTIONS.has(n.type) && RENDERS.test(name);
 

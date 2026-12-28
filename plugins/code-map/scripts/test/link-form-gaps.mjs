@@ -10,7 +10,6 @@
  */
 
 export const TICKETS = {
-  K4: 'K4 values.mjs, 키 상수·키 함수·팩토리 객체',
   K5: 'K5 URL 상수와 클래스 필드의 base',
   K6: 'K6 value-packs.mjs, 액션·thunk·slice·그룹',
   K7: 'K7 NgRx 클래스 액션, isAnyOf, 액션이 아닌 dispatch 빼기',
@@ -26,37 +25,6 @@ const IMPORTED = 'a name standing for a key is not followed to the file declarin
 
 /** @type {Record<string, {missing?: string[], extra?: string[], vanished?: string[], why: string, ticket: string|null}>} */
 export const FORM_GAPS = {
-  'tanstack-constant': {
-    missing: ['write.ts:3 -> read.tsx:3 state query/todo/list fact'],
-    extra: ['read.tsx:3 state dynamic-key', 'write.ts:3 state dynamic-key'],
-    why: IMPORTED,
-    ticket: TICKETS.K4,
-  },
-  'tanstack-first-element': {
-    missing: ['write.ts:3 -> read.tsx:3 state query/todo/:param fact'],
-    extra: ['read.tsx:3 state dynamic-key', 'write.ts:3 state dynamic-key'],
-    why: IMPORTED,
-    ticket: TICKETS.K4,
-  },
-  'tanstack-function': {
-    missing: ['write.ts:3 -> read.tsx:3 state query/todo/detail/:param fact'],
-    extra: ['read.tsx:3 state dynamic-key', 'write.ts:3 state dynamic-key'],
-    why: IMPORTED,
-    ticket: TICKETS.K4,
-  },
-  'tanstack-conditional': {
-    missing: ['write.ts:3 -> read.tsx:3 state query/todo/done inferred', 'write.ts:3 -> read.tsx:3 state query/todo/open inferred'],
-    extra: ['read.tsx:3 state dynamic-key'],
-    vanished: ['write.ts:3 state'],
-    why: 'a key function is not followed into what it returns, so neither of its keys is known',
-    ticket: TICKETS.K4,
-  },
-  'tanstack-factory': {
-    missing: ['write.ts:3 -> read.tsx:3 state query/todos/list/:param fact'],
-    extra: ['read.tsx:3 state dynamic-key', 'write.ts:3 state dynamic-key'],
-    why: IMPORTED,
-    ticket: TICKETS.K4,
-  },
   'tanstack-options': {
     missing: ['write.ts:3 -> def.ts:2 state query/todo/:param fact', 'write.ts:3 -> read.tsx:3 state query/todo/:param fact'],
     extra: ['write.ts:3 state dynamic-key'],

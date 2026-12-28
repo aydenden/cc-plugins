@@ -84,6 +84,29 @@ export const FORMS = {
     },
     links: Q('todos/detail/:param'),
   },
+  'tanstack-local': {
+    lib: 'TanStack Query', form: 'a key kept in a constant of the component, given by its name',
+    files: {
+      'def.ts': ["export const todoKeys = { list: (id) => ['todo', id] };"],
+      'read.tsx': [TANSTACK, "import { todoKeys } from './def';", 'export function useTodo(id) { const queryKey = todoKeys.list(id); return useQuery({ queryKey, queryFn }); } // @state'],
+      'write.ts': [TANSTACK, "import { todoKeys } from './def';", 'export const save = (client, id) => { const key = todoKeys.list(id); return () => client.setQueryData(key, 1); }; // @state'],
+    },
+    links: Q('todo/:param'),
+  },
+  'tanstack-shadowed': {
+    lib: 'TanStack Query', form: 'a parameter with the name of a constant of the file',
+    files: {
+      'def.ts': ["export const TODO = 'todo';"],
+      'read.tsx': [TANSTACK, "import { TODO } from './def'; const id = 'fixed';", 'export const useTodo = (id) => useQuery({ queryKey: [TODO, id], queryFn }); // @state'],
+      'write.ts': [TANSTACK, "import { TODO } from './def';", "export const save = (client) => client.setQueryData([TODO, 'fixed'], 1); // @state"],
+    },
+    excluded: { 'read.tsx:3 state': 'the only write is of another key', 'write.ts:3 state': 'no reader is known to use this key' },
+  },
+  'tanstack-default': {
+    lib: 'TanStack Query', form: 'a factory object exported by default',
+    files: { 'def.ts': ["export default { all: ['todo'] };"], ...query("import keys from './def';", 'keys.all', 'keys.all') },
+    links: Q('todo'),
+  },
   'tanstack-changed-array': {
     lib: 'TanStack Query', form: 'a key array changed after it is made',
     files: {

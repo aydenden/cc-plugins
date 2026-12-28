@@ -84,7 +84,7 @@ test('only the files whose text changed are read again, and the rest of a repo s
 test('an edit of graph code reads nothing again', async (t) => {
   const dir = scratch(t);
   await readWith(dir, edited(dir));
-  for (const file of ['graph.mjs', 'link.mjs', 'routes.mjs', 'names.mjs', 'di.mjs', 'di-tokens.mjs', 'schemas.mjs', 'resolve.mjs']) {
+  for (const file of ['graph.mjs', 'link.mjs', 'routes.mjs', 'names.mjs', 'values.mjs', 'di.mjs', 'di-tokens.mjs', 'schemas.mjs', 'resolve.mjs']) {
     assert.deepEqual((await readWith(dir, edited(dir, file, comment))).parsed, [], file);
   }
 });

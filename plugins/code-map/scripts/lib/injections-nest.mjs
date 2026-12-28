@@ -31,7 +31,7 @@ function factoryOf(fn) {
   return { found, made: fn.childForFieldName('body')?.descendantsOfType(['new_expression']).map((n) => exprOf(n, scope)) ?? [] };
 }
 /** Several written at once, as an array or either side of a condition, each on its own. */
-const each = (e) => (e.any ?? e.list ?? [e]).map((x) => x?.spread ?? x).filter(Boolean);
+const each = (e) => (e?.any ?? e?.list ?? [e]).map((x) => x?.spread ?? x).filter(Boolean);
 
 const decoratorsOf = (n) => [...kids(n, 'decorator'), ...(n.parent?.type === 'export_statement' ? kids(n.parent, 'decorator') : [])].map((d) => exprOf(d.namedChildren[0]));
 const heritageOf = (n) => (n.type === 'interface_declaration' ? kids(n, 'extends_type_clause') : kids(kids(n, 'class_heritage')[0], 'extends_clause').concat(kids(kids(n, 'class_heritage')[0], 'implements_clause')))

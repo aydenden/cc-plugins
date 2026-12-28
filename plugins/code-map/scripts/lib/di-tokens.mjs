@@ -13,7 +13,8 @@ const DEPTH = 12; // a chain of constants and calls longer than this is a circle
  */
 function plain(e) {
   if (!e || 'obj' in e || 'tmpl' in e || 'of' in e) return null;
-  return 'list' in e ? { any: e.list.map((x) => plain(x?.spread ?? x)).filter(Boolean) } : e;
+  if ('list' in e || 'any' in e) return { any: (e.list ?? e.any).map((x) => plain(x?.spread ?? x)).filter(Boolean) };
+  return 'fn' in e ? { fn: e.fn.filter(Boolean) } : e;
 }
 
 /** What a file declares under a name, looking into the objects it is a member of. */

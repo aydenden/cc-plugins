@@ -1,10 +1,12 @@
 {
   "bulletproof-react": {
-    "links": {},
+    "links": {
+      "state fact": 3
+    },
     "unresolved": {
       "http base-unknown": 102,
       "http dynamic-key": 4,
-      "state dynamic-key": 29
+      "state dynamic-key": 25
     },
     "factsBytes": 339703
   },
@@ -12,7 +14,8 @@
     "links": {
       "event fact": 104,
       "http fact": 1,
-      "state fact": 58
+      "state fact": 81,
+      "state inferred": 11
     },
     "unresolved": {
       "http base-unknown": 63,
@@ -20,7 +23,7 @@
       "http env-missing": 1,
       "http no-literal": 1,
       "state base-unknown": 606,
-      "state dynamic-key": 60
+      "state dynamic-key": 38
     },
     "factsBytes": 2757322
   },
@@ -28,7 +31,8 @@
     "links": {
       "event fact": 28,
       "http fact ?": 2,
-      "state fact": 14
+      "state fact": 954,
+      "state inferred": 9
     },
     "unresolved": {
       "event dynamic-key": 1,
@@ -36,7 +40,7 @@
       "http dynamic-key": 39,
       "http no-literal": 5,
       "state base-unknown": 55,
-      "state dynamic-key": 464
+      "state dynamic-key": 33
     },
     "factsBytes": 3577237
   },
@@ -86,14 +90,14 @@
   "fullstackhero": {
     "links": {
       "rpc inferred": 1,
-      "state fact": 342,
+      "state fact": 364,
       "table inferred": 31
     },
     "unresolved": {
       "http dynamic-key": 12,
       "http no-literal": 9,
       "state base-unknown": 2,
-      "state dynamic-key": 38
+      "state dynamic-key": 21
     },
     "factsBytes": 4044626
   },
@@ -155,14 +159,13 @@
   },
   "Sonarr": {
     "links": {
-      "event fact": 2,
-      "state fact": 1
+      "event fact": 2
     },
     "unresolved": {
       "http base-unknown": 20,
       "http dynamic-key": 172,
       "http no-literal": 1,
-      "state dynamic-key": 16
+      "state dynamic-key": 18
     },
     "factsBytes": 7488170
   },
@@ -203,7 +206,7 @@
       "http fact ?": 2,
       "http inferred": 3,
       "http inferred ?": 10,
-      "state fact": 6
+      "state fact": 549
     },
     "unresolved": {
       "http base-unknown": 1,
@@ -211,20 +214,21 @@
       "http env-missing": 43,
       "http no-literal": 48,
       "state base-unknown": 35,
-      "state dynamic-key": 393
+      "state dynamic-key": 14
     },
     "factsBytes": 15641203
   },
   "SigNoz": {
     "links": {
-      "state fact": 39
+      "state fact": 234,
+      "state inferred": 23
     },
     "unresolved": {
       "http base-unknown": 851,
       "http dynamic-key": 15,
       "http no-literal": 4,
       "state base-unknown": 34,
-      "state dynamic-key": 264
+      "state dynamic-key": 26
     },
     "factsBytes": 10076241
   },

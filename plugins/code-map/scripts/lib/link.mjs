@@ -15,6 +15,7 @@ import { compareSchemas } from './schemas.mjs';
  * @property {'http'|'rpc'|'event'|'table'|'state'} kind
  * @property {string} role which end of the join: a call or the route serving it, and so on (ROLES)
  * @property {Part[]} parts the key as written, in pieces
+ * @property {import('./exprs.mjs').Expr} [key] what of the key is to be followed to other files; parts holds the rest
  * @property {string} [method] HTTP method; `*` for any
  * @property {string} file
  * @property {number} line
