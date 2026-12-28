@@ -1,0 +1,14 @@
+{
+  "repos": {
+    "Kavita": {"url": "https://github.com/Kareadita/Kavita.git", "commit": "40032ff080376b316b4f21ad019b046e1f7efad4"},
+    "Sonarr": {"url": "https://github.com/Sonarr/Sonarr.git", "commit": "f8e9c8e6c363f4d8a225332f772afcff858f1109"},
+    "novu": {"url": "https://github.com/novuhq/novu.git", "commit": "9cbb9ebe587c8d11bff6d434964a859ee8d6e06d"}
+  },
+  "targets": {
+    "Kavita": {"repo": "Kavita", "side": "routes", "doc": "openapi.json", "files": "^Kavita.*\\.cs$", "expect": {"requests": 575, "reached": 58}},
+    "Sonarr V3": {"repo": "Sonarr", "side": "routes", "doc": "src/Sonarr.Api.V3/openapi.json", "files": "^src/Sonarr\\.(Api\\.V3|Http)/", "expect": {"requests": 240, "reached": 5}},
+    "Sonarr V5": {"repo": "Sonarr", "side": "routes", "doc": "src/Sonarr.Api.V5/openapi.json", "files": "^src/Sonarr\\.(Api\\.V5|Http)/", "expect": {"requests": 242, "reached": 5}},
+    "Novu": {"repo": "novu", "side": "routes", "doc": "apps/api/swagger-spec.json", "files": "^apps/api/src/", "expect": {"requests": 60, "reached": 0}},
+    "Kavita web": {"repo": "Kavita", "side": "calls", "doc": "openapi.json", "files": "^UI/Web/src/.*\\.ts$", "expect": {"calls": 472, "reached": 0}}
+  }
+}
