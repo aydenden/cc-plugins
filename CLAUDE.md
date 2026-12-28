@@ -44,8 +44,6 @@ rather than defining it inline.
 
 ## Tests
 
-Two runners, both must pass:
-
 의존성이 있는 플러그인은 그 폴더에서 `npm ci --ignore-scripts` 를 먼저 한다. 로컬에서는 자동 설치가 돌지 않는다.
 
 import 정확도 테스트는 공개 저장소를 받아 둔 채로 돈다. 처음 한 번 아래를 실행한다. 없으면 건너뛰지 않고 실패한다.
@@ -60,10 +58,16 @@ node shared/import-accuracy/nest-di.mjs           # 같은 곳에 약 220MB 를 
 추출 결과가 달라지면 이 테스트가 파일 이름을 대며 실패한다. 의도한 변화면 `--update` 로 `baseline.json` 을
 다시 쓰고, 새 항목마다 받아들이는 이유를 적는다. DI 프레임워크 저장소의 기준은 `di-baseline.json` 이다.
 
+작업 중에는 바뀐 플러그인의 테스트만 돌리고, push 전에 전부를 한 번 돌린다.
+
 ```bash
-node --test "plugins/**/*.test.mjs" "shared/**/*.test.mjs"
-for f in $(find plugins -name '*.test.sh'); do bash "$f"; done
+node shared/run-tests.mjs            # main 이후 바뀐 플러그인. --since HEAD 는 커밋 전 변경만
+node shared/run-tests.mjs code-map   # 이름을 댄 플러그인. 저장소 도구는 repo
+node shared/run-tests.mjs --all      # 전부. push 전에 반드시
 ```
+
+첫 줄에 돌린 영역과 돌리지 않은 영역을 적는다. `shared/test` 의 새 파일이 저장소 도구의 것이면
+`run-tests.mjs` 의 `REPO_TESTS` 에 적는다. 적지 않으면 code-map 의 것으로 친다.
 
 Decision logic never touches the filesystem; I/O lives in an adapter so pure
 functions can be stubbed. Keep that split.
