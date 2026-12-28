@@ -109,7 +109,11 @@ const ASPNET_VERB = '^Http(Get|Post|Put|Patch|Delete|Head|Options)$';
 export const CONTROLLER_BASE = /^(Controller|ControllerBase|ApiController|ODataController)$/;
 const TRPC_ROUTER = '^([\\w$]+\\.)?(router|createTRPCRouter)$';
 const GQL_ROOT = '^(Query|Mutation|Subscription)$';
-const QUERY = { langs: JS, kind: 'state', scope: 'query' };
+/** The first segment of a key that is an array, compared cell by cell. */
+export const CELL_SCOPE = 'query';
+/** A slash within a cell of such a key, which parts no cells. */
+export const INNER = '\u0004';
+const QUERY = { langs: JS, kind: 'state', scope: CELL_SCOPE };
 /** What another library calls `useQuery` takes a document by its name. */
 const OPTIONS = { key: 'queryKey', segments: true, options: '^(@tanstack/|react-query$)' };
 /** The first segment of an action's key. */

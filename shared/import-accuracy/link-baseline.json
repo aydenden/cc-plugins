@@ -1,8 +1,8 @@
 {
   "bulletproof-react": {
     "links": {
-      "state fact": 100,
-      "state inferred": 74
+      "state fact": 83,
+      "state inferred": 52
     },
     "unresolved": {
       "http base-unknown": 99,
@@ -90,7 +90,7 @@
     "links": {
       "http inferred": 181,
       "rpc inferred": 1,
-      "state fact": 343,
+      "state fact": 340,
       "table inferred": 31
     },
     "unresolved": {
@@ -217,8 +217,8 @@
     "links": {
       "event fact": 1,
       "http inferred": 1,
-      "state fact": 75,
-      "state inferred": 234
+      "state fact": 63,
+      "state inferred": 153
     },
     "unresolved": {
       "http base-unknown": 1087,

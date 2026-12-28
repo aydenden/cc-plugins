@@ -5,14 +5,14 @@
  */
 
 /**
- * @typedef {{text: string} | {ref: string} | {param: number, rest?: true} | {any: Expr[]} | {fn: Expr[]}
+ * @typedef {{text: string} | {ref: string} | {param: number, rest?: true, id?: true} | {any: Expr[]} | {fn: Expr[]}
  *   | {new: string, args?: Array<Expr|null>} | {call: string, args?: Array<Expr|null>}
  *   | {list: Array<Expr|{spread: Expr}|null>} | {obj: Record<string, Expr|null>, with?: Expr[]}
- *   | {tmpl: Array<string|Expr|null>} | {of: Expr, at: string|number} | {env: string} | {url: Expr, under: Expr|null}} Expr what an expression may stand
+ *   | {tmpl: Array<string|Expr|null>} | {of: Expr, at: string|number} | {env: string} | {url: Expr, under: Expr|null} | {id: true}} Expr what an expression may stand
  *   for: a string, a name with its members, a parameter of the function around it, any of several, a
  *   function by what it returns, a class made, a call, an array, an object with those spread into it, a
- *   string put together from parts, a member or an element of another, a variable of the environment, a URL that goes
- *   under a base unless it is whole. null where a part is not known,
+ *   string put together from parts (`id` a parameter named as one), a member or an element of another, a variable of the environment, a URL that goes
+ *   under a base unless it is whole, an id not known. null where a part is not known,
  *   among the answers of a function and the sides of a condition too
  * @typedef {Map<string, (field?: string) => Expr|null>} Scope the names of the functions around, by what
  *   they hold; under `this`, the fields of the class around
@@ -44,6 +44,8 @@ const SET_WITHIN = new RegExp(`${MEMBERS}+\\s*${CHANGES}|${MEMBERS}*${CHANGERS}`
 const ENV = /^(?:import\.meta|process)\.env$/;
 /** Among the names of a scope, says a promise is of no use: what an async function returns is no key. */
 const NO_PROMISES = Symbol('no promises');
+/** A name of what holds an id: no object. */
+export const NAMES_ID = /^id$|Id$/;
 const forKeys = () => new Map([[NO_PROMISES, () => null]]);
 // components and hooks: what they return is no key, and there are many of them
 const RENDERS = /^(use[A-Z]|[A-Z][a-z])/;
@@ -264,7 +266,8 @@ export function readFunction(fn, around = new Map(), { running = false, given = 
   params.forEach((p, i) => {
     const pattern = p.childForFieldName('pattern') ?? p;
     const rest = pattern.type === 'rest_pattern';
-    bind(rest ? real(pattern)[0] : pattern, () => (given ? { param: i, ...(rest && { rest }) } : null), 0);
+    const id = pattern.type === 'identifier' && NAMES_ID.test(pattern.text);
+    bind(rest ? real(pattern)[0] : pattern, () => (given ? { param: i, ...(rest && { rest }), ...(id && { id }) } : null), 0);
   });
   if (!body) return { found: [], scope };
   if (body.type !== 'statement_block') return { found: [exprOf(body, scope)].filter(Boolean), scope };

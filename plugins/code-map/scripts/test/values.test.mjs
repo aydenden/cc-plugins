@@ -22,7 +22,7 @@ const UNKNOWN = { why: 'dynamic-key' };
 test('a cell not known is a parameter, and the rest of the key stays', () => {
   const key = reader({ ROOT: text('todo') });
   assert.deepEqual(key(list(ref('ROOT'), text('list'), null)), { keys: [['todo', 'list', null]] });
-  assert.deepEqual(key(list(ref('ROOT'), ref('id'), ref('lib.x'), { obj: { page: text('1') } })), { keys: [['todo', null, null, null]] });
+  assert.deepEqual(key(list(ref('ROOT'), ref('id'), ref('lib.x'), { obj: { page: text('1') } })), { keys: [['todo', null, null, { object: true }]] });
 });
 
 test('a key whose first cell is not known is none', () => {

@@ -629,6 +629,26 @@ export const FORMS = {
     links: ['module.ts:1 -> facade.ts:3 state store/albums fact'],
     excluded: { 'search.store.ts:3 state': 'the state it selects is its own' },
   },
+  'tanstack-cells': {
+    lib: 'TanStack Query', form: 'keys of one cell with slashes in it, compared cell by cell, written in place and made by functions of another file',
+    files: {
+      'keys.ts': ['export const one = ({ id }) => [`/api/users/${id}`] as const;', 'export const roles = ({ id }) => [`/api/users/${id}/roles`] as const;', "export const all = (params) => ['/api/users', ...(params ? [params] : [])] as const;"],
+      'one.tsx': ["import { one } from './keys';", 'export const useOne = (id) => useQuery({ queryKey: one({ id }), queryFn }); // @state'],
+      'roles.tsx': ["import { roles } from './keys';", 'export const useRoles = (id) => useQuery({ queryKey: roles({ id }), queryFn }); // @state', "export const useTeam = () => useQuery({ queryKey: ['/api/team/roles'], queryFn }); // @state"],
+      'write.ts': ["import { one, all } from './keys';", 'export const a = (id) => queryClient.invalidateQueries({ queryKey: one({ id }) }); // @state', 'export const b = () => queryClient.invalidateQueries({ queryKey: all() }); // @state', "export const c = () => queryClient.invalidateQueries({ queryKey: ['/api/team'] }); // @state"],
+    },
+    links: ['write.ts:2 -> one.tsx:2 state query/api/users/:param fact'],
+    excluded: { 'roles.tsx:2 state': 'its one cell is another', 'roles.tsx:3 state': 'its one cell is another', 'write.ts:3 state': 'no query has that cell', 'write.ts:4 state': 'no query has that cell' },
+  },
+  'tanstack-object-cell': {
+    lib: 'TanStack Query', form: 'an id where another key has an object, made by functions and written in place',
+    files: {
+      'one.ts': ["export const oneOptions = (todoId: string) => queryOptions({ queryKey: ['todos', todoId], queryFn }); // @state"],
+      'page.ts': ["export const pageOptions = ({ page }) => queryOptions({ queryKey: ['todos', { page }], queryFn }); // @state"],
+      'write.ts': ["import { oneOptions } from './one';", 'export const a = (todo) => queryClient.refetchQueries({ queryKey: oneOptions(todo.id).queryKey }); // @state', "export const b = (todo) => queryClient.refetchQueries({ queryKey: ['todos', todo.id] }); // @state", "export const c = (filter) => queryClient.refetchQueries({ queryKey: ['todos', filter] }); // @state"],
+    },
+    links: ['write.ts:2 -> one.ts:1 state query/todos/:param fact', 'write.ts:3 -> one.ts:1 state query/todos/:param fact', 'write.ts:4 -> one.ts:1 state query/todos/:param fact', 'write.ts:4 -> page.ts:1 state query/todos/:param fact'],
+  },
   'state-in-tests': {
     lib: 'TanStack Query', form: 'a write without a key, in the app and in a test; a write of a test with a key; and two tests of one key',
     files: {

@@ -6,7 +6,7 @@
  * environment values a key needs are passed in.
  */
 
-import { ANY_CASE, WHOLE_SCOPE } from './point-packs.mjs';
+import { ANY_CASE, CELL_SCOPE, INNER, WHOLE_SCOPE } from './point-packs.mjs';
 import { compareSchemas } from './schemas.mjs';
 
 /**
@@ -88,6 +88,11 @@ const weaker = (a, b) => CONF[Math.min(CONF.indexOf(a), CONF.indexOf(b))];
 
 // stands for a substituted value inside the text of a key while it is cut into segments
 const HOLE = '\u0001';
+// the same where the value is known to be an object, or an id: neither is ever the other
+const HOLE_OBJECT = '\u0002';
+const HOLE_ID = '\u0003';
+const KNOWN_HOLE = /[\u0002\u0003]/g;
+const holeOf = (name) => (name.startsWith('{') ? HOLE_OBJECT : /(^|\.)id$|Id$/.test(name) ? HOLE_ID : HOLE);
 
 // one spelling per segment meaning across routers: `{id}` `:id` `[id]` `${id}`, catch-alls, groups
 function segmentOf(s) {
@@ -120,8 +125,23 @@ function segmentsOf(text) {
     .split('/').filter(Boolean).map(segmentOf).filter(Boolean);
 }
 
+/** The cell of an array key: a value alone keeps what is known of it, slashes in it part no cells. */
+function cellSegment(cell) {
+  if (cell === HOLE_OBJECT || cell === HOLE_ID) return cell;
+  return cell.replace(KNOWN_HOLE, HOLE).split(INNER).map((s) => s && segmentOf(s)).join(INNER);
+}
+
 /** The segments of a state key; of one compared whole, with the text around a value kept. */
-const keySegments = (text) => (text.startsWith(`${WHOLE_SCOPE}/`) ? text.split('/').filter(Boolean).map((s) => s.replaceAll(HOLE, ':param')) : segmentsOf(text));
+function keySegments(text) {
+  if (text.startsWith(`${CELL_SCOPE}/`)) return text.split('/').filter(Boolean).map(cellSegment);
+  const plain = text.replace(KNOWN_HOLE, HOLE).replaceAll(INNER, '/');
+  return plain.startsWith(`${WHOLE_SCOPE}/`) ? plain.split('/').filter(Boolean).map((s) => s.replaceAll(HOLE, ':param')) : segmentsOf(plain);
+}
+
+const isHole = (s) => s === ':param' || s === HOLE_OBJECT || s === HOLE_ID;
+/** Whether two cells may be equal: one value not known is as good as another, but for an object and an id. */
+const sameCell = (a, b) => a === b || (isHole(a) && isHole(b) && (a === ':param' || b === ':param'));
+const spelledKey = (segments) => segments.map((s) => (isHole(s) ? ':param' : s)).join('/').replaceAll(INNER, '/').replace(/\/{2,}/g, '/');
 
 /**
  * Spell keys out: every prefix a point sits under — an instance base, a class route, a router and
@@ -141,7 +161,7 @@ function speller(points, env) {
     let text = '';
     for (const p of parts) {
       if ('lit' in p) text += p.lit;
-      else if ('param' in p) text += HOLE;
+      else if ('param' in p) text += holeOf(p.param);
       else if ('env' in p) {
         if (env[p.env] === undefined) return { why: 'env-missing' };
         // the environment says which server the repository talks to, so its host is no other service
@@ -179,7 +199,9 @@ function speller(points, env) {
     const above = under(p, new Set());
     if (above.why) return above;
     const mine = own(p.parts);
-    return mine.why ? mine : { texts: join(above.texts, mine.texts), tie: above.tie };
+    if (mine.why) return mine;
+    const texts = join(above.texts, mine.texts);
+    return { texts: p.kind === 'state' ? texts : texts.map((t) => t.replace(KNOWN_HOLE, HOLE)), tie: above.tie };
   };
 }
 
@@ -303,8 +325,8 @@ function meet(match, s, goals) {
     const n = s.segments.length;
     return goals.filter((g) => {
       const head = s.p.match === 'prefix' ? g.segments.slice(0, n) : g.segments;
-      return head.length === n && head.every((x, i) => x === s.segments[i]);
-    }).map((to) => ({ to, key: to.segments.join('/') }));
+      return head.length === n && head.every((x, i) => sameCell(x, s.segments[i]));
+    }).map((to) => ({ to, key: spelledKey(to.segments) }));
   }
   const found = { exact: [], fill: [] };
   for (const g of goals) {

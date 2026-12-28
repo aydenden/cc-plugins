@@ -7,9 +7,9 @@
  * turn the sites they match into points. Framework knowledge lives in the rows only.
  */
 
-import { IN_BODY, exprOf, keptAction, keptKey, keptOptions, leads, scopeAt } from './exprs.mjs';
+import { IN_BODY, NAMES_ID, exprOf, keptAction, keptKey, keptOptions, leads, scopeAt } from './exprs.mjs';
 import { appPrefixOf, endpointGroupOf, endpointOf } from './fast-endpoints.mjs';
-import { CLIENT_CALL, HOLDERS, ROWS } from './point-packs.mjs';
+import { CELL_SCOPE, CLIENT_CALL, HOLDERS, INNER, ROWS } from './point-packs.mjs';
 import { builderOf, extensionOf, groupOf, mountOf } from './route-groups.mjs';
 import { routeTokens } from './route-tokens.mjs';
 import { mayBeUrl, pathOnly, wrapsOf } from './urls.mjs';
@@ -855,12 +855,13 @@ function nested(parts, s, nest) {
  * so is an object (`{ id }`) or anything else; a key that is not an array is spelled as written,
  * or stands as a reference when it cannot be.
  */
-function segmentParts(a) {
-  if (!a?.arr) return a?.parts ?? [{ ref: 'expr', name: '?' }];
+function segmentParts(a, cells) {
+  const whole = (ps) => ps.map((p) => (cells && 'lit' in p ? lit(p.lit.replaceAll('/', INNER)) : p));
+  if (!a?.arr) return a?.parts ? whole(a.parts) : [{ ref: 'expr', name: '?' }];
   return a.arr.flatMap((e, i) => {
     let ps;
-    if (e.parts) ps = i ? e.parts.map((p) => (p.ref ? { param: p.name } : p)) : e.parts;
-    else ps = [{ param: e.obj ? Object.keys(e.obj).join(',') : '?' }];
+    if (e.parts) ps = whole(i ? e.parts.map((p) => (p.ref ? { param: p.name } : p)) : e.parts);
+    else ps = [{ param: e.obj ? `{${Object.keys(e.obj).join(',')}}` : '?' }];
     return i ? [lit('/'), ...ps] : ps;
   });
 }
@@ -895,6 +896,13 @@ function followed(a, parts, url = false) {
   const kept = keptKey(exprOf(a.node, scopeAt(a.node)));
   const e = url ? pathOnly(kept) : kept;
   return leads(e) || (e && !parts[0]?.lit && !parts[0]?.env) ? e : null;
+}
+
+/** An array key to be followed, with what is written of the cells that lead nowhere: an object, or an id by its name. */
+function withCells(key, { arr }) {
+  if (!arr || key?.list?.length > arr.length || !key?.list) return key;
+  const known = (e) => (e?.obj ? { obj: {} } : NAMES_ID.test(lastName(nameIn(e) ?? '')) ? { id: true } : null);
+  return { list: arr.map((e, i) => key.list[i] ?? known(e)) };
 }
 
 /**
@@ -1007,8 +1015,8 @@ function pointOf(row, s, path) {
     const a = argOf(from, t.key);
     const options = a || t.options === undefined ? undefined : optionsOf(s, t.options);
     if (!a && options === undefined && !t.optional) return null;
-    parts = a || options === null ? segmentParts(a) : [];
-    key = a?.node && row.langs.includes('js') ? followed(a, parts) : options ?? null;
+    parts = a || options === null ? segmentParts(a, row.scope === CELL_SCOPE) : [];
+    key = a?.node && row.langs.includes('js') ? withCells(followed(a, parts), a) : options ?? null;
     if (key) parts = [];
     // an object or a name that leads nowhere may be data for a function of the same name
     if (unsure && (a?.obj || (!key && !parts[0]?.lit))) return null;

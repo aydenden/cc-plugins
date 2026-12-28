@@ -59,7 +59,7 @@ test('a key kept as an expression holds only what may tell it: no object for a U
   ])), [
     'http call GET user:{KEY} base=cache @3',
     'http call GET key={"tmpl":["/api/",null,"/",{"ref":"KEY"}]} @4',
-    'state read query key={"list":[{"text":"todo"},null,{"ref":"KEY"}]} @5',
+    'state read query key={"list":[{"text":"todo"},{"id":true},{"ref":"KEY"}]} @5',
     'state read query key={"call":"KEY"} @7',
     'http call GET key={"tmpl":[{"ref":"KEY"},"/a"]} @8',
   ]);
@@ -566,7 +566,7 @@ test('TanStack Query: a query key array is the key, segment by segment; invalida
   ])), [
     'state read query/todos @1',
     'state read query key={"list":[{"text":"todo"},{"ref":"id"}]} @2',
-    'state write query/todo/{id} @3',
+    'state write query/todo/{{id}} @3',
     'state write query/todos match=prefix @4',
     'state write query/todos @5',
     'state write query match=prefix @6',

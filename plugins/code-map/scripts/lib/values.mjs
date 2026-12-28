@@ -4,11 +4,12 @@
  * declared (names.mjs). What a library's function makes is a row of value-packs.mjs.
  */
 
+import { NAMES_ID } from './exprs.mjs';
 import { OPTIONS_KEY, VALUE_ROWS } from './value-packs.mjs';
 
 /**
  * @typedef {import('./exprs.mjs').Expr} Expr
- * @typedef {string|null|{env: string}} Piece text, a value not known, or a variable of the environment
+ * @typedef {string|null|{env: string}|{object: true}|{id: true}} Piece text, a value not known, one known to be an object or an id, or a variable of the environment
  */
 
 export const DEPTH = 24; // a chain of names and calls longer than this is a circle
@@ -40,12 +41,14 @@ export function valueFinder(valuesOf) {
 
 /** What a cell of a key is spelled as: text, text around values not known, or null for one not known at all. */
 const cellOf = (v) => (v && 'text' in v ? v.text : v?.parts ?? null);
+/** A cell with what is known of a value whose text is not: an object, or an id. */
+const knownCell = (v) => (v?.obj ? { object: true } : v?.id ? { id: true } : cellOf(v));
 const asCell = (cell) => (typeof cell === 'string' ? { text: cell } : cell && { parts: cell });
 /** A first cell must say where the key starts: `v-${id}` could be any. */
 const starts = (cell) => (typeof cell === 'string' ? cell !== '' : typeof cell?.[0] === 'string' && cell[0].indexOf('/', 1) > 0);
 
 /** A cell that may be something not known is not known: a fallback beside it is no key of its own. */
-const sure = (vs) => (vs.length > 1 && vs.some((v) => !v || v.obj || v.fn || v.text === '') ? [null] : vs);
+const sure = (vs) => (vs.length > 1 && vs.some((v) => !v || v.obj || v.fn || v.id || v.text === '') ? [null] : vs);
 
 /** Whether a URL says its host. */
 const isWhole = (url) => /^[a-z][\w+.-]*:\/\//i.test(typeof url === 'string' ? url : url?.[0] ?? '');
@@ -106,12 +109,14 @@ export function keyReader(valuesOf, declared) {
     if (depth > DEPTH || ++steps > STEPS) throw new TooFar();
     const go = (x) => read(file, x, args, depth + 1);
     if (!e) return [null];
-    if ('text' in e) return [e];
+    if ('text' in e || (e.id && !('param' in e))) return [e];
     if ('env' in e) return [{ parts: [e] }];
     if ('param' in e) {
-      if (!args) return [null];
+      const unknown = [e.id ? { id: true } : null];
+      if (!args) return unknown;
       if (e.rest) return combined(args.slice(e.param).map((a) => a())).map((cells) => ({ cells }));
-      return args[e.param]?.() ?? [null];
+      const given = args[e.param]?.() ?? unknown;
+      return given.some(Boolean) ? given : unknown;
     }
     if (e.any) return e.any.flatMap(go);
     if (e.fn || e.obj) return [{ [e.fn ? 'fn' : 'obj']: e, file, args }];
@@ -121,7 +126,10 @@ export function keyReader(valuesOf, declared) {
     }
     if (e.tmpl) return combined(e.tmpl.map((p) => (typeof p === 'string' ? [p] : go(p).map(cellOf)))).map((parts) => together(parts.flat()));
     if (e.url) return go(e.url).flatMap((v) => (isWhole(cellOf(v)) ? [v] : combined([go(e.under).map(cellOf), ['/'], [cellOf(v)]]).map((parts) => together(parts.flat()))));
-    if (e.of) return go(e.of).flatMap((v) => member(v, e.at, depth));
+    if (e.of) {
+      const got = go(e.of).flatMap((v) => member(v, e.at, depth));
+      return got.some(Boolean) || !NAMES_ID.test(e.at) ? got : [{ id: true }];
+    }
     if (e.ref) return named(file, e.ref, depth);
     if (e.new) return named(file, `${e.new}.type`, depth);
     if (!e.call) return [null];
@@ -251,7 +259,7 @@ export function keyReader(valuesOf, declared) {
     return (typeof url === 'string' ? url : url?.[0]) ? [url] : null;
   });
   const spell = (v) => {
-    const key = v?.cells?.map(cellOf) ?? (v?.action ? [cellOf(v.action)] : [cellOf(v)]);
+    const key = v?.cells?.map(knownCell) ?? (v?.action ? [cellOf(v.action)] : [cellOf(v)]);
     return starts(key[0]) ? key : null;
   };
   return {

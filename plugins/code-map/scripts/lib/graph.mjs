@@ -15,7 +15,7 @@ import { grammarOf, narrowed, narrowOf, packOf } from './packs.mjs';
 import { declarationFinder } from './names.mjs';
 import { withConstants } from './constants-csharp.mjs';
 import { keyReader, valueFinder } from './values.mjs';
-import { ACTION_SCOPE, CLIENT_CALL, HOLDERS, ON_BUILDER } from './point-packs.mjs';
+import { ACTION_SCOPE, CELL_SCOPE, CLIENT_CALL, HOLDERS, INNER, ON_BUILDER } from './point-packs.mjs';
 import { pointKinds, RECEIVER_ROUTES } from './points.mjs';
 import { controllerRoutes, endpointRoutes, extensionFinder } from './routes.mjs';
 import { withSchemas } from './schemas.mjs';
@@ -1210,7 +1210,8 @@ function spelled({ key, maybe, ...p }, { keys, several, wrapped, none }) {
   if (maybe && p.kind === 'http' && !keys.some(([url]) => [url].flat().some((c) => typeof c === 'string' && c.includes('/')))) return [];
   if (keys?.length > 1 && p.id) return spelled({ ...p, key }, {});
   if (!keys) return [{ ...p, parts: [...p.parts, { ref: 'expr', name: '?' }] }];
-  const partOf = (c) => (typeof c === 'string' ? { lit: c } : c ?? { param: '?' });
+  const inCell = p.parts[0]?.lit === CELL_SCOPE;
+  const partOf = (c) => (typeof c === 'string' ? { lit: inCell ? c.replaceAll('/', INNER) : c } : c?.object ? { param: '{}' } : c?.id ? { param: 'id' } : c ?? { param: '?' });
   return keys.map((cells) => ({
     ...p, ...((several || wrapped) && { conf: 'inferred' }),
     parts: [...p.parts, ...cells.flatMap((c, i) => [...(i || p.parts.length ? [{ lit: '/' }] : []), ...(Array.isArray(c) ? c : [c]).map(partOf)])],

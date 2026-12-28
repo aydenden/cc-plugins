@@ -53,11 +53,11 @@ test('names taken apart from a value lead to their part of it', needsInstall, as
 });
 
 test('a function is what it returns, with its parameters by position', needsInstall, async () => {
-  assert.deepEqual(await valueOf("(id) => ['todo', id]"), { fn: [{ list: [text('todo'), { param: 0 }] }] });
+  assert.deepEqual(await valueOf("(id) => ['todo', id]"), { fn: [{ list: [text('todo'), { param: 0, id: true }] }] });
   assert.deepEqual(await valueOf("({ id }, ...more) => ['todo', id, more]"), { fn: [{ list: [text('todo'), { of: { param: 0 }, at: 'id' }, { param: 1, rest: true }] }] });
   assert.deepEqual(await valueOf("(q) => ['todo', q.page]"), { fn: [{ list: [text('todo'), { of: { param: 0 }, at: 'page' }] }] });
   assert.deepEqual(await valuesOf("export function key(id: string) { const root = 'todo'; if (!id) return [root]; return [root, id]; }"), {
-    key: { fn: [{ list: [text('todo')] }, { list: [text('todo'), { param: 0 }] }] },
+    key: { fn: [{ list: [text('todo')] }, { list: [text('todo'), { param: 0, id: true }] }] },
   });
   assert.deepEqual(await valuesOf("export function key(id = 1) { return ['todo', id]; }", 'keys.js'), { key: { fn: [{ list: [text('todo'), { param: 0 }] }] } });
 });
@@ -71,12 +71,12 @@ test('an answer or a side that is not known is said to be there; nothing returne
 
 test('a getter is its value, a method a function', needsInstall, async () => {
   assert.deepEqual(await valueOf("{ get all() { return ['a']; }, one(id) { return ['a', id]; } }"), {
-    obj: { all: { list: [text('a')] }, one: { fn: [{ list: [text('a'), { param: 0 }] }] } },
+    obj: { all: { list: [text('a')] }, one: { fn: [{ list: [text('a'), { param: 0, id: true }] }] } },
   });
 });
 
 test('a name of the function around is never taken for one of the file', needsInstall, async () => {
-  assert.deepEqual(await valueOf("(root) => (id) => ['todo', root, id]"), { fn: [{ fn: [{ list: [text('todo'), null, { param: 0 }] }] }] });
+  assert.deepEqual(await valueOf("(root) => (id) => ['todo', root, id]"), { fn: [{ fn: [{ list: [text('todo'), null, { param: 0, id: true }] }] }] });
   assert.deepEqual(await valuesOf("function f() { for (const root of all) return ['todo', root]; }"), { f: { fn: [{ list: [text('todo'), null] }] } });
 });
 
@@ -126,7 +126,7 @@ test('a string of several lines and a table too large to be keys are left out', 
 
 test('of what a function returns only what a key can start with is kept', needsInstall, async () => {
   assert.deepEqual(await valuesOf("export const f = (a) => ({ id: a.id, a, n: 1 }); export const id = (t) => t.id;"), {});
-  assert.deepEqual(await valueOf("(id) => ({ queryKey: ['todo', id], id })"), { fn: [{ obj: { queryKey: { list: [text('todo'), { param: 0 }] } } }] });
+  assert.deepEqual(await valueOf("(id) => ({ queryKey: ['todo', id], id })"), { fn: [{ obj: { queryKey: { list: [text('todo'), { param: 0, id: true }] } } }] });
   assert.deepEqual(await valueOf("(x) => x"), { fn: [{ param: 0 }] });
 });
 
@@ -143,7 +143,7 @@ test('a function handed to a call is kept only where it returns an array', needs
   assert.equal(await valueOf("wrap(async (req) => { return json({ ok: 'yes' }); })"), undefined, 'and a call given nothing known makes nothing known');
   assert.deepEqual(await valueOf('keyOf()'), { call: 'keyOf' });
   assert.deepEqual(await valueOf("makeKeys('todo', { list: (page) => [page], one: (id) => ({ queryKey: [id] }), ask: () => get('/a') })"), {
-    call: 'makeKeys', args: [text('todo'), { obj: { list: { fn: [{ list: [{ param: 0 }] }] }, one: { fn: [{ obj: { queryKey: { list: [{ param: 0 }] } } }] }, ask: null } }],
+    call: 'makeKeys', args: [text('todo'), { obj: { list: { fn: [{ list: [{ param: 0 }] }] }, one: { fn: [{ obj: { queryKey: { list: [{ param: 0, id: true }] } } }] }, ask: null } }],
   });
 });
 
