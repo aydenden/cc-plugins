@@ -71,6 +71,16 @@ export const DI_KIND = 'di';
 /** The link kinds, as `--kinds` names them. */
 export const LINK_KINDS = [...Object.keys(KINDS), DI_KIND];
 
+/** A file a test runner starts, which no other file imports: what it keeps in memory is its own. */
+const TEST_ENTRY = /[._-](test|spec)\.[cm]?[jt]sx?$/;
+
+/** Whether a write in the memory of an app may be seen where it is read; one without a key means all there is where it runs. */
+function sharesMemory(write, read) {
+  if (write.p.file === read.p.file) return true;
+  const tests = [write, read].filter((e) => TEST_ENTRY.test(e.p.file)).length;
+  return tests < (write.p.match === 'prefix' && write.segments.length === 1 ? 1 : 2);
+}
+
 const CONF = ['inferred', 'fact'];
 const weaker = (a, b) => CONF[Math.min(CONF.indexOf(a), CONF.indexOf(b))];
 
@@ -245,7 +255,7 @@ export function link(points, { env = {}, unread = [], sameApp = () => true } = {
       for (const { to, key } of met) {
         const [from, end] = [s, to];
         if (source === sink && from.p.file >= end.p.file) continue; // each pair once, never a file with itself
-        if (inApp && !sameApp(from.p.file, end.p.file)) continue;
+        if (inApp && !(sharesMemory(from, end) && sameApp(from.p.file, end.p.file))) continue;
         const schemas = compareSchemas(from.schema, end.schema);
         if (schemas === 'apart') continue;
         const id = `${index.get(from.p)}\0${index.get(end.p)}\0${key}`;

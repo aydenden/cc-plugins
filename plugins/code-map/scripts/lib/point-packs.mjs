@@ -279,7 +279,8 @@ export const ROWS = [
   { rule: 'store-slice', ...STORE, role: 'write', match: { site: 'call', callee: '^(createSlice|createFeature)$' }, take: { key: 'name', literal: true, follow: true, prefix: true } },
   { rule: 'store-feature', ...STORE, role: 'write', match: { site: 'call', callee: '^(StoreModule\\.forFeature|provideState)$' }, take: { key: [0, 'name'], literal: true, follow: 'text', prefix: true } },
   { rule: 'store-feature-selector', ...STORE, role: 'read', match: { site: 'call', callee: '^createFeatureSelector$' }, take: { key: 0, literal: true, follow: true } },
-  { rule: 'store-select', ...STORE, role: 'read', match: { site: 'call', callee: '^use\\w*Selector$|(^|\\.)select$' }, take: { key: 0, selector: true } },
+  // a component store selects from itself: `this.select(…)` is no read of the global one
+  { rule: 'store-select', ...STORE, role: 'read', match: { site: 'call', callee: '^use\\w*Selector$|^(?!this\\.select$)(.*\\.)?select$' }, take: { key: 0, selector: true } },
   { rule: 'store-selector-var', ...STORE, role: 'read', conf: 'inferred', match: { site: 'var', callee: '^select[A-Z]' }, take: { key: 0, selector: true } },
 
   // --- FE state: GraphQL client caches, keyed by the name of the document a query reads ---

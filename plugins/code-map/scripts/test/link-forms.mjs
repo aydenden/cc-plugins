@@ -619,6 +619,28 @@ export const FORMS = {
     excluded: { 'read.ts:3 state': 'nothing in the example sends it', 'write.ts:3 state': NOT_ACTION, 'write.ts:5 state': NOT_ACTION, 'write.ts:6 state': NOT_ACTION },
     unresolved: ['write.ts:7 state dynamic-key'],
   },
+  'component-store-select': {
+    lib: 'NgRx', form: 'select of the global store, and of the component store a class is itself',
+    files: {
+      'module.ts': ["export const feature = StoreModule.forFeature('albums', reducer); // @state"],
+      'facade.ts': ['export class Facade {', '  constructor(private store: Store) {}', '  albums$ = this.store.select((s) => s.albums); // @state', '}'],
+      'search.store.ts': ["import { ComponentStore } from '@ngrx/component-store';", 'export class SearchStore extends ComponentStore<SearchState> {', '  readonly albums$ = this.select((s) => s.albums); // @state', '}'],
+    },
+    links: ['module.ts:1 -> facade.ts:3 state store/albums fact'],
+    excluded: { 'search.store.ts:3 state': 'the state it selects is its own' },
+  },
+  'state-in-tests': {
+    lib: 'TanStack Query', form: 'a write without a key, in the app and in a test; a write of a test with a key; and two tests of one key',
+    files: {
+      'read.tsx': ["export const useTodos = () => useQuery({ queryKey: ['todos'], queryFn }); // @state"],
+      'reset.ts': ['export const reset = (queryClient) => queryClient.invalidateQueries(); // @state'],
+      'all.test.tsx': ["test('all', () => queryClient.refetchQueries()); // @state"],
+      'one.test.tsx': ["test('one', () => queryClient.setQueryData(['todos'], [])); // @state"],
+      'two.spec.tsx': ["test('two', () => queryClient.getQueryData(['todos'])); // @state"],
+    },
+    links: ['reset.ts:1 -> read.tsx:1 state query/todos fact', 'one.test.tsx:1 -> read.tsx:1 state query/todos fact'],
+    excluded: { 'all.test.tsx:1 state': 'it reaches the client of the test alone', 'two.spec.tsx:1 state': 'no other test runs with it' },
+  },
   'dispatch-any-receiver': {
     lib: 'NgRx', form: 'an action sent through an object not named a store',
     files: {

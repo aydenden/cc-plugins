@@ -15,7 +15,7 @@
       "event fact": 104,
       "http fact": 1,
       "http inferred": 4,
-      "state fact": 397,
+      "state fact": 387,
       "state inferred": 40
     },
     "unresolved": {
@@ -31,7 +31,7 @@
     "links": {
       "event fact": 28,
       "http fact ?": 2,
-      "state fact": 1000,
+      "state fact": 906,
       "state inferred": 9
     },
     "unresolved": {
@@ -69,7 +69,7 @@
   },
   "ngrx-platform": {
     "links": {
-      "state fact": 48
+      "state fact": 47
     },
     "unresolved": {
       "state dynamic-key": 88
@@ -147,7 +147,7 @@
   },
   "spartacus": {
     "links": {
-      "state fact": 621
+      "state fact": 617
     },
     "unresolved": {
       "http dynamic-key": 1,
@@ -217,8 +217,8 @@
     "links": {
       "event fact": 1,
       "http inferred": 1,
-      "state fact": 264,
-      "state inferred": 474
+      "state fact": 75,
+      "state inferred": 234
     },
     "unresolved": {
       "http base-unknown": 1087,
@@ -241,7 +241,7 @@
   },
   "angular-spotify": {
     "links": {
-      "state fact": 45
+      "state fact": 44
     },
     "unresolved": {
       "http dynamic-key": 26
