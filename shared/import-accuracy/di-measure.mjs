@@ -6,35 +6,20 @@
  * are only read.
  * Exit codes: 0 done, or same as the baseline · 1 different from the baseline · 2 usage or setup error.
  */
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
+import { checkoutOrExit, git } from './clones.mjs';
 import { diRecordOf, scoreDi, statesOf } from './di-score.mjs';
 import { baselineFor, differences, withReasons } from './score.mjs';
 
 const LIB = new URL('../../plugins/code-map/scripts/lib/', import.meta.url);
-const CACHE = process.env.IMPORT_ACCURACY_CACHE ?? path.join(os.homedir(), '.cache', 'code-map-accuracy');
 const at = (name) => new URL(name, import.meta.url);
 const json = (name) => JSON.parse(fs.readFileSync(at(name), 'utf8'));
 const setupError = (message) => { console.error(message); process.exit(2); };
-const git = (dir, ...a) => execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'inherit'] });
 const pct = (n, d) => (d ? Math.round((n / d) * 10000) / 100 : null);
 const count = (xs, key) => xs.reduce((m, x) => { m[key(x)] = (m[key(x)] ?? 0) + 1; return m; }, Object.create(null));
-
-function checkout(name, { framework, url, commit }, fetch) {
-  const dir = path.join(CACHE, name);
-  const missing = () => setupError(`the clone of ${name} at ${commit.slice(0, 12)} is not in ${CACHE}: run node shared/import-accuracy/${framework}-di.mjs`);
-  if (!fetch && !fs.existsSync(path.join(dir, '.git'))) missing();
-  if (!fs.existsSync(path.join(dir, '.git'))) { fs.mkdirSync(dir, { recursive: true }); git(dir, 'init', '-q'); }
-  let head = null;
-  try { head = execFileSync('git', ['-C', dir, 'rev-parse', '--verify', '-q', 'HEAD'], { encoding: 'utf8' }).trim(); } catch { /* nothing fetched yet */ }
-  if (head !== commit && !fetch) missing();
-  if (head !== commit) { git(dir, 'fetch', '-q', '--depth', '1', url, commit); git(dir, 'checkout', '-q', '--detach', commit); }
-  return fs.realpathSync(dir);
-}
 
 /** File → everything that depends on it, however far, over one map of direct users. */
 function reachIn(users) {
@@ -60,7 +45,7 @@ function reachIn(users) {
  */
 
 async function measure(name, repo, oracle, fetch, { grammars, extractFacts, buildGraph, isManifest, makeContext }) {
-  const root = checkout(name, repo, fetch);
+  const root = checkoutOrExit(name, repo, { fetch, tool: `${repo.framework}-di.mjs` });
   const files = git(root, 'ls-files', '-z').split('\0').filter((f) => f && fs.lstatSync(path.join(root, f)).isFile());
   const text = (f) => fs.readFileSync(path.join(root, f), 'utf8');
   const sources = files.filter(oracle.reads);

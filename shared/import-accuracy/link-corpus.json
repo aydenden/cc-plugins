@@ -1,0 +1,28 @@
+{
+  "repos": {
+    "bulletproof-react": {"group": "guard", "url": "https://github.com/alan2207/bulletproof-react.git", "commit": "9506629ed003a561c6627735480cce4994244bb4"},
+    "actual": {"group": "guard", "url": "https://github.com/actualbudget/actual.git", "commit": "b0ce4120ab3ffdd8c50d4d4de9d15eea4e2ddbe9"},
+    "social-app": {"group": "guard", "url": "https://github.com/bluesky-social/social-app.git", "commit": "946700f30a6fcb239e477a9f5eaf3aeffff344b5"},
+    "dub": {"group": "guard", "url": "https://github.com/dubinc/dub.link.git", "commit": "583cebf4b435774dbf3bcd74c8eecf489a479820"},
+    "tensorboard": {"group": "guard", "url": "https://github.com/tensorflow/tensorboard.git", "commit": "1b1504b52cd3f6cabee391a2fc6e3330d72d7ec7"},
+    "ngrx-platform": {"group": "guard", "url": "https://github.com/ngrx/platform.git", "commit": "b9d40aef01008542c46920ec9f340b6a82d2316f"},
+    "Kavita": {"group": "guard", "url": "https://github.com/Kareadita/Kavita.git", "commit": "40032ff080376b316b4f21ad019b046e1f7efad4"},
+    "fullstackhero": {"group": "guard", "url": "https://github.com/fullstackhero/dotnet-starter-kit.git", "commit": "7d4ba8fb6d86f9c20b6419e6b48ff47f94a9cdb7"},
+    "SimplCommerce": {"group": "guard", "url": "https://github.com/simplcommerce/SimplCommerce.git", "commit": "3472ba02a6f2d9b6bdca7f7fb84957176aa799dc"},
+    "jasontaylordev-CleanArchitecture": {"group": "guard", "url": "https://github.com/jasontaylordev/CleanArchitecture.git", "commit": "daf46a6d250f85cf27e0489229f05cd3ccdde891"},
+
+    "mattermost": {"group": "hand", "url": "https://github.com/mattermost/mattermost.git", "commit": "9af3ac39243bc34db1b46cc40e199031cba0856a"},
+    "super-productivity": {"group": "hand", "url": "https://github.com/super-productivity/super-productivity.git", "commit": "ba2e1dbcba93d3192a746656177fca0f7d3f9322"},
+    "spartacus": {"group": "hand", "url": "https://github.com/SAP/spartacus.git", "commit": "2db8cb96f5361cb59c2d95ef80438df4630344f9"},
+    "Sonarr": {"group": "hand", "url": "https://github.com/Sonarr/Sonarr.git", "commit": "f8e9c8e6c363f4d8a225332f772afcff858f1109"},
+    "Squidex": {"group": "hand", "url": "https://github.com/Squidex/squidex.git", "commit": "c9784aa046a2c9f22eeb2d9542299c3fd1fb1351"},
+    "Practical.CleanArchitecture": {"group": "hand", "url": "https://github.com/phongnguyend/Practical.CleanArchitecture.git", "commit": "3d419ff080915025bc78648e9e928d1daefa20e1"},
+    "novu": {"group": "hand", "url": "https://github.com/novuhq/novu.git", "commit": "9cbb9ebe587c8d11bff6d434964a859ee8d6e06d"},
+
+    "SigNoz": {"group": "held", "url": "https://github.com/SigNoz/signoz.git", "commit": "ef63adc2e35aa73a42819a5b30679f5d430d2614"},
+    "dspace-angular": {"group": "held", "url": "https://github.com/DSpace/dspace-angular.git", "commit": "6249e1a3d694dd3565bd45d1546d9d49cb7bb288"},
+    "angular-spotify": {"group": "held", "url": "https://github.com/trungvose/angular-spotify.git", "commit": "57585bbd46767d5aa1c3d939e7131109aafc620b"},
+    "bitwarden-server": {"group": "held", "url": "https://github.com/bitwarden/server.git", "commit": "5b1d1c0b525148636da443e514928ce1cbb47e48"},
+    "ErsatzTV": {"group": "held", "url": "https://github.com/ErsatzTV/legacy.git", "commit": "5af9a8265a10c4eed60f5bdba1c2bfc883cba1ac"}
+  }
+}

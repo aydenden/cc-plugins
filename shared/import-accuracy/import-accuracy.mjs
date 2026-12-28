@@ -14,43 +14,19 @@
 import { execFile, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 
+import { checkout, git, SetupError } from './clones.mjs';
 import { asPackages, baselineFor, differences, recordOf, scoreRepo, summaryOf, withReasons } from './score.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const LIB = new URL('../../plugins/code-map/scripts/lib/', import.meta.url);
-const CACHE = process.env.IMPORT_ACCURACY_CACHE ?? path.join(os.homedir(), '.cache', 'code-map-accuracy');
 const JS = /\.([cm]?[jt]sx?|vue|svelte)$/;
 const GO = /\.go$/;
 const MAX_BYTES = 1024 * 1024;
 const json = (name) => JSON.parse(fs.readFileSync(path.join(HERE, name), 'utf8'));
-const git = (dir, ...args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'inherit'] });
-
-/** Something the person running this has to install or fetch first. */
-class SetupError extends Error {}
-
-/** The pinned checkout of one corpus repo, fetched on first use unless the network is off limits. */
-function checkout(name, { url, commit }, fetch) {
-  const dir = path.join(CACHE, name);
-  const missing = () => new SetupError(`the clone of ${name} at ${commit.slice(0, 12)} is not in ${CACHE}: run node shared/import-accuracy/import-accuracy.mjs`);
-  if (!fetch && !fs.existsSync(path.join(dir, '.git'))) throw missing();
-  if (!fs.existsSync(path.join(dir, '.git'))) {
-    fs.mkdirSync(dir, { recursive: true });
-    git(dir, 'init', '-q');
-  }
-  let head = null;
-  try { head = execFileSync('git', ['-C', dir, 'rev-parse', '--verify', '-q', 'HEAD'], { encoding: 'utf8' }).trim(); } catch { /* nothing fetched yet */ }
-  if (head !== commit) {
-    if (!fetch) throw missing();
-    git(dir, 'fetch', '-q', '--depth', '1', url, commit);
-    git(dir, 'checkout', '-q', '--detach', commit);
-  }
-  return fs.realpathSync(dir);
-}
 
 /** Who answers for a repo: which files, the truth about them, and what one drawn edge is compared as. */
 async function judgeOf(lang) {
@@ -86,7 +62,7 @@ async function measure(name, entry, fetch) {
   const grammars = await openGrammars();
   // without the parser code-map falls back to regexes, and the numbers would describe those
   if (!grammars) throw new SetupError('the parser of code-map is missing: run (cd plugins/code-map && npm ci --ignore-scripts)');
-  const root = checkout(name, entry, fetch);
+  const root = checkout(name, entry, { fetch, tool: 'import-accuracy.mjs' });
   const files = git(root, 'ls-files', '-z').split('\0').filter((f) => f && fs.lstatSync(path.join(root, f)).isFile());
   const text = (f) => fs.readFileSync(path.join(root, f), 'utf8');
   const sources = files.filter((f) => scored.test(f) && fs.statSync(path.join(root, f)).size <= MAX_BYTES);

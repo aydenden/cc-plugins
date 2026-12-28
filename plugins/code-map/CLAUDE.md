@@ -15,3 +15,19 @@ node shared/import-accuracy/aspnet-di.mjs   # CleanArchitecture, eShop, jellyfin
 추출 결과를 일부러 바꿨으면 해당 프레임워크의 명령에 `--update` 를 붙여 `di-baseline.json` 을 다시 쓰고,
 새 항목마다 받아들이는 이유를 적는다. 같은 파일을 쓰므로 `--update` 는 한 번에 하나씩 돌린다.
 teable 은 느려서 테스트에 없다. NestJS 쪽을 고쳤으면 `nest-di.mjs --repo teable` 로 따로 잰다.
+
+## 통합 링크 테스트
+
+`shared/test/link-corpus.test.mjs` 도 받아 둔 저장소로 돈다. 처음 한 번 아래를 저장소 루트에서 실행한다.
+
+```bash
+node shared/import-accuracy/link-measure.mjs --group guard   # 링크와 unresolved 의 합계, facts.json 크기
+node shared/import-accuracy/state-measure.mjs                # 액션·쿼리 키를 TypeScript 심볼과 비교
+node shared/import-accuracy/route-measure.mjs                # 라우트를 저장소의 OpenAPI 문서와 비교
+```
+
+합계를 일부러 바꿨으면 `link-measure.mjs --update` 로 `link-baseline.json` 을 다시 쓰고, `state-corpus.json` 과
+`route-corpus.json` 의 `expect` 를 고친다. 이유는 커밋에 적는다. 링크를 하나씩 보려면 `--details FILE` 을 준다.
+
+저장소는 `link-corpus.json` 의 `group` 으로 나뉜다. `guard` 는 테스트가 지키고 `hand` 는 손으로 잰다. `held` 는 규칙이
+본 저장소에만 맞는지 보려고 남겨 둔 것이라, 규칙을 만드는 동안 그 코드를 열지 않는다.

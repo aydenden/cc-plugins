@@ -8,36 +8,19 @@
  *
  * Exit codes: 0 the totals are as expected · 1 they are not · 2 usage or setup error.
  */
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
+import { checkoutOrExit, git } from './clones.mjs';
 import { against, FAKE_CALLS, FAKE_ROUTES, fakeCalls, fakeRoutes, requestsOf, scoreCalls, scoreRoutes } from './route-score.mjs';
 
 const LIB = new URL('../../plugins/code-map/scripts/lib/', import.meta.url);
-const CACHE = process.env.IMPORT_ACCURACY_CACHE ?? path.join(os.homedir(), '.cache', 'code-map-accuracy');
 // generated and vendored files, which take longer to parse than everything around them
 const MAX_CHARS = 400_000;
 const isTest = (f) => /(^|\/)[^/]*tests?[^/]*\/|\.(spec|test|e2e)\.[cm]?[jt]sx?$/i.test(f);
 
 const setupError = (message) => { console.error(message); process.exit(2); };
-const git = (dir, ...a) => execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'inherit'] });
-
-/** The repo at its pinned commit, fetched when it is not there. */
-function checkout(name, { url, commit }, fetch) {
-  const dir = path.join(CACHE, name);
-  const cloned = fs.existsSync(path.join(dir, '.git'));
-  let head = null;
-  if (cloned) try { head = execFileSync('git', ['-C', dir, 'rev-parse', '--verify', '-q', 'HEAD'], { encoding: 'utf8' }).trim(); } catch { /* nothing fetched yet */ }
-  if (head === commit) return dir;
-  if (!fetch) setupError(`the clone of ${name} at ${commit.slice(0, 12)} is not in ${CACHE}: run node shared/import-accuracy/route-measure.mjs`);
-  if (!cloned) { fs.mkdirSync(dir, { recursive: true }); git(dir, 'init', '-q'); }
-  git(dir, 'fetch', '-q', '--depth', '1', url, commit);
-  git(dir, 'checkout', '-q', '--detach', commit);
-  return dir;
-}
 
 async function measure({ side, doc, files: pattern }, root, { grammars, extractFacts, buildGraph, isManifest, makeContext }) {
   const text = (f) => fs.readFileSync(path.join(root, f), 'utf8');
@@ -70,7 +53,7 @@ if (!grammars) setupError('the parser of code-map is missing: run (cd plugins/co
 const all = {};
 for (const name of args.target ? [args.target] : Object.keys(targets)) {
   const target = targets[name];
-  all[name] = await measure(target, checkout(target.repo, repos[target.repo], !args['no-fetch']), { grammars, extractFacts, ...graph });
+  all[name] = await measure(target, checkoutOrExit(target.repo, repos[target.repo], { fetch: !args['no-fetch'], tool: 'route-measure.mjs' }), { grammars, extractFacts, ...graph });
 }
 if (args.details) fs.writeFileSync(args.details, JSON.stringify(all, null, 1));
 for (const [title, side] of [['requests of the document that reach a route', 'routes'], ['calls that reach a request of the document', 'calls']]) {
