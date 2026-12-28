@@ -21,6 +21,8 @@ import { ROWS } from './point-packs.mjs';
  * @property {string} [as] the name the call's result is bound to
  * @property {string} [cls] the enclosing class
  * @property {string} [fn] the enclosing method or function, or the one an annotation is on
+ * @property {(want: RegExp) => {args: Arg[], named: Record<string, Arg>}[]} [beside] the annotations of
+ *   that name on the member this one is on, in order
  */
 
 const FAMILIES = {
@@ -36,6 +38,7 @@ const FAMILIES = {
  * - `call(c, T)` what a call calls and its argument list
  * - `ann(a, T)` an annotation's name, its argument list, or the one node standing as its argument
  * - `host(a)` the declaration an annotation sits on
+ * - `marks(host)` the annotations on a declaration; only a family with a `beside` row has it
  * - `member(m, T, consts)` a class member's own fields; only a family that reads members has it
  * - `exports(root)` the names a module exports; only a family that reads exports has it
  */
@@ -58,7 +61,7 @@ const ADAPTERS = {
     members: ['property_declaration', 'method_declaration'],
     access: { type: 'member_access_expression', obj: 'expression', name: 'name' },
     // C# drops the Attribute suffix when it is written
-    call: fieldCall, ann: (a) => namedAnn(a, /Attribute$/), host: listHost, member: csMember,
+    call: fieldCall, ann: (a) => namedAnn(a, /Attribute$/), host: listHost, marks: csMarks, member: csMember,
   },
   java: {
     strings: ['string_literal'], subst: [], content: ['string_fragment', 'escape_sequence'],
@@ -357,7 +360,10 @@ function annSite(a, T, consts, gate) {
   const target = targetOf(a, T);
   if (!target) return null;
   const args = got.arg ? { args: [argOfNode(got.arg, T, consts)], named: {} } : argsOf(got.list, T, consts);
-  return { site: 'ann', ...got.who, ...args, line: line(a), rows, ...target };
+  // read only when a row asks
+  const beside = (want) => (T.marks?.(T.host(a)) ?? []).map((m) => T.ann(m, T))
+    .filter((m) => want.test(m.who.name)).map((m) => argsOf(m.list, T, consts));
+  return { site: 'ann', ...got.who, ...args, line: line(a), rows, ...target, beside };
 }
 
 function memberSite(m, T, consts) {
@@ -418,6 +424,12 @@ function ktAnn(a) {
 /** An attribute sits in an attribute_list, an annotation in modifiers: the declaration is above that. */
 function listHost(a) {
   return a.parent?.parent;
+}
+
+/** The attributes of a C# declaration, whether they share a list or not. */
+function csMarks(host) {
+  return host.namedChildren.filter((c) => c.type === 'attribute_list')
+    .flatMap((l) => l.namedChildren.filter((c) => c.type === 'attribute'));
 }
 
 function jsHost(a) {
@@ -822,10 +834,15 @@ function eachPoint(row, s, path) {
   });
 }
 
-/** The point a row makes of a site — several for an `each` row — or null when the site lacks what the row takes. */
+const bare = (s) => !s.args.length && !Object.keys(s.named).length;
+
+/** The point a row makes of a site — several for an `each` or a `beside` row — or null when the site lacks what the row takes. */
 function pointOf(row, s, path) {
   const t = row.take;
   if (t.each) return eachPoint(row, s, path);
+  if (t.besideOf && s.beside(re(t.besideOf)).some(bare)) return null;
+  const keys = t.beside && bare(s) ? s.beside(re(t.beside)) : [];
+  if (keys.length) return keys.flatMap((k) => pointOf(row, { ...s, ...k, beside: () => [] }, path) ?? []);
   let parts = row.role === 'escape' ? [lit(s.name)] : [];
   const route = t.key === '$file' ? fileRoute(row, path) : null;
   // `in`: the key and method are in what a function option returns

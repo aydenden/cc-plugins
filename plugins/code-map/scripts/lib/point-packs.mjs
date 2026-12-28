@@ -46,6 +46,9 @@
  *   - `written` the key is the first argument with written text, wherever it stands: a repository's own
  *     overload may take the handler first. A handler alone has an empty key; `key` says where to look
  *     when nothing is written
+ *   - `beside` regex on the annotations of the same member: one written without arguments takes its key
+ *     from each of them, a point per key; `besideOf` the other side of it, dropping the row where an
+ *     annotation without arguments takes this one's key
  *   - `method` a fixed method, `$name` the callee's name, `$verb` the HTTP verb the name carries,
  *     `$file` the `verb` group of the file pattern (any method without one), or `opt:<name>|<default>`
  *   - `in` the name of a function option whose return value holds the key and method
@@ -82,6 +85,7 @@ const VERBS = 'get|post|put|patch|delete|head|options';
 const EXPRESS = ['express-app', 'express-router'];
 const FASTAPI = ['fastapi-app', 'fastapi-router'];
 const ROUTE_KEY = { key: [0, 'value', 'path'], optional: true };
+const ASPNET_VERB = '^Http(Get|Post|Put|Patch|Delete|Head|Options)$';
 const TRPC_ROUTER = '^([\\w$]+\\.)?(router|createTRPCRouter)$';
 const GQL_ROOT = '^(Query|Mutation|Subscription)$';
 const QUERY = { langs: JS, kind: 'state', scope: 'query' };
@@ -97,7 +101,8 @@ export const ROWS = [
   { rule: 'nest-controller', langs: JS, kind: 'http', role: 'prefix', match: { site: 'ann', callee: '^Controller$', on: 'class' }, take: { key: [0, 'path'], optional: true, id: '$cls' } },
   { rule: 'nest-route', langs: JS, kind: 'http', role: 'serve', match: { site: 'ann', callee: '^(Get|Post|Put|Patch|Delete|Head|Options|All)$', on: 'member' }, take: { key: 0, optional: true, method: '$verb', base: '$cls' } },
   { rule: 'aspnet-controller', langs: CS, kind: 'http', role: 'prefix', tokens: 'aspnet', match: { site: 'ann', callee: '^Route$', on: 'class' }, take: { key: 0, id: '$cls' } },
-  { rule: 'aspnet-action', langs: CS, kind: 'http', role: 'serve', tokens: 'aspnet', match: { site: 'ann', callee: '^Http(Get|Post|Put|Patch|Delete|Head|Options)$', on: 'member' }, take: { key: 0, optional: true, method: '$verb', base: '$cls' } },
+  { rule: 'aspnet-action', langs: CS, kind: 'http', role: 'serve', tokens: 'aspnet', match: { site: 'ann', callee: ASPNET_VERB, on: 'member' }, take: { key: 0, optional: true, beside: '^Route$', method: '$verb', base: '$cls' } },
+  { rule: 'aspnet-route', langs: CS, kind: 'http', role: 'serve', tokens: 'aspnet', match: { site: 'ann', callee: '^Route$', on: 'member' }, take: { key: 0, besideOf: ASPNET_VERB, method: '*', base: '$cls' } },
   { rule: 'spring-controller', langs: JVM, kind: 'http', role: 'prefix', match: { site: 'ann', callee: '^RequestMapping$', on: 'class' }, take: { ...ROUTE_KEY, id: '$cls' } },
   { rule: 'spring-route', langs: JVM, kind: 'http', role: 'serve', match: { site: 'ann', callee: '^(Get|Post|Put|Patch|Delete)Mapping$', on: 'member' }, take: { ...ROUTE_KEY, method: '$verb', base: '$cls' } },
   { rule: 'spring-request', langs: JVM, kind: 'http', role: 'serve', match: { site: 'ann', callee: '^RequestMapping$', on: 'member' }, take: { ...ROUTE_KEY, method: 'opt:method|*', base: '$cls' } },

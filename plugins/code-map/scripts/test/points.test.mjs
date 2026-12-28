@@ -124,6 +124,41 @@ test('ASP.NET: the controller route prefixes its actions, tokens take the class 
   ]);
 });
 
+test("ASP.NET: a bare verb attribute takes each [Route] of its action; one with a template or a name stands apart, and the [Route] then serves any method", needsInstall, async () => {
+  const ps = await pointsOf('Api/OrdersController.cs', [
+    '[Route("api/orders")]',
+    'public class OrdersController : ControllerBase {',
+    '  [HttpGet]',
+    '  [Route("recent")]',
+    '  public void Recent() {}',
+    '  [Route("[action]/{id}"), HttpPut, HttpPatch] public void SaveAsync(int id) {}',
+    '  [HttpPost, Route("a"), Route("/b")] public void Two() {}',
+    '  [HttpGet("own")]',
+    '  [Route("other")]',
+    '  public void Apart() {}',
+    '  [HttpGet(Name = "all")]',
+    '  [Route("named")]',
+    '  public void Named() {}',
+    '  [Route("any")] public void Any() {}',
+    '  [HttpDelete, Route(Routes.One)] public void Constant() {}',
+    '}',
+  ]);
+  assert.deepEqual(brief(ps), [
+    'http prefix api/orders id=OrdersController @1',
+    'http serve GET recent base=OrdersController @3',
+    'http serve PUT Save/{id} base=OrdersController @6',
+    'http serve PATCH Save/{id} base=OrdersController @6',
+    'http serve POST a base=OrdersController @7',
+    'http serve POST /b @7',
+    'http serve GET own base=OrdersController @8',
+    'http serve * other base=OrdersController @9',
+    'http serve GET base=OrdersController @11',
+    'http serve * named base=OrdersController @12',
+    'http serve * any base=OrdersController @14',
+    'http serve DELETE <Routes.One> base=OrdersController @15',
+  ]);
+});
+
 test('Spring: a class mapping prefixes method mappings; the method comes from the annotation or its method option', needsInstall, async () => {
   const ps = await pointsOf('src/main/java/a/UserApi.java', [
     '@RestController',

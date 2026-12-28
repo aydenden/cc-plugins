@@ -19,7 +19,6 @@ export const TICKETS = {
   K9: 'K9 SWR mutate 와 NgRx Signals 이벤트',
   K10: 'K10 감싼 HTTP 호출',
   F1: 'F1 HTTP 오탐, cy.get 과 params.get',
-  N2: 'N2 메서드의 [Route] 를 [Http…] 와 합친다',
   N3: 'N3 물려받은 [Route] 와 [controller]',
   N4: 'N4 다른 파일의 접두사 상수',
   N5: 'N5 라우트 그룹을 받는 확장 메서드',
@@ -211,13 +210,6 @@ export const FORM_GAPS = {
     vanished: ['UsersController.cs:3 http'],
     why: 'a missing prefix is dropped instead of reported when the base class is not in the repository',
     ticket: TICKETS.N3,
-  },
-  'aspnet-split-attributes': {
-    missing: ['call.ts:1 -> OrdersController.cs:3 http GET /api/orders/recent fact'],
-    extra: ['call.ts:2 -> OrdersController.cs:3 http GET /api/orders fact'],
-    vanished: ['call.ts:1 http'],
-    why: "an action's own [Route] is not read, so the action seems to serve the bare prefix",
-    ticket: TICKETS.N2,
   },
   'aspnet-constant-prefix': {
     missing: ['call.ts:1 -> UsersController.cs:4 http GET /api/users fact'],

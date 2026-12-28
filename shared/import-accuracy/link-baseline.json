@@ -80,7 +80,7 @@
     "unresolved": {
       "http dynamic-key": 425
     },
-    "factsBytes": 6221440
+    "factsBytes": 6222089
   },
   "fullstackhero": {
     "links": {
@@ -108,7 +108,7 @@
       "rpc dynamic-key": 2,
       "state base-unknown": 6
     },
-    "factsBytes": 1911385
+    "factsBytes": 1912996
   },
   "jasontaylordev-CleanArchitecture": {
     "links": {},
@@ -173,7 +173,7 @@
       "http dynamic-key": 8,
       "http no-literal": 2
     },
-    "factsBytes": 6912866
+    "factsBytes": 6923643
   },
   "Practical.CleanArchitecture": {
     "links": {
@@ -253,7 +253,7 @@
       "http base-unknown": 39,
       "http dynamic-key": 6
     },
-    "factsBytes": 17546735
+    "factsBytes": 17547175
   },
   "ErsatzTV": {
     "links": {
