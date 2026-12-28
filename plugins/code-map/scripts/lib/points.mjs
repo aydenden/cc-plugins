@@ -703,7 +703,8 @@ const callee = (s) => (s.recv ? `${s.recv}.${s.name}` : s.name);
 function argOf(s, key) {
   if (Array.isArray(key)) {
     const found = key.map((k) => argOf(s, k));
-    return found.find((a) => first(a)?.parts) ?? found.find(Boolean);
+    // an option not written out says more than the object it is in
+    return found.find((a) => first(a)?.parts) ?? found.find((a) => a && !a.obj) ?? found.find(Boolean);
   }
   if (typeof key === 'number') return s.args[key];
   if (s.named[key]) return s.named[key];
@@ -903,6 +904,14 @@ function selectedPath(a) {
   return names.join('/') || null;
 }
 
+/** The key the fields of an element make, as an expression, where the first is a name to be followed. */
+function eachKey([head, ...rest]) {
+  if (!head?.node || head.parts?.some((p) => 'lit' in p)) return null;
+  const read = (a) => exprOf(a.node, scopeAt(a.node));
+  const from = read(head);
+  return leads(from) ? keptKey({ list: [from, ...rest.filter(Boolean).map((a) => (a.node ? read(a) : null))] }) : null;
+}
+
 /**
  * `each`: a point for every element of an array key, a function's returned one included. An
  * object element is keyed by the fields `each` names, in order; one that names fewer — a string
@@ -923,7 +932,9 @@ function eachPoint(row, s, path) {
       parts = fields.filter(Boolean).flatMap((ps, i) => (i ? [lit('/'), ...ps.map((p) => (p.ref ? { param: p.name } : p))] : ps));
     }
     const one = { ...row, take: { ...t, each: undefined, key: 0, prefix: t.prefix === 'partial' && partial } };
-    return pointOf(one, { ...s, args: [{ parts }], named: {} }, path) ?? [];
+    const key = eachKey(e.obj ? t.each.map((f) => e.obj[f]) : [e]);
+    const p = pointOf(one, { ...s, args: [{ parts: key ? [] : parts }], named: {} }, path);
+    return p ? [{ ...p, ...(key && { key }) }] : [];
   });
 }
 
@@ -1003,6 +1014,9 @@ function pointOf(row, s, path) {
     const found = a?.parts;
     if (a?.node && row.kind === 'http' && row.langs.includes('js') && !row.tokens && !t.tail) key = followed(a, found ?? [], true);
     if (!mayBeUrl(key)) key = null;
+    // `on(NAME)` of any object is an event only if the name leads to text; a thunk is one whatever its name
+    const names = t.follow && row.langs.includes('js') && !found?.some((p) => 'lit' in p);
+    if (names && a?.node) { const e = exprOf(a.node, scopeAt(a.node)); key = leads(e) ? keptKey(e) : null; }
     // a base written at the call takes the place of the client's; a whole URL takes none
     const over = t.over && a?.node && argOf(from, t.over);
     if (over?.node) {
@@ -1017,7 +1031,7 @@ function pointOf(row, s, path) {
     // a call made with something not read is a call all the same
     const unread = a?.other && row.role === 'call' && row.kind === 'http' && !t.literal;
     if (!found && !key && !t.optional && !unread) return null;
-    maybe = Boolean(t.literal && !found?.some((p) => 'lit' in p));
+    maybe = Boolean(t.literal && !found?.some((p) => 'lit' in p)) && !(names && row.kind === 'state');
     if (maybe && !key && found) return null;
     parts = key ? [] : found ?? (unread ? [{ ref: 'expr', name: '?' }] : []);
     if (a?.node && row.kind === 'http' && row.role === 'call' && row.langs.includes('js') && !t.literal && !ownPath(found)) wraps = wrapsAt(from, a, t.method);

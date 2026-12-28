@@ -31,14 +31,8 @@ const UNFIT = {
   },
 };
 
-const FAR_NAME = 'a constant of another file is not followed in the name of a thunk, a tag or an event';
-const far = Object.fromEntries(['rtk-thunk', 'rtk-thunk-namespace', 'rtk-query', 'signalr'].map((id) => [id, FAR_NAME]));
 /** Variants known to lose or make up a link, by variant and row, with what is missing in the extractor. */
-const GAPS = {
-  imported: far,
-  function: far,
-  member: far,
-};
+const GAPS = {};
 
 const LINKING = Object.entries(FORMS).filter(([, row]) => row.links?.length);
 

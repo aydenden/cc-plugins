@@ -1189,6 +1189,9 @@ const urlLike = (parts) => {
   return /^[^\s/]*\//.test(text) && !/["'[\]<>]/.test(text);
 };
 
+/** Kinds whose key is a name, no path. */
+const NAMED_ONLY = new Set(['event', 'rpc']);
+
 /** A point for every key its expression may be, after what its parts already say. */
 function spelled({ key, maybe, ...p }, { keys, several, wrapped, none }) {
   if (none || (maybe && !keys)) return [];
@@ -1224,10 +1227,10 @@ function globalNames(facts, filesOf, byClass, declared, extensions) {
   }
   const at = (file, name) => `${file}#${name}`;
   const values = new Map(facts.filter((f) => f.values).map((f) => [f.path, f.values]));
-  const { keyOf, actionOf, urlOf, methodOf, methodsOf } = keyReader(values, declared);
+  const { wordOf, keyOf, actionOf, urlOf, methodOf, methodsOf } = keyReader(values, declared);
   const valueOf = valueFinder(values);
   const holds = (file, name) => { const to = declared(file, name); return Boolean(to && !('outside' in to)) && HOLDERS.has(valueOf(to)?.expr.new); };
-  const readerOf = (p) => (p.kind !== 'state' ? urlOf : p.parts[0]?.lit === ACTION_SCOPE ? actionOf : keyOf);
+  const readerOf = (p) => (NAMED_ONLY.has(p.kind) ? wordOf : p.kind !== 'state' ? urlOf : p.parts[0]?.lit === ACTION_SCOPE ? actionOf : keyOf);
   /** A point for every method its options may name. */
   const verbed = (file, { methodKey, ...p }) => {
     const methods = methodsOf(file, methodKey);

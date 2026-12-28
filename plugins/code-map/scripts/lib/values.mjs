@@ -83,7 +83,7 @@ function combined(lists) {
 /**
  * @param {Map<string, Record<string, Expr>>} valuesOf file → what its names stand for
  * @param {(file: string, ref: string) => {file: string, name: string}|{outside: true, name: string, from: string}|null} declared
- * @returns {{keyOf: Reader, actionOf: Reader, urlOf: Reader, methodOf: (file: string, expr: Expr|'given', call: Call) => string|undefined, methodsOf: (file: string, expr: Expr) => string[]}} keyOf: every key an expression of a file may be, cell by
+ * @returns {{wordOf: Reader, keyOf: Reader, actionOf: Reader, urlOf: Reader, methodOf: (file: string, expr: Expr|'given', call: Call) => string|undefined, methodsOf: (file: string, expr: Expr) => string[]}} wordOf: the texts a name may be; keyOf: every key an expression of a file may be, cell by
  *   cell; actionOf: the same for the type of an action, `none` where a function stands in its place — a thunk, which a
  *   store runs; urlOf: the same for a URL, one cell up to its query string that may start at a base of the environment; methodOf: the first text a method may be, `given` for that among the options of a call,
  *   `*` where the call gives one that is not known; methodsOf: every method a request may be sent by, `*` where not all are known. `several` when it is one of
@@ -255,6 +255,7 @@ export function keyReader(valuesOf, declared) {
     return starts(key[0]) ? key : null;
   };
   return {
+    wordOf: reader((v) => (v?.text ? [v.text] : null)),
     keyOf: reader(spell, (v) => (v?.obj || v?.entry ? member(v, OPTIONS_KEY, 0) : [v])),
     actionOf: reader(spell, (v) => (v?.obj ? member(v, 'type', 0) : [v])),
     methodOf(file, expr, call) {

@@ -233,6 +233,31 @@ export const FORMS = {
     },
     links: ['write.ts:2 -> read.ts:3 state action/todos/loaded fact', 'write.ts:3 -> read.ts:3 state action/todos/failed fact'],
   },
+  'rtk-query-tag-constant': {
+    lib: 'RTK Query', form: 'tags of an enum of another file, alone and with an id, and one known only at run time',
+    files: {
+      'tags.ts': ["export enum Tag { Todo = 'Todo', User = 'User' }", 'export const chosen = load();'],
+      'read.ts': ["import { Tag } from './tags';", 'export const reads = api.injectEndpoints({ endpoints: (b) => ({', '  todos: b.query({ queryFn, providesTags: [Tag.Todo] }), // @state', "  user: b.query({ queryFn, providesTags: (r, e, id) => [{ type: Tag.User, id }] }), // @state", '}) });'],
+      'write.ts': ["import { Tag, chosen } from './tags';", 'export const writes = api.injectEndpoints({ endpoints: (b) => ({', '  add: b.mutation({ queryFn, invalidatesTags: [{ type: Tag.Todo }] }), // @state', '  gone: b.mutation({ queryFn, invalidatesTags: [Tag.User] }), // @state', '  any: b.mutation({ queryFn, invalidatesTags: [chosen] }), // @state', '}) });'],
+    },
+    links: ['write.ts:3 -> read.ts:3 state tag/Todo fact', 'write.ts:4 -> read.ts:4 state tag/User/:param fact'],
+    unresolved: ['write.ts:5 state dynamic-key'],
+  },
+  'event-constant': {
+    lib: 'socket.io', form: 'an event named by a constant of another file; a name that leads to no text is of anything with an `on`',
+    files: {
+      'events.ts': ["export const Events = { joined: 'room:joined' };", 'export const chosen = load();'],
+      'send.ts': ["import { Events, chosen } from './events';", 'export const a = (io) => io.emit(Events.joined, 1); // @event', 'export const b = (bus) => bus.emit(chosen, 1); // @event'],
+      'listen.ts': ["import { Events, chosen } from './events';", 'export const a = (socket) => socket.on(Events.joined, show); // @event', 'export const b = (chart, name) => chart.on(chosen, show).on(name, show); // @event'],
+    },
+    links: ['send.ts:2 -> listen.ts:2 event room:joined fact'],
+    excluded: { 'send.ts:3 event': 'nothing says it names an event', 'listen.ts:3 event': 'nothing says it names an event' },
+  },
+  'rtk-thunk-unknown': {
+    lib: 'Redux Toolkit', form: 'a thunk whose name is known only at run time',
+    files: { 'def.ts': ["import { createAsyncThunk } from '@reduxjs/toolkit';", 'export const made = (name) => createAsyncThunk(name, load); // @state'] },
+    unresolved: ['def.ts:2 state dynamic-key'],
+  },
   'rtk-query': {
     lib: 'RTK Query', form: 'endpoints under a base URL, and the tags they provide and invalidate',
     files: {

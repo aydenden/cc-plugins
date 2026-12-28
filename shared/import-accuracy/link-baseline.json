@@ -215,6 +215,7 @@
   },
   "SigNoz": {
     "links": {
+      "event fact": 1,
       "http inferred": 1,
       "state fact": 264,
       "state inferred": 474

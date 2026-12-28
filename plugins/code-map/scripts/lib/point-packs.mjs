@@ -49,6 +49,7 @@
  *   - `optional` a missing key is an empty one (`@Get()`); `literal` the key must have written
  *     text, not be a bare name — keeps `map.get(k)` out; `tail` the key starts at its first written
  *     text, dropping a base computed before it
+ *   - `follow` beside `literal`: a bare name is followed to the text it stands for in another file
  *   - `over` the options of the call that give the base in place of the client's
  *   - `written` the key is the first argument with written text, wherever it stands: a repository's own
  *     overload may take the handler first. A handler alone has an empty key; `key` says where to look
@@ -202,10 +203,10 @@ export const ROWS = [
   { rule: 'nswag-url', langs: JS, kind: 'http', role: 'call', conf: 'inferred', match: { site: 'var', callee: '^url_$' }, take: { key: 0, literal: true, tail: true } },
 
   // --- Events and hubs: the name is the key ---
-  { rule: 'event-emit', langs: [...JS, ...PY], kind: 'event', role: 'emit', match: { site: 'call', callee: '\\.emit$' }, take: { key: 0, literal: true } },
-  { rule: 'event-on', langs: JS, kind: 'event', role: 'on', match: { site: 'call', callee: '\\.(on|once)$' }, take: { key: 0, literal: true } },
+  { rule: 'event-emit', langs: [...JS, ...PY], kind: 'event', role: 'emit', match: { site: 'call', callee: '\\.emit$' }, take: { key: 0, literal: true, follow: true } },
+  { rule: 'event-on', langs: JS, kind: 'event', role: 'on', match: { site: 'call', callee: '\\.(on|once)$' }, take: { key: 0, literal: true, follow: true } },
   { rule: 'event-on-decorator', langs: PY, kind: 'event', role: 'on', match: { site: 'ann', callee: '\\.on$' }, take: { key: 0, literal: true } },
-  { rule: 'signalr-invoke', langs: JS, kind: 'rpc', role: 'call', match: { site: 'call', callee: '\\.invoke$' }, take: { key: 0, literal: true } },
+  { rule: 'signalr-invoke', langs: JS, kind: 'rpc', role: 'call', match: { site: 'call', callee: '\\.invoke$' }, take: { key: 0, literal: true, follow: true } },
   { rule: 'signalr-hub-method', langs: CS, kind: 'rpc', role: 'serve', conf: 'inferred', match: { site: 'member', on: 'method', within: 'Hub$' }, take: { key: '$name' } },
   { rule: 'signalr-send', langs: CS, kind: 'event', role: 'emit', match: { site: 'call', callee: '(^|\\.)Clients\\..+\\.SendAsync$' }, take: { key: 0, literal: true } },
 
@@ -264,7 +265,7 @@ export const ROWS = [
   { rule: 'rtkq-invalidates', langs: JS, kind: 'state', scope: 'tag', role: 'write', match: { site: 'key', callee: '^invalidatesTags$' }, take: { key: 0, each: ['type', 'id'], prefix: 'partial' } },
 
   // --- FE state: Redux and NgRx action types, handled and sent by the creator, whose type value-packs.mjs tells ---
-  { rule: 'redux-thunk', ...ACTION, role: 'write', match: { site: 'call', callee: '^createAsyncThunk$' }, take: { key: 0, literal: true, prefix: true } },
+  { rule: 'redux-thunk', ...ACTION, role: 'write', match: { site: 'call', callee: '^createAsyncThunk$' }, take: { key: 0, literal: true, follow: true, prefix: true } },
   { rule: 'action-case-type', ...ACTION, role: 'read', apart: 'front', match: { site: 'call', callee: ACTION_CASE }, take: { key: 0, literal: true } },
   { rule: 'action-case', ...ACTION, role: 'read', apart: 'front', match: { site: 'call', callee: ACTION_CASE }, take: { key: 0, named: true, sure: CASE_SURE } },
   { rule: 'action-filter-type', ...ACTION, role: 'read', apart: 'all', match: { site: 'call', callee: '^ofType$' }, take: { key: 0, literal: true } },

@@ -355,6 +355,8 @@ test('events and hub calls: an emitted name and a listened one; a SignalR client
     'event on chat:message @2',
     'event on ReceiveMessage @4',
     'rpc call SendMessage @5',
+    // one only if the name leads to text, which the graph finds out
+    'event emit key={"ref":"eventName"} maybe @6',
   ]);
   assert.deepEqual(brief(await pointsOf('Hubs/ChatHub.cs', [
     'public class ChatHub : Hub {',
