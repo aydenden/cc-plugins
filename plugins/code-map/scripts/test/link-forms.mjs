@@ -78,6 +78,19 @@ export const FORMS = {
     excluded: { 'apps/kiosk/write.ts:3 state': NOT_READ_IN_APP },
   },
 
+  'state-nx-apps': {
+    lib: 'NgRx', form: 'two apps of a workspace with one package.json and one key, a library one of them imports, and an app of angular.json',
+    files: {
+      'package.json': pkg('workspace'), 'angular.json': ['{ "projects": { "tour": { "root": "projects/tour/", "projectType": "application" }, "kit": { "root": "libs/kit", "projectType": "library" } } }'],
+      'apps/shop/project.json': ['{ "projectType": "application" }'], 'apps/admin/project.json': ['{ "projectType": "application" }'], 'libs/kit/project.json': ['{ "projectType": "library" }'],
+      'apps/shop/main.ts': ["import '../../libs/kit/index';", "export const shop = provideState('user', reducer); // @state"],
+      'apps/admin/main.ts': ["export const admin = provideState('user', reducer); // @state"], 'apps/admin/read.ts': ["export const user = createFeatureSelector('user'); // @state"],
+      'libs/kit/index.ts': ["export const user = createFeatureSelector('user'); // @state"], 'projects/tour/read.ts': ["export const user = createFeatureSelector('user'); // @state"],
+    },
+    links: ['apps/shop/main.ts:2 -> libs/kit/index.ts:1 state store/user fact', 'apps/admin/main.ts:1 -> apps/admin/read.ts:1 state store/user fact'],
+    excluded: { 'projects/tour/read.ts:1 state': NOT_READ_IN_APP },
+  },
+
   // --- React: TanStack Query ---
   'tanstack-array': { lib: 'TanStack Query', form: 'the key written as an array', files: query('', "['todo', id]", "['todo']"), links: Q('todo/:param') },
   'tanstack-constant': {

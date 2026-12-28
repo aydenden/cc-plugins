@@ -88,6 +88,17 @@ function packageFolders(manifests) {
     .map(([dir, json]) => [dir, { imports: json?.imports ?? null, main: entriesOf(json) }]));
 }
 
+/** Folders of the applications of an Nx or Angular workspace, whose projects may have no package.json of their own. */
+function applicationFolders(manifests) {
+  const isApp = (project) => project?.projectType === 'application';
+  return new Set(Object.entries(manifests).flatMap(([p, text]) => {
+    const name = path.posix.basename(p);
+    if (name === 'project.json') return isApp(parseJsonc(text)) ? [dirOf(p)] : [];
+    if (name !== 'angular.json') return [];
+    return Object.values(parseJsonc(text)?.projects ?? {}).filter((x) => isApp(x) && typeof x.root === 'string').map((x) => dirOf(path.posix.join(dirOf(p), x.root, 'x')));
+  }));
+}
+
 const TS_CONFIG = /^(ts|js)config(\..+)?\.json$/;
 const KIT_CONFIG = /^svelte\.config\.[cm]?[jt]s$/;
 const NUXT_CONFIG = /^nuxt\.config\.[cm]?[jt]s$/;
@@ -253,7 +264,7 @@ function aliasScopes(manifests, files) {
  */
 export function isManifest(file) {
   const base = path.posix.basename(file);
-  return base === 'go.mod' || base === 'package.json' || TS_CONFIG.test(base) || KIT_CONFIG.test(base) || NUXT_CONFIG.test(base) || base.endsWith('.csproj');
+  return base === 'go.mod' || base === 'package.json' || base === 'project.json' || base === 'angular.json' || TS_CONFIG.test(base) || KIT_CONFIG.test(base) || NUXT_CONFIG.test(base) || base.endsWith('.csproj');
 }
 
 /**
@@ -348,7 +359,7 @@ export function makeContext(files, manifests = {}) {
   };
   return {
     set: new Set(files), files, byDir, goModules, cargoDirs, index,
-    packages: workspacePackages(manifests), packageFolders: packageFolders(manifests), aliases: aliasScopes(manifests, files), projects: dotnetProjects(manifests),
+    packages: workspacePackages(manifests), packageFolders: packageFolders(manifests), applicationFolders: applicationFolders(manifests), aliases: aliasScopes(manifests, files), projects: dotnetProjects(manifests),
   };
 }
 
@@ -1029,7 +1040,7 @@ export function buildGraph({ facts, extractors }, ctx, { env = {} } = {}) {
   const barrelTargets = Object.fromEntries([...barrels.files].map((b) => [b, barrels.everything(b)]));
   return {
     files: facts.map((f) => f.path), edges: [...edges.values()], externals, langs, extractors, barrels: barrelTargets,
-    projects: ctx.projects?.refs ?? {}, ...integrationOf(facts, filesOf, env, typeFinder(facts, types, filesOf, unimported, { modules, sees }), declarationFinder(facts, filesOf), { packaged: packagedNames(facts, filesOf), together, projectOf: (file) => ctx.projects?.projectOf(file) ?? null, sameApp: appFinder(ctx.packageFolders, targetsOf),
+    projects: ctx.projects?.refs ?? {}, ...integrationOf(facts, filesOf, env, typeFinder(facts, types, filesOf, unimported, { modules, sees }), declarationFinder(facts, filesOf), { packaged: packagedNames(facts, filesOf), together, projectOf: (file) => ctx.projects?.projectOf(file) ?? null, sameApp: appFinder(new Set([...ctx.packageFolders.keys(), ...ctx.applicationFolders]), targetsOf),
       sees, extensions: extensionFinder(facts, { sees, usedBy: (f) => [...f.imports, ...enclosing(f.modules), ...globalsOf(f.path).filter((g) => !g.as).map((g) => g.spec)] }) }),
   };
 }
@@ -1037,9 +1048,9 @@ export function buildGraph({ facts, extractors }, ctx, { env = {} } = {}) {
 // --- Integration links ---
 
 /**
- * Whether two files may run in one app: their nearest package.json is one, or some package reaches
- * both by imports. A package.json alone is no border — an app may hold several and import across them.
- * @param {Map<string, object>} folders folder of each package.json
+ * Whether two files may run in one app: their nearest package.json, or application of a workspace, is one, or some
+ * package reaches both by imports. A package.json alone is no border — an app may hold several and import across them.
+ * @param {Set<string>} folders folder of each package.json and of each application
  * @param {Map<string, Set<string>>} targetsOf file → the files it imports
  * @returns {(a: string, b: string) => boolean}
  */

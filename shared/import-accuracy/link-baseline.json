@@ -69,7 +69,7 @@
   },
   "ngrx-platform": {
     "links": {
-      "state fact": 51
+      "state fact": 48
     },
     "unresolved": {
       "state dynamic-key": 88
