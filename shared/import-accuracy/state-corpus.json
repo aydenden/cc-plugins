@@ -1,0 +1,6 @@
+{
+  "repos": {
+    "bulletproof-react": {"url": "https://github.com/alan2207/bulletproof-react.git", "commit": "9506629ed003a561c6627735480cce4994244bb4"},
+    "tensorboard": {"url": "https://github.com/tensorflow/tensorboard.git", "commit": "1b1504b52cd3f6cabee391a2fc6e3330d72d7ec7"}
+  }
+}
