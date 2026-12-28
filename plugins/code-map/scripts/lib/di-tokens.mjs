@@ -1,10 +1,11 @@
 /**
  * Nest tokens and providers, followed from the expressions of exprs.mjs to what they stand
  * for. Pure. Two tokens are one when they lead to one declaration, or to one string however written:
- * in place, by a constant, an enum member or a static field.
+ * in place, by a constant, an enum member or a static field. What a name stands for is told by values.mjs; here
+ * is what a token is.
  */
 
-const DEPTH = 12; // a chain of constants and calls longer than this is a circle
+import { DEPTH, valueFinder } from './values.mjs';
 
 /**
  * An expression as injection reads it: an array names any of its members, and an object, a string put
@@ -17,12 +18,8 @@ function plain(e) {
   return 'fn' in e ? { fn: e.fn.filter(Boolean) } : e;
 }
 
-/** What a file declares under a name, looking into the objects it is a member of. */
-function valueIn(values, name) {
-  if (Object.hasOwn(values, name)) return values[name];
-  const [head, ...rest] = name.split('.');
-  return rest.reduce((e, key) => (e?.obj && Object.hasOwn(e.obj, key) ? e.obj[key] : undefined), Object.hasOwn(values, head) ? values[head] : undefined);
-}
+/** A member of an object written in place. */
+const memberOf = (e, key) => (e?.obj && Object.hasOwn(e.obj, key) ? e.obj[key] : undefined);
 
 /**
  * @param {Array<{file: string, values?: Record<string, import('./exprs.mjs').Expr>}>} units
@@ -31,8 +28,8 @@ function valueIn(values, name) {
  * @param {(at: {file: string, name: string}) => object|undefined} typeOf the declared type at a place
  */
 export function tokenReader(units, find, typeOf) {
-  const valuesOf = new Map(units.map((u) => [u.file, u.values ?? {}]));
-  const valueAt = ({ file, name }) => { const v = valuesOf.get(file); return v && plain(valueIn(v, name)); };
+  const valueOf = valueFinder(new Map(units.map((u) => [u.file, u.values ?? {}])));
+  const valueAt = (at) => { const found = valueOf(at); return found && plain(found.members.reduce(memberOf, found.expr)); };
   const isNest = (file, name) => { const at = find(file, name); return !at || 'outside' in at; };
   const text = (name) => ({ file: null, name, token: true, abstract: true });
 

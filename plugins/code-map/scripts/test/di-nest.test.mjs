@@ -21,7 +21,7 @@ const missing = (g) => g.unresolved.filter((u) => u.kind === 'di').map((u) => `$
 const NEST = "import { Inject, Injectable, Module, Optional, forwardRef } from '@nestjs/common';";
 const REPO = {
   'port.ts': 'export interface Port {}\nexport abstract class Base {}',
-  'tokens.ts': "export const PORT = Symbol('port'); export const NAME = 'the.port'; export enum Names { Port = 'the.port' } export class Tokens { static readonly Port = Symbol('p'); static readonly Name = 'the.port'; } export const Map = { Port: Symbol('m') };",
+  'tokens.ts': "export const PORT = Symbol('port'); export const NAME = 'the.port'; export enum Names { Port = 'the.port' } export class Tokens { static readonly Port = Symbol('p'); static readonly Name = 'the.port'; static readonly In = { Port: 'the.port' }; } export const Map = { Port: Symbol('m') };",
   'impl.ts': "import { Port, Base } from './port'; export class Impl extends Base implements Port {}",
   'other.ts': "import { Port, Base } from './port'; export class Other extends Base implements Port {}",
 };
@@ -36,7 +36,7 @@ const from = async (sources, file = 'use.ts') => di(await graphOf(sources)).filt
 test('a token is matched by the declaration it leads to, however it is written', needsInstall, async () => {
   for (const [provide, inject, key] of [
     ['PORT', 'PORT', 'PORT'], ["'the.port'", "'the.port'", 'the.port'], ['NAME', "'the.port'", 'the.port'], ["'the.port'", 'Names.Port', 'the.port'],
-    ['Names.Port', 'NAME', 'the.port'], ['Tokens.Port', 'Tokens.Port', 'Tokens.Port'], ['Tokens.Name', 'NAME', 'the.port'], ['Map.Port', 'Map.Port', 'Map.Port'],
+    ['Names.Port', 'NAME', 'the.port'], ['Tokens.Port', 'Tokens.Port', 'Tokens.Port'], ['Tokens.Name', 'NAME', 'the.port'], ['Tokens.In.Port', 'NAME', 'the.port'], ['Map.Port', 'Map.Port', 'Map.Port'],
     ['PORT', 'forwardRef(() => PORT)', 'PORT'],
   ]) assert.deepEqual(await from(app(`{ provide: ${provide}, useClass: Impl }`, `@Inject(${inject}) private readonly p: Port`)), [`use.ts -> impl.ts ${key} fact`], `${provide} / ${inject}`);
   assert.deepEqual(await from(app('{ provide: PORT, useClass: Impl }', '@Inject(Tokens.Port) p: Port')), [], 'another token');

@@ -11,7 +11,7 @@ import { OPTIONS_KEY, VALUE_ROWS } from './value-packs.mjs';
  * @typedef {string|null|{env: string}} Piece text, a value not known, or a variable of the environment
  */
 
-const DEPTH = 24; // a chain of names and calls longer than this is a circle
+export const DEPTH = 24; // a chain of names and calls longer than this is a circle
 const STEPS = 500; // for one key: functions calling each other may branch without end
 const MOST_KEYS = 4; // more than this say nothing about which one is meant
 
@@ -19,6 +19,24 @@ const ROW_OF = new Map(VALUE_ROWS.map((r) => [r.call, r]));
 
 const UNKNOWN = { why: 'dynamic-key' };
 class TooFar extends Error {}
+
+/**
+ * What a declared name stands for: the expression of the longest part of it that has a value, a static field
+ * being one of its class, and the members written after that.
+ * @param {Map<string, Record<string, Expr>>} valuesOf file → what its names stand for
+ * @returns {(at: {file: string, name: string}) => {expr: Expr, members: string[]}|null}
+ */
+export function valueFinder(valuesOf) {
+  return ({ file, name }) => {
+    const values = valuesOf.get(file);
+    const path = values ? name.split('.') : [];
+    for (let n = path.length; n; n--) {
+      const own = path.slice(0, n).join('.');
+      if (Object.hasOwn(values, own)) return { expr: values[own], members: path.slice(n) };
+    }
+    return null;
+  };
+}
 
 /** What a cell of a key is spelled as: text, text around values not known, or null for one not known at all. */
 const cellOf = (v) => (v && 'text' in v ? v.text : v?.parts ?? null);
@@ -52,6 +70,7 @@ function combined(lists) {
  */
 export function keyReader(valuesOf, declared) {
   let steps = 0;
+  const valueOf = valueFinder(valuesOf);
 
   /**
    * Every value an expression may have: `{text}`, `{parts}`, `{cells}`, `{obj}` or `{fn}` with where it
@@ -181,15 +200,9 @@ export function keyReader(valuesOf, declared) {
   /** What a name with its members stands for where it is declared. */
   function named(file, ref, depth) {
     const at = declared(file, ref);
-    const values = at && !('outside' in at) ? valuesOf.get(at.file) : null;
-    if (!values) return [null];
-    const path = at.name.split('.');
-    for (let n = path.length; n; n--) {
-      const name = path.slice(0, n).join('.');
-      if (!Object.hasOwn(values, name)) continue;
-      return path.slice(n).reduce((vs, key) => vs.flatMap((v) => member(v, key, depth + 1)), read(at.file, values[name], null, depth + 1));
-    }
-    return [null];
+    const found = at && !('outside' in at) ? valueOf(at) : null;
+    if (!found) return [null];
+    return found.members.reduce((vs, key) => vs.flatMap((v) => member(v, key, depth + 1)), read(at.file, found.expr, null, depth + 1));
   }
 
   /** The keys `spell` makes of the values an expression may have, `opened` first; one it makes null of was not read. */
