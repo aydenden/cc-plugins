@@ -30,12 +30,15 @@ export function inheritedMap({ bdId, mapEpic }) {
  * run-use 한 새 터미널이 남은 worker_done 을 받고, 보낸 터미널은 그 순간 fenced 된다(실측). 이 단계가
  * 빠지면 워커 보고를 받을 코디네이터가 없어 가드는 정산을 기다리라고 되밀기만 한다.
  *
- * @param {{doc: string, bdId?: string, mapEpic?: string | null, guard?: string, waveRun?: string | null, hold?: boolean}} input
+ * 살려 둔 백그라운드 작업이 있으면 감시를 띄우는 단계가 들어간다. 완료 알림은 띄운 세션에만 오므로, 이 단계가 빠지면
+ * 새 세션은 끝난 것을 모르거나 같은 작업을 다시 돌린다.
+ *
+ * @param {{doc: string, bdId?: string, mapEpic?: string | null, guard?: string, waveRun?: string | null, hold?: boolean, keep?: string | null}} input
  *   `mapEpic` 은 보내는 worktree 에 선언된 맵 id(`frontier-guard.mjs epic`), `guard` 는 그 스크립트 경로,
- *   `waveRun` 은 그 맵의 정산 안 된 웨이브의 Run id(`frontier-guard.mjs wave`)
+ *   `waveRun` 은 그 맵의 정산 안 된 웨이브의 Run id(`frontier-guard.mjs wave`), `keep` 은 감시 명령(`wait-output.mjs`)
  * @returns {string}
  */
-export function buildPrompt({ doc, bdId, mapEpic, guard, waveRun, hold = false }) {
+export function buildPrompt({ doc, bdId, mapEpic, guard, waveRun, hold = false, keep = null }) {
   const map = inheritedMap({ bdId, mapEpic });
   const claim = map && guard ? `\`node "${guard}" claim ${map}\`` : null;
   const runUse = claim && waveRun ? `\`orca orchestration run-use --id ${waveRun} --json\`` : null;
@@ -48,7 +51,10 @@ export function buildPrompt({ doc, bdId, mapEpic, guard, waveRun, hold = false }
     parts.push(`0-1) 진행 중 웨이브의 코디네이터가 된다 — 이어서 ${runUse} 를 실행한다. 워커 보고는 이 Run 으로 오므로 이 터미널이 받고, 워커가 돌고 있으면 남은 보고는 ${waitReports} 로 기다린다. 대기열만 남았으면 \`wave.mjs fill\` 로 띄운다.`);
   }
   parts.push(`1) Read 로 ${doc} 을 읽는다.`);
-  const resume = [claim && `${claim} 를 실행하고`, runUse && `${runUse} 로 웨이브를 이어받은 뒤`].filter(Boolean).join(' ');
+  if (keep && !hold) {
+    parts.push(`1-1) 이전 세션이 살려 둔 백그라운드 작업을 이어받는다 — Bash 의 run_in_background 로 \`${keep}\` 를 띄운다. 끝나면 완료 알림으로 결과가 온다. 같은 작업을 다시 돌리지 않는다. 결과로 무엇을 할지는 문서 §5 에 있고, 그동안 그 결과가 필요 없는 일을 민다.`);
+  }
+  const resume = [claim && `${claim} 를 실행하고`, runUse && `${runUse} 로 웨이브를 이어받은 뒤`, keep && `Bash 의 run_in_background 로 \`${keep}\` 를 띄우고`].filter(Boolean).join(' ');
   parts.push(
     hold
       ? `2) 🚨 사용자 지시: 작업을 시작하지 않는다 — 스킬 호출·claim·수정을 하지 말고, 상태만 확인한 뒤 멈춰서 사용자 지시를 기다린다. 이어가라는 지시가 오면 그때 ${resume ? `먼저 ${resume} ` : ''}'다음 작업'의 스킬을 실제로 호출한다(문서의 요약으로 대체하지 않는다).`

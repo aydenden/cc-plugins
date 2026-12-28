@@ -44,10 +44,12 @@ import {
   scheduleSelfClose,
 } from './lib/cli.mjs';
 import { declaredWorktreePath, principleSectionViolation, worktreeMismatch } from './lib/doc-meta.mjs';
+import { keepPlanOf } from './lib/carry-output.mjs';
 import { allocateDoc, ensureHandoffDir } from './lib/handoff-path.mjs';
 import { buildPrompt, inheritedMap } from './lib/handoff-prompt.mjs';
 
 const GUARD = path.join(path.dirname(fileURLToPath(import.meta.url)), 'frontier-guard.mjs');
+const WAIT_OUTPUT = path.join(path.dirname(GUARD), 'wait-output.mjs').replace(/\\/g, '/');
 
 /** 가드의 한 줄 조회. 없거나 못 읽으면 `null` — 그때 새 세션에게 그 단계를 시키지 않는다. */
 function guardLine(command) {
@@ -97,6 +99,12 @@ main(() => {
   const misplaced = principleSectionViolation(docText);
   if (misplaced) throw new Bail(2, misplaced);
 
+  const keep = keepPlanOf({ outputs: flags['keep-output'], terminal: flags['keep-terminal'], own: process.env.ORCA_TERMINAL_HANDLE, closeSelf: !!flags['close-self'] });
+  if (keep?.error) throw new Bail(2, keep.error);
+  const missing = keep?.files.find((file) => !fs.existsSync(file));
+  if (missing) throw new Bail(2, `살려 둘 작업의 출력 파일이 없다: ${missing}`);
+  const watch = keep && [`node "${WAIT_OUTPUT}"`, keep.terminal && `--terminal ${keep.terminal}`, ...keep.files.map((file) => `"${path.resolve(file).replace(/\\/g, '/')}"`)].filter(Boolean).join(' ');
+
   const wt = flags.worktree ? resolveWorktreeSelector(String(flags.worktree)) : resolveWorktreeByCwd();
 
   // 대상이 문서와 같은 worktree 인지 본다. cwd 조회는 실패하지 않으므로 — 다른 등록된 worktree 에
@@ -110,7 +118,7 @@ main(() => {
   const bdId = flags.bd && String(flags.bd);
   const mapEpic = guardLine('epic');
   const waveRun = guardLine('wave');
-  const prompt = buildPrompt({ doc, bdId, mapEpic, guard: GUARD.replace(/\\/g, '/'), waveRun, hold: !!flags.hold });
+  const prompt = buildPrompt({ doc, bdId, mapEpic, guard: GUARD.replace(/\\/g, '/'), waveRun, hold: !!flags.hold, keep: watch });
   const title = flags.title ? String(flags.title) : `인계 ${path.basename(doc, '.md')}`;
 
   // 닫기 계획은 탭을 띄우기 **전에** 세운다 — 지연 값이 틀렸다는 이유로 인계가 끝난 뒤에 죽으면,
@@ -182,7 +190,9 @@ main(() => {
         // 컨텍스트를 비우려고 넘긴 의미가 없어진다.
         next: closePlan?.scheduled
           ? `이 세션은 인계 완료를 사용자에게 보고하고 즉시 끝낸다 — ${closePlan.delayMs / 1000}초 뒤 이 탭이 닫힌다. 새 도구를 부르지 않는다.`
-          : '이 세션은 인계 완료를 사용자에게 보고하고 끝낸다.',
+          : keep
+            ? '이 세션은 인계 완료를 사용자에게 보고하고 끝낸다. 살려 둔 작업이 끝나 완료 알림에 깨어나도 도구를 부르지 않고 그대로 끝낸다 — 결과는 새 세션이 받아 처리한다.'
+            : '이 세션은 인계 완료를 사용자에게 보고하고 끝낸다.',
       },
       null,
       2
