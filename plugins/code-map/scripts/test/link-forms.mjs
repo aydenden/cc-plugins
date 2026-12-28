@@ -380,6 +380,22 @@ export const FORMS = {
     files: { 'call.ts': ["export const a = (id) => fetch(`/api/todos?user=${id}&page=1`); // @http", "export const b = () => fetch('/api/todos?all=1#top'); // @http", "export const c = (id) => fetch(id ? '/api/todos?user=' + id : '/api/todos'); // @http"], 'server.js': server('/api/todos') },
     links: ['call.ts:3 -> server.js:3 http GET /api/todos fact', 'call.ts:1 -> server.js:3 http GET /api/todos fact', 'call.ts:2 -> server.js:3 http GET /api/todos fact'],
   },
+  'fetch-query-value': {
+    lib: 'fetch', form: 'a value right after the text of a segment: a query string where a route is spelled like the text, a part of the segment elsewhere',
+    files: {
+      'call.ts': [
+        'export const count = (query) => fetch(`/api/folders/count${query}`); // @http', 'export const one = (id) => fetch(`/api/folders/${id}`); // @http', 'export const named = (id) => fetch(`/api/folders/f_${id}`); // @http',
+        "export const cut = (query) => fetch(`/api/folders/count${query}`, { method: 'DELETE' }); // @http", 'export const health = (query) => fetch(`/health${query}`); // @http', 'export const gone = (query) => fetch(`/gone${query}`); // @http',
+      ],
+      'count.js': server('/api/folders/count'), 'one.js': server('/api/folders/:id'), 'cut.js': server('/api/folders/:id', 'delete'), 'health.js': server('/health'), 'slug.js': server('/api/:slug/:part'),
+    },
+    links: [
+      'call.ts:1 -> count.js:3 http GET /api/folders/count fact', 'call.ts:2 -> one.js:3 http GET /api/folders/:param fact', 'call.ts:3 -> one.js:3 http GET /api/folders/:param fact',
+      'call.ts:4 -> cut.js:3 http DELETE /api/folders/:param fact', 'call.ts:5 -> health.js:3 http GET /health fact',
+    ],
+    unresolved: ['call.ts:6 http no-literal'],
+    excluded: { 'slug.js:3 http': 'every call has a route spelled closer to it' },
+  },
   'fetch-other-service': {
     lib: 'fetch', form: 'the URL of another service, whose path a route of the repository has too',
     files: {

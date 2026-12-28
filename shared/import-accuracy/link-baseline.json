@@ -44,8 +44,8 @@
   },
   "dub": {
     "links": {
-      "http fact": 166,
-      "http inferred": 61,
+      "http fact": 169,
+      "http inferred": 62,
       "state fact": 50
     },
     "unresolved": {
@@ -79,7 +79,7 @@
   "Kavita": {
     "links": {
       "http fact": 25,
-      "http inferred": 416
+      "http inferred": 417
     },
     "unresolved": {
       "http dynamic-key": 3

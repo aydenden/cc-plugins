@@ -125,6 +125,17 @@ function segmentsOf(text) {
     .split('/').filter(Boolean).map(segmentOf).filter(Boolean);
 }
 
+/**
+ * The segments of a call's path without the value right after the text of its last one, which may be a query
+ * string: `/folders/count${query}`. Null where the path does not end so.
+ */
+function withoutTail(text) {
+  const head = text.replace(/\u0001+$/, '');
+  if (head === text || head.endsWith('/')) return null;
+  const segments = segmentsOf(head);
+  return segments.length && !segments.at(-1).startsWith(':') ? segments : null;
+}
+
 /** The cell of an array key: a value alone keeps what is known of it, slashes in it part no cells. */
 function cellSegment(cell) {
   if (cell === HOLE_OBJECT || cell === HOLE_ID) return cell;
@@ -205,6 +216,7 @@ function speller(points, env) {
   };
 }
 
+const lower = (segments) => segments.map((s) => s.toLowerCase());
 const methodOf = (p) => (p.method ?? '*').toUpperCase();
 const keyText = (method, segments) => `${method} /${segments.join('/')}`;
 
@@ -258,10 +270,15 @@ export function link(points, { env = {}, unread = [], sameApp = () => true } = {
       const ends = texts?.map((t) => [t, match === 'name' ? null : match === 'keys' ? keySegments(t) : segmentsOf(t)]).map(([t, segments]) => ({
         p, tie, conf: over ? over.conf : p.conf, schema: over ? over.schema : p.schema, method: methodOf(p),
         text: fold ? t.toLowerCase() : t,
-        segments, anyCase: ANY_CASE.has(p.rule), ...(match === 'path' && { low: segments.map((s) => s.toLowerCase()) }),
+        segments, anyCase: ANY_CASE.has(p.rule), ...(match === 'path' && { short: role === source ? withoutTail(t) : null, ...(role === sink && { low: lower(segments) }) }),
       }));
       // a path of parameters alone reaches every call of its length: its prefix was not found
       const bare = match === 'path' && ends?.every((e) => e.segments.every((s) => s.startsWith(':')));
+      // unless a route is spelled like the text before its last value, which is known once the routes are
+      if (bare && !why && ends.some((e) => e.short)) {
+        ends.forEach((e) => { e.bare = true; });
+        return ends;
+      }
       if (why || dynamic || bare) {
         unresolved.push({ point: p, why: why ?? (dynamic ? 'dynamic-key' : 'no-literal') });
         return [];
@@ -271,8 +288,10 @@ export function link(points, { env = {}, unread = [], sameApp = () => true } = {
     const starts = endsOf(source);
     const goals = source === sink ? starts : endsOf(sink);
     const seen = new Set();
+    const bare = new Set(starts.filter((s) => s.bare).map((s) => s.p));
     for (const s of starts) {
       const met = meet(match, s, goals);
+      if (met.length) bare.delete(s.p);
       const tie = single && new Set(met.map((m) => m.to.p.file)).size > 1;
       for (const { to, key } of met) {
         const [from, end] = [s, to];
@@ -286,6 +305,7 @@ export function link(points, { env = {}, unread = [], sameApp = () => true } = {
         links.push({ from: from.p, to: end.p, kind, key, conf: schemas === 'unsure' ? 'inferred' : weaker(from.conf, end.conf), ...((tie || end.tie) && { ambiguous: true }) });
       }
     }
+    for (const point of bare) unresolved.push({ point, why: 'no-literal' });
   }
   return { links, unresolved, coverage: coverageOf(points, unresolved, unread) };
 }
@@ -328,13 +348,23 @@ function meet(match, s, goals) {
       return head.length === n && head.every((x, i) => sameCell(x, s.segments[i]));
     }).map((to) => ({ to, key: spelledKey(to.segments) }));
   }
+  const served = goals.filter((g) => s.method === '*' || g.method === '*' || s.method === g.method);
+  const spelled = s.short ? routesOf(s.short, served.filter((g) => endsAs(g, s.short.at(-1)))) : [];
+  return (spelled.length || s.bare ? spelled : routesOf(s.segments, served)).map((to) => ({ to, key: keyText(to.method, to.segments) }));
+}
+
+/** Whether the last segment of a route is written as this text. */
+const endsAs = (route, text) => (route.anyCase ? route.low.at(-1) === text.toLowerCase() : route.segments.at(-1) === text);
+
+/** The routes that take a path: those spelled the same, or else the ones a router would choose. */
+function routesOf(segments, goals) {
   const found = { exact: [], fill: [] };
+  const low = lower(segments);
   for (const g of goals) {
-    if (s.method !== '*' && g.method !== '*' && s.method !== g.method) continue;
-    const how = g.anyCase ? reach(s.low, g.low) : reach(s.segments, g.segments);
+    const how = g.anyCase ? reach(low, g.low) : reach(segments, g.segments);
     if (how) found[how].push(g);
   }
-  return (found.exact.length ? found.exact : closest(found.fill)).map((to) => ({ to, key: keyText(to.method, to.segments) }));
+  return found.exact.length ? found.exact : closest(found.fill);
 }
 
 /** Each entity's table name where a file writes it out: it overrides a name a convention gives. */
