@@ -62,6 +62,7 @@
  *     name is missing. A write with an `id` is also the prefix of the points based on it
  *   - `entity` a table mapping's class: `$cls`, `$typeArg0` a member type's first type argument
  *     (`DbSet<User>`), `$recvType` the type argument on the receiver (`Entity<Order>()`)
+ * - `anyCase` a route that takes a URL in any case
  * - `mounted` a prefix reached only through its mounts — a router
  * - `tokens` `aspnet`: route tokens and rooted templates, those of a class prefix left for routes.mjs; `sveltekit`: a rest parameter that also
  *   matches no segment; `snake`: Spring Boot's default table naming (`UserAccount` → `user_account`); `graphql`: an operation document keyed by its root type and first root field
@@ -106,15 +107,15 @@ export const ROWS = [
   { rule: 'nest-route', langs: JS, kind: 'http', role: 'serve', match: { site: 'ann', callee: '^(Get|Post|Put|Patch|Delete|Head|Options|All)$', on: 'member' }, take: { key: 0, optional: true, method: '$verb', base: '$cls' } },
   { rule: 'aspnet-controller', langs: CS, kind: 'http', role: 'prefix', tokens: 'aspnet', match: { site: 'ann', callee: '^Route$', on: 'class' }, take: { key: 0, id: '$cls' } },
   { rule: 'aspnet-own-route', langs: CS, kind: 'http', role: 'prefix', tokens: 'aspnet', match: { site: 'ann', callee: '^(?!(Api|Non)?Controller$|Route$)\\w*(Route|RoutePrefix|Controller)$', on: 'class' }, take: { unsaid: true, id: '$cls' } },
-  { rule: 'aspnet-action', langs: CS, kind: 'http', role: 'serve', tokens: 'aspnet', match: { site: 'ann', callee: ASPNET_VERB, on: 'member' }, take: { key: 0, optional: true, beside: '^Route$', method: '$verb', base: '$cls' } },
-  { rule: 'aspnet-route', langs: CS, kind: 'http', role: 'serve', tokens: 'aspnet', match: { site: 'ann', callee: '^Route$', on: 'member' }, take: { key: 0, besideOf: ASPNET_VERB, method: '*', base: '$cls' } },
+  { rule: 'aspnet-action', langs: CS, kind: 'http', role: 'serve', anyCase: true, tokens: 'aspnet', match: { site: 'ann', callee: ASPNET_VERB, on: 'member' }, take: { key: 0, optional: true, beside: '^Route$', method: '$verb', base: '$cls' } },
+  { rule: 'aspnet-route', langs: CS, kind: 'http', role: 'serve', anyCase: true, tokens: 'aspnet', match: { site: 'ann', callee: '^Route$', on: 'member' }, take: { key: 0, besideOf: ASPNET_VERB, method: '*', base: '$cls' } },
   { rule: 'spring-controller', langs: JVM, kind: 'http', role: 'prefix', match: { site: 'ann', callee: '^RequestMapping$', on: 'class' }, take: { ...ROUTE_KEY, id: '$cls' } },
   { rule: 'spring-route', langs: JVM, kind: 'http', role: 'serve', match: { site: 'ann', callee: '^(Get|Post|Put|Patch|Delete)Mapping$', on: 'member' }, take: { ...ROUTE_KEY, method: '$verb', base: '$cls' } },
   { rule: 'spring-request', langs: JVM, kind: 'http', role: 'serve', match: { site: 'ann', callee: '^RequestMapping$', on: 'member' }, take: { ...ROUTE_KEY, method: 'opt:method|*', base: '$cls' } },
 
   // --- ASP.NET Minimal API; conventional routing is noticed, not read ---
   { rule: 'aspnet-group', langs: CS, kind: 'http', role: 'prefix', match: { site: 'call', callee: '\\.MapGroup$' }, take: { key: 0, id: '$as', base: '$recv' } },
-  { rule: 'aspnet-map', langs: CS, kind: 'http', role: 'serve', match: { site: 'call', callee: '\\.Map(Get|Post|Put|Patch|Delete)$' }, take: { key: [0, 'pattern'], written: true, method: '$verb', base: '$recv' } },
+  { rule: 'aspnet-map', langs: CS, kind: 'http', role: 'serve', anyCase: true, match: { site: 'call', callee: '\\.Map(Get|Post|Put|Patch|Delete)$' }, take: { key: [0, 'pattern'], written: true, method: '$verb', base: '$recv' } },
   { rule: 'aspnet-conventional', langs: CS, kind: 'http', role: 'escape', match: { site: 'call', callee: '\\.(MapControllerRoute|MapDefaultControllerRoute|MapAreaControllerRoute)$' }, take: {} },
 
   // --- FastAPI ---
@@ -235,3 +236,6 @@ export const ROWS = [
   { rule: 'client-direct', langs: JS, kind: 'http', role: 'call', match: { site: 'call', callee: `^(axios|ky|ofetch)\\.(${VERBS})$` }, take: { key: 0, method: '$name' } },
   { rule: 'client-call', langs: JS, kind: 'http', role: 'call', match: { site: 'call', callee: `^[\\w$.]+\\.(${VERBS})$` }, take: { key: 0, method: '$name', base: '$recv', literal: true } },
 ];
+
+/** The rules of routes that take a URL in any case. */
+export const ANY_CASE = new Set(ROWS.filter((r) => r.anyCase).map((r) => r.rule));

@@ -6,6 +6,8 @@
  * environment values a key needs are passed in.
  */
 
+import { ANY_CASE } from './point-packs.mjs';
+
 /**
  * @typedef {{lit: string}|{param: string}|{ref: string, name: string}|{env: string}} Part
  * @typedef {object} Point
@@ -189,10 +191,10 @@ export function link(points, { env = {}, unread = [] } = {}) {
       const { texts, why } = over ? { texts: [over.text] } : spell(p);
       if (texts && local && texts.every((t) => local.has(t))) return [];
       const dynamic = match === 'name' && texts?.some((t) => t.includes(HOLE));
-      const ends = texts?.map((t) => ({
+      const ends = texts?.map((t) => [t, match === 'name' ? null : segmentsOf(t)]).map(([t, segments]) => ({
         p, conf: over ? over.conf : p.conf, method: methodOf(p),
         text: fold ? t.toLowerCase() : t,
-        segments: match === 'name' ? null : segmentsOf(t),
+        segments, anyCase: ANY_CASE.has(p.rule), ...(match === 'path' && { low: segments.map((s) => s.toLowerCase()) }),
       }));
       // a path of parameters alone reaches every call of its length: its prefix was not found
       const bare = match === 'path' && ends?.every((e) => e.segments.every((s) => s.startsWith(':')));
@@ -253,7 +255,7 @@ function meet(match, s, goals) {
   const found = { exact: [], fill: [] };
   for (const g of goals) {
     if (s.method !== '*' && g.method !== '*' && s.method !== g.method) continue;
-    const how = reach(s.segments, g.segments);
+    const how = g.anyCase ? reach(s.low, g.low) : reach(s.segments, g.segments);
     if (how) found[how].push(g);
   }
   return (found.exact.length ? found.exact : found.fill).map((to) => ({ to, key: keyText(to.method, to.segments) }));

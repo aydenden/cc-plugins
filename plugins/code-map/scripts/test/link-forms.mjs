@@ -418,6 +418,17 @@ export const FORMS = {
     unresolved: ['TagController.cs:3 http dynamic-key'],
     excluded: { 'call.ts:1 http': 'the attribute gives the only route a prefix' },
   },
+  'aspnet-any-case': {
+    lib: 'ASP.NET', form: 'a URL in another case than the route, which other frameworks keep apart',
+    files: {
+      'UsersController.cs': ['[Route("api/[controller]")]', 'public class UsersController : ControllerBase {', '  [HttpGet("by-name/{Name}")] public IActionResult One(string name) => Ok(); // @http', '}'],
+      'Program.cs': ['app.MapGet("/api/Health", () => 1); // @http'],
+      'app/api/Files/route.ts': ['export async function GET() {} // @http'],
+      'call.ts': ['export const one = (n) => fetch(`/api/users/By-Name/${n}`); // @http', "export const health = () => fetch('/api/health'); // @http", "export const files = () => fetch('/api/files'); // @http"],
+    },
+    links: ['call.ts:1 -> UsersController.cs:3 http GET /api/Users/by-name/:param fact', 'call.ts:2 -> Program.cs:1 http GET /api/Health inferred'],
+    excluded: { 'call.ts:3 http': 'Next.js tells the case of a folder', 'app/api/Files/route.ts:1 http': 'no call spells it so' },
+  },
   'aspnet-split-attributes': {
     lib: 'ASP.NET', form: '[HttpGet] and [Route] apart on one action',
     files: {
