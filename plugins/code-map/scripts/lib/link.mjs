@@ -7,6 +7,7 @@
  */
 
 import { ANY_CASE } from './point-packs.mjs';
+import { compareSchemas } from './schemas.mjs';
 
 /**
  * @typedef {{lit: string}|{param: string}|{ref: string, name: string}|{env: string}} Part
@@ -25,6 +26,7 @@ import { ANY_CASE } from './point-packs.mjs';
  * @property {string} [fn] the method of a controller action, for `[action]` in the route of its class
  * @property {true} [mounted] a prefix that is reached only through its mounts — a router
  * @property {'prefix'} [match] a state write that reaches every key under its own
+ * @property {Part[]} [schema] the database schema a table mapping names or falls into
  * @property {string} [entity] a table mapping's class, whose explicit table name overrides a convention
  */
 
@@ -192,7 +194,7 @@ export function link(points, { env = {}, unread = [] } = {}) {
       if (texts && local && texts.every((t) => local.has(t))) return [];
       const dynamic = match === 'name' && texts?.some((t) => t.includes(HOLE));
       const ends = texts?.map((t) => [t, match === 'name' ? null : segmentsOf(t)]).map(([t, segments]) => ({
-        p, conf: over ? over.conf : p.conf, method: methodOf(p),
+        p, conf: over ? over.conf : p.conf, schema: over ? over.schema : p.schema, method: methodOf(p),
         text: fold ? t.toLowerCase() : t,
         segments, anyCase: ANY_CASE.has(p.rule), ...(match === 'path' && { low: segments.map((s) => s.toLowerCase()) }),
       }));
@@ -213,10 +215,12 @@ export function link(points, { env = {}, unread = [] } = {}) {
       for (const { to, key } of met) {
         const [from, end] = [s, to];
         if (source === sink && from.p.file >= end.p.file) continue; // each pair once, never a file with itself
+        const schemas = compareSchemas(from.schema, end.schema);
+        if (schemas === 'apart') continue;
         const id = `${index.get(from.p)}\0${index.get(end.p)}\0${key}`;
         if (seen.has(id)) continue;
         seen.add(id);
-        links.push({ from: from.p, to: end.p, kind, key, conf: weaker(from.conf, end.conf), ...(tie && { ambiguous: true }) });
+        links.push({ from: from.p, to: end.p, kind, key, conf: schemas === 'unsure' ? 'inferred' : weaker(from.conf, end.conf), ...(tie && { ambiguous: true }) });
       }
     }
   }
@@ -267,7 +271,7 @@ function explicitTables(points, spell) {
   for (const p of points) {
     if (p.kind !== 'table' || p.entity === undefined || p.conf !== 'fact') continue;
     const { texts } = spell(p);
-    if (texts?.length === 1) named.set(p.entity, { text: texts[0], conf: p.conf });
+    if (texts?.length === 1) named.set(p.entity, { text: texts[0], conf: p.conf, schema: p.schema });
   }
   return named;
 }

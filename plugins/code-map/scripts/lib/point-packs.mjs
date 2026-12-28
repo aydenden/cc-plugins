@@ -60,6 +60,7 @@
  *     name passed first, or what the call passed first calls (`dispatch(load())`); a list takes the
  *     first found. A row needing `$argN`, `$arghead`, `$opt:` or `$outer:` does not apply where that
  *     name is missing. A write with an `id` is also the prefix of the points based on it
+ *   - `schema` the argument, named argument or list of either naming the schema a table is in
  *   - `entity` a table mapping's class: `$cls`, `$typeArg0` a member type's first type argument
  *     (`DbSet<User>`), `$recvType` the type argument on the receiver (`Entity<Order>()`)
  * - `anyCase` a route that takes a URL in any case
@@ -69,6 +70,7 @@
  * - `conf` inferred when a convention, not the code, supplies the key
  * - `scope` the first segment of a state key, so one library's keys never meet another's; a point
  *   under a base takes its base's
+ * - role `schema` is the default schema of the tables around it (schemas.mjs)
  * - role `escape` marks where a kind's keys leave the code (raw SQL, conventional routing, a mediator
  *   dispatch): it is keyed by the callee's name, makes
  *   no link but keeps the kind's coverage from claiming an absence
@@ -99,6 +101,7 @@ const STORE = { langs: JS, kind: 'state', scope: 'store' };
 const DOCUMENT = { langs: JS, kind: 'state', scope: 'document', conf: 'inferred' };
 const ACTION_CASE = '^(on|ofType)$|\\.addCase$';
 const DISPATCH = '(^|\\.)dispatch$';
+const EF_SOURCE = '^(?!.*(\\.Designer|ModelSnapshot)\\.cs$)';
 const ESCAPE = { kind: 'table', role: 'escape', take: {} };
 
 export const ROWS = [
@@ -176,10 +179,11 @@ export const ROWS = [
 
   // --- ORM tables: a written name is a fact, a convention's is inferred ---
   { rule: 'ef-dbset', langs: CS, kind: 'table', role: 'map', conf: 'inferred', match: { site: 'member', on: 'field', type: '^DbSet$' }, take: { key: '$name', entity: '$typeArg0' } },
-  { rule: 'ef-table', langs: CS, kind: 'table', role: 'map', match: { site: 'ann', callee: '^Table$', on: 'class' }, take: { key: [0, 'Name'], entity: '$cls' } },
+  { rule: 'ef-table', langs: CS, kind: 'table', role: 'map', match: { site: 'ann', callee: '^Table$', on: 'class' }, take: { key: [0, 'Name'], schema: 'Schema', entity: '$cls' } },
   // not in the snapshots EF writes beside each migration, told by their names since a project may keep them
   // in any folder: generated history repeats every table
-  { rule: 'ef-to-table', langs: CS, kind: 'table', role: 'map', match: { site: 'call', callee: '\\.ToTable$', file: '^(?!.*(\\.Designer|ModelSnapshot)\\.cs$)' }, take: { key: 0, literal: true, entity: '$recvType' } },
+  { rule: 'ef-to-table', langs: CS, kind: 'table', role: 'map', match: { site: 'call', callee: '\\.ToTable$', file: EF_SOURCE }, take: { key: 0, literal: true, schema: ['schema', 1], entity: '$recvType' } },
+  { rule: 'ef-default-schema', langs: CS, kind: 'table', role: 'schema', match: { site: 'call', callee: '\\.HasDefaultSchema$', file: EF_SOURCE }, take: { key: 0 } },
   { rule: 'jpa-table', langs: JVM, kind: 'table', role: 'map', match: { site: 'ann', callee: '^Table$', on: 'class' }, take: { key: 'name', entity: '$cls' } },
   { rule: 'jpa-entity-named', langs: JVM, kind: 'table', role: 'map', conf: 'inferred', tokens: 'snake', match: { site: 'ann', callee: '^Entity$', on: 'class' }, take: { key: 'name', entity: '$cls' } },
   { rule: 'jpa-entity', langs: JVM, kind: 'table', role: 'map', conf: 'inferred', tokens: 'snake', match: { site: 'ann', callee: '^Entity$', on: 'class' }, take: { key: '$cls', entity: '$cls' } },

@@ -16,6 +16,7 @@ import { DI_KIND, link } from './link.mjs';
 import { grammarOf, narrowOf, packOf } from './packs.mjs';
 import { pointKinds, RECEIVER_ROUTES } from './points.mjs';
 import { controllerRoutes } from './routes.mjs';
+import { withSchemas } from './schemas.mjs';
 import { resolveByRule } from './resolve.mjs';
 
 export { langOf } from './packs.mjs';
@@ -1080,7 +1081,7 @@ export function buildGraph({ facts, extractors }, ctx, { env = {} } = {}) {
   const barrelTargets = Object.fromEntries([...barrels.files].map((b) => [b, barrels.everything(b)]));
   return {
     files: facts.map((f) => f.path), edges: [...edges.values()], externals, langs, extractors, barrels: barrelTargets,
-    projects: ctx.projects?.refs ?? {}, ...integrationOf(facts, filesOf, env, typeFinder(facts, types, filesOf, unimported, { modules, sees }), declarationFinder(facts, filesOf), { packaged: packagedNames(facts, filesOf), together }),
+    projects: ctx.projects?.refs ?? {}, ...integrationOf(facts, filesOf, env, typeFinder(facts, types, filesOf, unimported, { modules, sees }), declarationFinder(facts, filesOf), { packaged: packagedNames(facts, filesOf), together, projectOf: (file) => ctx.projects?.projectOf(file) ?? null }),
   };
 }
 
@@ -1206,8 +1207,8 @@ function declarationFinder(facts, filesOf) {
  *   unasked: Array<{file: string, line: number, name: string}>}} an injected type not found has its name in
  *   `key` and its file in `of`; unasked lists the registered classes no file was found to ask for
  */
-function integrationOf(facts, filesOf, env, typeOf, declared, { packaged, together }) {
-  const points = globalNames(facts, filesOf, controllerRoutes(facts, typeOf));
+function integrationOf(facts, filesOf, env, typeOf, declared, { packaged, together, projectOf }) {
+  const points = withSchemas(globalNames(facts, filesOf, controllerRoutes(facts, typeOf)), projectOf);
   const unread = facts.filter((f) => f.extractor === 'regex')
     .map((f) => ({ file: f.path, kinds: pointKinds(grammarOf(f.path)) }))
     .filter((u) => u.kinds.length);

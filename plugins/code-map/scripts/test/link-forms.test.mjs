@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import { extractFacts } from '../lib/facts.mjs';
 import { openGrammars } from '../lib/grammars.mjs';
-import { buildGraph, makeContext } from '../lib/graph.mjs';
+import { buildGraph, isManifest, makeContext } from '../lib/graph.mjs';
 import { FORM_GAPS, TICKETS } from './link-form-gaps.mjs';
 import { FORMS, markedSites, vanished, wrongIn } from './link-forms.mjs';
 
@@ -16,7 +16,7 @@ const needsInstall = fs.existsSync(`${installed}/web-tree-sitter`) ? {} : { skip
 async function run(row) {
   const sources = Object.entries(row.files).map(([path, lines]) => ({ path, text: lines.join('\n') }));
   const extracted = await extractFacts(sources, { grammars: await openGrammars(), forGraph: true });
-  return wrongIn(row, extracted.facts, buildGraph(extracted, makeContext(sources.map((s) => s.path))));
+  return wrongIn(row, extracted.facts, buildGraph(extracted, makeContext(sources.map((s) => s.path), Object.fromEntries(sources.filter((s) => isManifest(s.path)).map((s) => [s.path, s.text])))));
 }
 
 for (const [id, row] of Object.entries(FORMS)) {

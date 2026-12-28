@@ -893,11 +893,14 @@ function pointOf(row, s, path) {
   if (row.tokens === 'aspnet' && /^~?\//.test(parts[0]?.lit ?? '')) delete names.base;
   // a library's keys live in their own space; a key under a base takes the base's
   if (row.scope && !names.base) parts = [lit(row.scope), ...(parts.length ? [lit('/'), ...parts] : [])];
+  // a function in that place configures the table
+  const schema = t.schema && first(argOf(s, t.schema))?.parts;
   const prefix = t.prefix && !(typeof t.prefix === 'string' && argOf(s, t.prefix)?.bool);
   return {
     kind: row.kind, role: row.role, ...(method && { method }), parts, line: s.line,
     conf: row.conf ?? 'fact', rule: row.rule,
     ...Object.fromEntries(Object.entries(names).filter(([, v]) => v)),
+    ...(schema && { schema }),
     ...(action && names.base && s.fn && { fn: s.fn }),
     ...(row.mounted && { mounted: true }),
     ...(prefix && { match: 'prefix' }),

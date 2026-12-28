@@ -86,8 +86,7 @@
     "links": {
       "rpc inferred": 1,
       "state fact": 342,
-      "table fact": 1,
-      "table inferred": 34
+      "table inferred": 31
     },
     "unresolved": {
       "http dynamic-key": 12,
@@ -95,7 +94,7 @@
       "state base-unknown": 2,
       "state dynamic-key": 38
     },
-    "factsBytes": 4068649
+    "factsBytes": 4070858
   },
   "SimplCommerce": {
     "links": {

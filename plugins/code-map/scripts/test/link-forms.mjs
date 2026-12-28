@@ -522,6 +522,28 @@ export const FORMS = {
   },
 
   // --- .NET: tables and hubs ---
+  'ef-schema-written': {
+    lib: 'EF Core', form: 'one table name in two schemas, and a schema only one side writes',
+    files: {
+      'Bills.cs': ['public class Bills : IEntityTypeConfiguration<Bill> {', '  public void Configure(EntityTypeBuilder<Bill> b) { b.ToTable("Entries", "billing"); } // @table', '}'],
+      'Hook.cs': ['[Table("Entries", Schema = "hooks")] // @table', 'public class Hook { }'],
+      'HookCopy.cs': ['public class HookCopy : IEntityTypeConfiguration<HookRow> {', '  public void Configure(EntityTypeBuilder<HookRow> b) { b.ToTable("Entries", schema: "Hooks"); } // @table', '}'],
+      'Plain.cs': ['public class Plain : IEntityTypeConfiguration<Row> {', '  public void Configure(EntityTypeBuilder<Row> b) { b.ToTable("Entries", t => t.HasComment("x")); } // @table', '}'],
+    },
+    links: ['Bills.cs:2 -> Plain.cs:2 table entries inferred', 'Hook.cs:1 -> HookCopy.cs:2 table entries fact', 'Hook.cs:1 -> Plain.cs:2 table entries inferred', 'HookCopy.cs:2 -> Plain.cs:2 table entries inferred'],
+  },
+  'ef-schema-default': {
+    lib: 'EF Core', form: 'the default schema of the only context of a project',
+    files: {
+      'Billing/Billing.csproj': ['<Project Sdk="Microsoft.NET.Sdk" />'],
+      'Billing/BillingDb.cs': ['public class BillingDb : DbContext {', '  public const string Schema = "billing";', '  public DbSet<Bill> Entries { get; set; } // @table', '  protected override void OnModelCreating(ModelBuilder b) { b.HasDefaultSchema(Schema); }', '}'],
+      'Billing/BillMap.cs': ['public class BillMap : IEntityTypeConfiguration<Bill> {', '  public void Configure(EntityTypeBuilder<Bill> b) { b.ToTable("Entries"); } // @table', '}'],
+      'Hooks/Hooks.csproj': ['<Project Sdk="Microsoft.NET.Sdk" />'],
+      'Hooks/HookMap.cs': ['public class HookMap : IEntityTypeConfiguration<Hook> {', '  public void Configure(EntityTypeBuilder<Hook> b) { b.ToTable("Entries", "hooks"); } // @table', '}'],
+      'Hooks/HooksDb.cs': ['public class HooksDb : DbContext {', '  public DbSet<Hook> Entries { get; set; } // @table', '  protected override void OnModelCreating(ModelBuilder b) { b.HasDefaultSchema("hooks"); }', '}'],
+    },
+    links: ['Billing/BillMap.cs:2 -> Billing/BillingDb.cs:3 table entries inferred', 'Hooks/HookMap.cs:2 -> Hooks/HooksDb.cs:2 table entries inferred'],
+  },
   'ef-tables': {
     lib: 'EF Core', form: '[Table], DbSet and ToTable for one entity',
     files: {
@@ -559,7 +581,7 @@ export const FORMS = {
 // --- Judging ---
 
 // a definition names the points under it and an escape ends as a coverage gap: neither joins anything itself
-const NOT_AN_END = new Set(['prefix', 'mount', 'escape']);
+const NOT_AN_END = new Set(['prefix', 'mount', 'schema', 'escape']);
 
 /** The sites marked in a row's sources, one entry per site: `file:line kind`. */
 export function markedSites(files) {
