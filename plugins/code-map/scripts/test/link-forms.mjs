@@ -690,6 +690,22 @@ export const FORMS = {
     },
     links: [...[2, 3, 4, 5, 6, 7, 8].map((n) => `write.ts:${n} -> one.ts:1 state query/profile/:param fact`), 'write.ts:5 -> kept.ts:1 state query/profile/:param/:param fact'],
   },
+  'tanstack-spread-tuple': {
+    lib: 'TanStack Query', form: 'a key ending in a parameter spread, whose type says what its first cell is',
+    files: {
+      'page.ts': ["export const usePage = ({ page }) => useQuery({ queryKey: ['todos', 'list', { page }], queryFn }); // @state"],
+      'team.ts': ["export const useTeam = (team) => useQuery({ queryKey: ['todos', 'list', team, { all: true }], queryFn }); // @state"],
+      'write.ts': [
+        "export function a(base: Prefixes<[team: string, params: { all?: boolean }]>) { return queryClient.invalidateQueries({ queryKey: ['todos', 'list', ...base] }); } // @state",
+        "export const b = (base: [string]) => queryClient.invalidateQueries({ queryKey: ['todos', 'list', ...base] }); // @state",
+        "export const c = (base: [params: { page: number }]) => queryClient.invalidateQueries({ queryKey: ['todos', 'list', ...base] }); // @state",
+        "export const d = (base) => queryClient.invalidateQueries({ queryKey: ['todos', 'list', ...base] }); // @state",
+      ],
+    },
+    links: [
+      ...[1, 2, 3, 4].map((n) => `write.ts:${n} -> team.ts:1 state query/todos/list/:param/:param fact`), ...[3, 4].map((n) => `write.ts:${n} -> page.ts:1 state query/todos/list/:param fact`),
+    ],
+  },
   'state-in-tests': {
     lib: 'TanStack Query', form: 'a write without a key, in the app and in a test; a write of a test with a key; and two tests of one key',
     files: {

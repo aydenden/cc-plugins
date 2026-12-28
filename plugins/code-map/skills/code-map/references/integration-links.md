@@ -46,7 +46,7 @@ import 가 잇지 않는 파일 사이의 연결 — 프론트 호출과 그 요
 - 값을 모르는 칸은 `:param` 이다. 첫 칸을 모르면 `dynamic-key` 로 남는다.
 - 상태 키(`state`)는 한 앱 안에서만 잇는다. 가장 가까운 `package.json` 이 같거나, 두 패키지에 import 로 함께 닿는 패키지가 있으면 한 앱으로 본다. `package.json` 하나를 나눠 쓰는 Nx·Angular 작업 공간에서는 `project.json` 과 `angular.json` 에 application 으로 적힌 폴더가 앱의 경계다. 다른 앱만 읽는 키는 읽는 곳이 없는 키와 같아 `unresolved` 에 남지 않는다.
 - 테스트 파일(`*.test.*`, `*.spec.*`)의 상태는 그 파일 안에만 있다. 서로 다른 테스트 파일끼리는 잇지 않고, 테스트가 키 없이 부른 `refetchQueries()` 도 앱의 쿼리에 잇지 않는다. 테스트가 키를 적어 부른 것은 제품 코드에 잇는다.
-- TanStack Query 의 배열 키는 칸 단위로 견준다. `['/api/users']` 는 `['/api/users/roles']` 의 앞부분이 아니다. 객체로 적은 칸과 `id`·`userId`·`did`·`uuid` 처럼 이름이 id 인 값의 칸은 잇지 않는다. 이름으로 알 수 없는 값의 칸은 무엇과도 맞으므로, `['todos', filter]` 는 둘 다에 이어진다. 타입에만 적힌 것은 읽지 않으므로 `['todos', ...keys]` 의 `keys` 가 글자로 시작해도 객체 칸에 이어질 수 있다.
+- TanStack Query 의 배열 키는 칸 단위로 견준다. `['/api/users']` 는 `['/api/users/roles']` 의 앞부분이 아니다. 객체로 적은 칸과 `id`·`userId`·`did`·`uuid` 처럼 이름이 id 인 값의 칸은 잇지 않는다. 이름으로 알 수 없는 값의 칸은 무엇과도 맞으므로, `['todos', filter]` 는 둘 다에 이어진다. `['todos', ...keys]` 의 `keys` 가 매개변수이고 타입에 `[id: string, …]` 처럼 튜플이 적혀 있으면 첫 칸이 글자인 것으로 본다. 이름 붙인 타입은 따라가지 않는다.
 - `ComponentStore` 를 상속한 클래스의 `this.select` 는 자기 상태를 고르는 것이라 `state` 로 치지 않는다.
 - 액션은 만드는 함수(`createAction` 등), 클래스의 `type` 필드(`new Load()`), `{ type: 상수 }` 객체를 따라가 타입으로 잇는다. 보낸 것이 함수(thunk)로 풀리면 액션이 아니므로 `unresolved` 에 남기지 않는다. 받는 쪽 이름이 store 가 아닌 `x.dispatch(…)` 와 `@ngrx/*` 에서 오지 않은 `on(…)` 은 타입이 풀릴 때만 액션으로 친다.
 - SWR 의 `useSWR(키)` 는 HTTP 호출이면서 상태를 읽는 곳이다. `mutate(키)` 와는 쿼리 문자열까지 통째로 같을 때만 잇는다. 훅이 돌려준 `mutate(데이터)` 와 `mutate` 를 감싼 저장소의 함수는 읽지 않는다.

@@ -23,7 +23,7 @@ ErsatzTV)도 여기서 처음 열었다.
 | ErsatzTV | 0 | 30 | 0 | | 0 | 0 |  |
 | bulletproof-react | 174 | 30 | 2 | D | 119 | 0 | 2 |
 | actual | 426 | 30 | 1 | A | 413 | 0 | 1 |
-| social-app | 995 | 30 | 2 | A | 899 | 0 | 2 |
+| social-app | 995 | 30 | 2 | A | 872 | 0 | 2 |
 | dub | 172 | 30 | 2 | E | 176 | 0 | 2 |
 | tensorboard | 187 | 30 | 0 | | 187 | 0 |  |
 | ngrx-platform | 24 | 24 | 0 | | 24 | 0 |  |
@@ -33,12 +33,12 @@ ErsatzTV)도 여기서 처음 열었다.
 | super-productivity | 2,890 | 30 | 0 | | 2,890 | 0 |  |
 | spartacus | 620 | 30 | 0 | | 616 | 0 |  |
 | Practical.CleanArchitecture | 247 | 30 | 1 | F | 251 | 0 | 1 |
-| novu | 921 | 30 | 0 | | 922 | 0 |  |
+| novu | 921 | 30 | 1 | D | 918 | 0 | 1 |
 
 CleanArchitecture, mattermost, Sonarr, Squidex 는 새 링크가 없다.
 
-«고친 뒤»는 아래 원인을 모두 고친 다음 같은 표본을 다시 대조한 값이다. 틀린 것 33건이 모두 사라졌고 맞는 것은 그대로다.
-사라진 자리는 고친 뒤의 새 링크에서 같은 씨앗으로 뽑아 채웠고(«더 본 것»), 32건이 모두 맞다. angular-spotify 는 남은
+«고친 뒤»는 아래 원인을 모두 고친 다음 같은 표본을 다시 대조한 값이다. 틀린 것 34건이 모두 사라졌고 맞는 것은 그대로다.
+사라진 자리는 고친 뒤의 새 링크에서 같은 씨앗으로 뽑아 채웠고(«더 본 것»), 33건이 모두 맞다. novu 의 1건은 처음에 맞다고 잘못 판정했고, 뒤에 «표본 밖에서 찾은 것»을 살피다 드러났다. angular-spotify 는 남은
 9건을 처음에 다 보아 채울 것이 없다. 고치면서 새로 생긴 링크 24건(dub 10, Practical.CleanArchitecture 12, Kavita 1,
 novu 1)도 모두 읽었고 맞다.
 
@@ -71,11 +71,11 @@ novu 1)도 모두 읽었고 맞다.
 `['profile', did]` 가 테스트의 `['profile', { did }, …]` 에 이어졌다. id 로 보는 이름에 `did`·`uuid` 등을 더하고
 `did ?? ''` 처럼 대신할 값이 붙은 것도 id 로 보아 모두 없앴다.
 
-모르는 값의 칸이 객체 칸에 이어진 링크는 저장소 22곳에 117건 남아 있다. social-app 의 9건은 양쪽이 같은 키 함수를 쓴다.
+모르는 값의 칸이 객체 칸에 이어진 링크는 저장소 22곳에 117건 있었다. social-app 의 9건은 양쪽이 같은 키 함수를 쓴다.
 novu 의 108건 중 104건은 자동 생성된 한 파일 안에서 자기 키를 쓰는 짝이라 맞는 것으로 보았다(하나씩 읽지는 않았다).
-**novu 의 4건은 틀렸고 고치지 않았다.** `agentsIntegrationsList.ts` 와 `subscribersTopicsList.ts` 의
-`[…, 'list', ...queryKeyBase]` 가 `integrationsList.ts` 와 `topicsList.ts` 의 `[…, 'list', { … }]` 에 이어진다.
-`queryKeyBase` 의 첫 칸이 글자라는 것은 타입에만 적혀 있다.
+나머지 4건은 틀렸다. `agentsIntegrationsList.ts` 와 `subscribersTopicsList.ts` 의 `[…, 'list', ...queryKeyBase]` 가
+`integrationsList.ts` 와 `topicsList.ts` 의 `[…, 'list', { … }]` 에 이어졌다. 매개변수의 타입에
+`[identifier: string, …]` 로 적힌 튜플을 읽어 첫 칸이 글자인 것을 알게 하자 4건만 사라졌다.
 
 ## 남겨 둔 저장소의 합계 변화
 

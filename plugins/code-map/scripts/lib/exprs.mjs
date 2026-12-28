@@ -46,9 +46,20 @@ const ENV = /^(?:import\.meta|process)\.env$/;
 const NO_PROMISES = Symbol('no promises');
 /** A name of what holds an id: no object. */
 export const NAMES_ID = /^(c|d|gu|p|u|ul|uu)?id$|(I[dD]|Cid|Did|Guid|Uid|Uuid)$/;
-/** Whether an expression is the value of a name that holds an id, or of another where there is none. */
+/** What stands first in the tuple written in the type of a parameter, `base: [id: string, …]` or `base: Some<[…]>`. */
+function firstOfTuple(n) {
+  let fn = n.parent;
+  while (fn && !FUNCTIONS.has(fn.type)) fn = fn.parent;
+  const param = real(fn?.childForFieldName('parameters')).find((p) => p.childForFieldName('pattern')?.text === n.text);
+  const first = real(param?.childForFieldName('type')?.descendantsOfType('tuple_type')[0])[0];
+  const type = first?.childForFieldName('type') ?? first;
+  return type?.type === 'type_annotation' ? real(type)[0] : type;
+}
+
+/** Whether an expression is the value of a name that holds an id, or of another where there is none; of what is spread, whether that starts with a text. */
 export function namesId(n) {
   const type = n?.type;
+  if (type === 'spread_element') return /^(string|number)$/.test(firstOfTuple(real(n)[0])?.text ?? '');
   if (SEEN_THROUGH.has(type)) return namesId(real(n)[0]);
   if (type === 'binary_expression') return /^(\?\?|\|\|)$/.test(n.childForFieldName('operator')?.type) && namesId(n.childForFieldName('left'));
   return (type === 'identifier' || type === 'member_expression') && NAMES_ID.test(n.text.split('.').pop());
@@ -172,7 +183,7 @@ export function exprOf(n, scope = new Map()) {
       const key = at.type === 'number' ? Number(at.text) : stringOf(at);
       return key === null ? null : member(go(field('object')), key);
     }
-    case 'array': return { list: real(n).map((c) => { const e = orId(c); return e && c.type === 'spread_element' ? { spread: e } : e; }) };
+    case 'array': return { list: real(n).map((c) => { const e = orId(c); return e && c.type === 'spread_element' && !isId(e) ? { spread: e } : e; }) };
     case 'object': return objectOf(n, scope);
     case 'template_string': return templateOf(n, scope);
     case 'ternary_expression': return anyOf([field('consequence'), field('alternative')].filter((x) => !isNothing(x)).map(orId));
