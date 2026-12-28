@@ -20,6 +20,16 @@ const dispatchOf = (message) => {
   return [message.from_handle, message.to_handle].map((h) => /^dispatch:(.+)$/.exec(h ?? '')?.[1]).find(Boolean) ?? null;
 };
 
+/** orca 가 받아들인 `worker_done` 인가. 거부된 것도 같은 종류의 메시지로 온다. */
+const isDone = (message) => {
+  if (message.type !== 'worker_done') return false;
+  try {
+    return !JSON.parse(message.payload ?? 'null')?._orcaLifecycleRejection;
+  } catch {
+    return true;
+  }
+};
+
 const stopReasonOf = (message) => {
   try {
     return JSON.parse(message.payload ?? 'null')?.stopReason ?? null;
@@ -53,7 +63,7 @@ function haltOf(message, { dispatchId, ticket, handedOff }) {
 export function attentionOf(messages, { runId, tickets, now }) {
   const rows = [...messages].sort((a, b) => a.sequence - b.sequence);
   const ticketOf = (dispatchId) => tickets.find((t) => t.dispatchId === dispatchId)?.id ?? null;
-  const ended = new Set(rows.filter((m) => m.type === 'worker_done' || stopReasonOf(m) === 'lost').map(dispatchOf));
+  const ended = new Set(rows.filter((m) => isDone(m) || stopReasonOf(m) === 'lost').map(dispatchOf));
   const report = (message, found) => ({
     ...found,
     ticket: ticketOf(dispatchOf(message)),
@@ -71,7 +81,7 @@ export function attentionOf(messages, { runId, tickets, now }) {
       return [report(message, { kind: 'question', next: `본문은 \`orca orchestration inbox --run ${runId} --full\` 에 있다. \`orca orchestration reply --run ${runId} --id ${message.id} --body "<답>"\` 로 답한다. 사용자에게 물어 둔 질문이면 그 답이 온 뒤에 한다.` })];
     }
     if (message.type !== 'escalation' || rows.slice(at + 1).some((m) => dispatchOf(m) === dispatchId)) return [];
-    const handedOff = rows.slice(0, at).some((m) => m.from_handle === message.from_handle && String(m.subject).startsWith(HANDED_OFF));
+    const handedOff = rows.slice(0, at + 1).some((m) => (m.from_handle === message.from_handle || (dispatchId && dispatchOf(m) === dispatchId)) && String(m.subject).startsWith(HANDED_OFF));
     const halt = haltOf(message, { dispatchId, ticket: ticketOf(dispatchId), handedOff });
     return halt ? [report(message, halt)] : [];
   });

@@ -66,6 +66,19 @@ test('🚨 인계했다고 알리고 멈춘 워커는 재개시키지 않는다 
   assert.doesNotMatch(only.next, /send --to/);
 });
 
+test('🚨 인계 알림은 그 자체가 escalation 이어도, 이름이 달라도 인계로 읽는다', () => {
+  const notice = row({ type: 'escalation', from_handle: 'term_ctx_1', to_handle: 'run:run_1', subject: `${HANDED_OFF} map-x.1`, payload: payload('ctx_1') });
+  assert.equal(read([notice])[0].kind, 'handed-off');
+  const [only, ...rest] = read([notice, { ...stopped('ctx_1'), from_handle: 'dispatch:ctx_1' }]);
+  assert.equal(only.kind, 'handed-off');
+  assert.deepEqual(rest, []);
+});
+
+test('🚨 orca 가 거부한 worker_done 은 끝난 것이 아니다 — 그 워커의 질문이 묻히지 않는다', () => {
+  const rejected = row({ type: 'worker_done', from_handle: 'term_other', to_handle: 'run:run_1', payload: payload('ctx_1', { outcome: 'succeeded', _orcaLifecycleRejection: { code: 'worker_identity_changed' } }) });
+  assert.equal(read([question('ctx_1', 'q'), rejected]).length, 1);
+});
+
 test('터미널이 사라진 워커는 도는 티켓일 때만 정산하라고 한다', () => {
   const [lost] = read([stopped('ctx_1', 'Worker lost without reporting', 'lost')]);
   assert.equal(lost.kind, 'lost');

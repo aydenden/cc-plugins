@@ -93,6 +93,9 @@ export function workerReceiptOf(result) {
   };
 }
 
+/** `worker-show` 영수증에서 그 dispatch 를 받은 터미널. 워커가 새 세션으로 넘겨도 바뀌지 않는다. */
+export const assigneeHandleOf = (result) => result?.dispatch?.assigneeHandle ?? null;
+
 /** 영수증(Run id·state·effects)이나 메시지 원문(payload·thread_id)을 읽는 명령. */
 const FULL_RECEIPT = new Set(['orchestration run-create', 'orchestration worker-start', 'orchestration worker-show', 'orchestration inbox']);
 
@@ -107,9 +110,9 @@ export function jsonArgsOf(args) {
   return [...args, '--json', ...(FULL_RECEIPT.has(`${args[0]} ${args[1]}`) ? ['--full'] : [])];
 }
 
-const runOrca = (args) => {
+const runOrca = (args, timeout) => {
   try {
-    return execFileSync('orca', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    return execFileSync('orca', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout });
   } catch (e) {
     // worker-start 는 실패에도 영수증 JSON 을 stdout 에 낸다 — 복구에 필요하니 메시지에 싣는다.
     const detail = [e.stdout, e.stderr].filter(Boolean).join('\n').trim();
@@ -120,11 +123,12 @@ const runOrca = (args) => {
 /**
  * 실제 orca 를 부르는 어댑터. `orca` 는 봉투를 벗긴 result 를 돌려준다.
  *
+ * @param {{timeoutMs?: number}} [opts] `orca` 호출의 시한. 훅처럼 오래 못 기다리는 곳이 준다
  * @returns {{orca: (args: string[]) => object, orcaSchema: () => object, orcaVersion: () => string}}
  */
-export function createOrcaAdapter() {
+export function createOrcaAdapter({ timeoutMs } = {}) {
   return {
-    orca: (args) => envelopeResult(JSON.parse(runOrca(jsonArgsOf(args)))),
+    orca: (args) => envelopeResult(JSON.parse(runOrca(jsonArgsOf(args), timeoutMs))),
     // agent-context 는 봉투 없이 스키마를 그대로 낸다(1.4.218 실측). 봉투가 오면 벗긴다.
     orcaSchema: () => {
       const out = JSON.parse(runOrca(['agent-context', '--json']));

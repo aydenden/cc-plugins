@@ -93,11 +93,12 @@ import {
 } from './lib/guard-core.mjs';
 import { normalizeBdOutput, schemaGaps, shapeMessage, versionOf } from './lib/bd-shape.mjs';
 import { contextFileName, readingOf, resolveContext, transcriptCandidates } from './lib/context-reading.mjs';
+import { assigneeHandleOf, createOrcaAdapter } from './lib/orca-adapter.mjs';
 import { ownerHandoffNotice, ownerHandoffRatio } from './lib/owner-handoff.mjs';
 import { BD_TIMEOUT_MS, bdEnvFor, bdReadLine, readMap } from './lib/read-map.mjs';
 import { repoKeyOf, repoRootOf, stateRoot } from './lib/state-root.mjs';
 import { assigneeOf, claimCommand, closeCommand, timingReport } from './lib/ticket.mjs';
-import { looksLikeWorker, workerHandoffNotice, workerHandoffRatio, workerTicketOf } from './lib/worker-handoff.mjs';
+import { looksLikeWorker, workerEntryOf, workerHandoffNotice, workerHandoffRatio } from './lib/worker-handoff.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -432,6 +433,15 @@ function readTail(file) {
 const tellAfterTool = (additionalContext) =>
   console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext } }));
 
+/** 그 dispatch 를 처음 받은 터미널. 못 읽으면 `null` — 이 세션의 터미널로 때우면 넘겨받은 워커의 보고가 거부된다. */
+function assigneeOfDispatch(dispatchId) {
+  try {
+    return assigneeHandleOf(createOrcaAdapter({ timeoutMs: 5000 }).orca(['orchestration', 'worker-show', '--dispatch', dispatchId]));
+  } catch {
+    return null;
+  }
+}
+
 /** 웨이브의 워커 세션이 인계 문턱을 넘었으면 넘기는 길을 도구 결과에 덧붙인다. 알린 비율은 세션별로 남긴다. */
 function tellWorker(input) {
   const cwd = input.cwd || process.cwd();
@@ -440,14 +450,14 @@ function tellWorker(input) {
   const dir = join(stateRoot(), 'frontier-guard');
   if (!name || !existsSync(dir)) return;
   const markers = readdirSync(dir).filter((file) => file.endsWith('.json')).map((file) => readJson(join(dir, file)));
-  const ticket = workerTicketOf(markers, cwd);
-  if (!ticket) return;
+  const entry = workerEntryOf(markers, cwd);
+  if (!entry) return;
   const { usage, model } = readTranscriptTail(readTail(input.transcript_path));
   const file = join(dir, 'worker', name);
   const ratio = workerHandoffRatio(resolveContext({ usage, model }), readJson(file)?.ratio);
   if (ratio === null) return;
-  writeMarker(file, { ticket, ratio, at: new Date().toISOString() });
-  tellAfterTool(workerHandoffNotice({ ticket, ratio, terminal: process.env.ORCA_TERMINAL_HANDLE }));
+  writeMarker(file, { ticket: entry.id, ratio, at: new Date().toISOString() });
+  tellAfterTool(workerHandoffNotice({ ticket: entry.id, dispatchId: entry.dispatchId, ratio, terminal: assigneeOfDispatch(entry.dispatchId) ?? undefined }));
 }
 
 /**
