@@ -86,8 +86,8 @@
     "links": {
       "rpc inferred": 1,
       "state fact": 342,
-      "table fact": 1855,
-      "table inferred": 277
+      "table fact": 1,
+      "table inferred": 34
     },
     "unresolved": {
       "http dynamic-key": 12,
@@ -95,7 +95,7 @@
       "state base-unknown": 2,
       "state dynamic-key": 38
     },
-    "factsBytes": 4108556
+    "factsBytes": 4068649
   },
   "SimplCommerce": {
     "links": {
@@ -113,9 +113,10 @@
   "jasontaylordev-CleanArchitecture": {
     "links": {},
     "unresolved": {
-      "http dynamic-key": 15
+      "http base-unknown": 9,
+      "http dynamic-key": 5
     },
-    "factsBytes": 185172
+    "factsBytes": 184880
   },
   "mattermost": {
     "links": {
@@ -186,7 +187,7 @@
     },
     "unresolved": {
       "event dynamic-key": 7,
-      "http base-unknown": 19,
+      "http base-unknown": 22,
       "http dynamic-key": 225,
       "http no-literal": 53,
       "state base-unknown": 83
@@ -249,7 +250,7 @@
   "bitwarden-server": {
     "links": {},
     "unresolved": {
-      "http base-unknown": 5,
+      "http base-unknown": 39,
       "http dynamic-key": 6
     },
     "factsBytes": 17546735

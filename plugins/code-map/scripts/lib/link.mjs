@@ -75,6 +75,7 @@ function segmentOf(s) {
   if (/^\[\.\.\..+\]$/.test(s) || /^\{\*\*?[^}]*\}$/.test(s) || s === '*') return ':rest';
   if (/^\[\[[^\]]+\]\]$/.test(s) || /^\{[^}]*\?\}$/.test(s) || /^:\w+\?$/.test(s)) return ':param?';
   if (/^\[[^\]]+\]$/.test(s) || /^\{[^}]*\}$/.test(s) || /^:\w+$/.test(s)) return ':param';
+  if (/\{[^}]+\}/.test(s)) return ':param'; // text and a variable in one segment: `v{version}`, `{id}.json`
   return s;
 }
 

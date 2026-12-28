@@ -678,6 +678,14 @@ function nameOf(s, how) {
   return how;
 }
 
+/** The argument of a `written` row: the first with text of its own, or an empty key for a handler alone. */
+function writtenArg(s, key) {
+  const text = [...s.args, ...Object.values(s.named)].find((a) => first(a)?.parts?.some((p) => 'lit' in p));
+  if (text) return text;
+  const alone = s.args.length === 1 && !Object.keys(s.named).length && (nameIn(s.args[0]) || s.args[0]?.fn);
+  return alone ? { parts: [] } : argOf(s, key);
+}
+
 // a name that is what the point is about: the row does not apply without it
 const needed = (how) => (Array.isArray(how) ? how.every(needed) : /^\$(arg\d|arghead|opt:|outer:)/.test(how ?? ''));
 
@@ -848,7 +856,7 @@ function pointOf(row, s, path) {
     if (!a && !t.optional) return null;
     parts = a ? segmentParts(a) : [];
   } else if (t.key !== undefined) {
-    const found = first(argOf(from, t.key))?.parts;
+    const found = first(t.written ? writtenArg(from, t.key) : argOf(from, t.key))?.parts;
     if (!found && !t.optional) return null;
     if (found && t.literal && !found.some((p) => 'lit' in p)) return null;
     parts = found ?? [];
@@ -892,6 +900,9 @@ export function pointKinds(grammar) {
   const family = FAMILIES[grammar];
   return family ? [...new Set(ROWS.filter((r) => r.langs.includes(family)).map((r) => r.kind))] : [];
 }
+
+/** The rules of routes registered on a receiver, which may hold a prefix: `group.MapGet("open", …)`. */
+export const RECEIVER_ROUTES = new Set(ROWS.filter((r) => r.role === 'serve' && r.take.base === '$recv').map((r) => r.rule));
 
 /**
  * A file's gates: the family's, less the rows taking a receiver that no rule could have bound in

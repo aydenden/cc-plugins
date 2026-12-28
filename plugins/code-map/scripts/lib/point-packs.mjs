@@ -43,6 +43,9 @@
  *   - `optional` a missing key is an empty one (`@Get()`); `literal` the key must have written
  *     text, not be a bare name — keeps `map.get(k)` out; `tail` the key starts at its first written
  *     text, dropping a base computed before it
+ *   - `written` the key is the first argument with written text, wherever it stands: a repository's own
+ *     overload may take the handler first. A handler alone has an empty key; `key` says where to look
+ *     when nothing is written
  *   - `method` a fixed method, `$name` the callee's name, `$verb` the HTTP verb the name carries,
  *     `$file` the `verb` group of the file pattern (any method without one), or `opt:<name>|<default>`
  *   - `in` the name of a function option whose return value holds the key and method
@@ -101,7 +104,7 @@ export const ROWS = [
 
   // --- ASP.NET Minimal API; conventional routing is noticed, not read ---
   { rule: 'aspnet-group', langs: CS, kind: 'http', role: 'prefix', match: { site: 'call', callee: '\\.MapGroup$' }, take: { key: 0, id: '$as', base: '$recv' } },
-  { rule: 'aspnet-map', langs: CS, kind: 'http', role: 'serve', match: { site: 'call', callee: '\\.Map(Get|Post|Put|Patch|Delete)$' }, take: { key: 0, method: '$verb', base: '$recv' } },
+  { rule: 'aspnet-map', langs: CS, kind: 'http', role: 'serve', match: { site: 'call', callee: '\\.Map(Get|Post|Put|Patch|Delete)$' }, take: { key: [0, 'pattern'], written: true, method: '$verb', base: '$recv' } },
   { rule: 'aspnet-conventional', langs: CS, kind: 'http', role: 'escape', match: { site: 'call', callee: '\\.(MapControllerRoute|MapDefaultControllerRoute|MapAreaControllerRoute)$' }, take: {} },
 
   // --- FastAPI ---
@@ -163,8 +166,9 @@ export const ROWS = [
   // --- ORM tables: a written name is a fact, a convention's is inferred ---
   { rule: 'ef-dbset', langs: CS, kind: 'table', role: 'map', conf: 'inferred', match: { site: 'member', on: 'field', type: '^DbSet$' }, take: { key: '$name', entity: '$typeArg0' } },
   { rule: 'ef-table', langs: CS, kind: 'table', role: 'map', match: { site: 'ann', callee: '^Table$', on: 'class' }, take: { key: [0, 'Name'], entity: '$cls' } },
-  // not in the snapshots EF writes into each migration: generated history repeats every table
-  { rule: 'ef-to-table', langs: CS, kind: 'table', role: 'map', match: { site: 'call', callee: '\\.ToTable$', file: '^(?!(.*/)?Migrations/.*(\\.Designer|ModelSnapshot)\\.cs$)' }, take: { key: 0, literal: true, entity: '$recvType' } },
+  // not in the snapshots EF writes beside each migration, told by their names since a project may keep them
+  // in any folder: generated history repeats every table
+  { rule: 'ef-to-table', langs: CS, kind: 'table', role: 'map', match: { site: 'call', callee: '\\.ToTable$', file: '^(?!.*(\\.Designer|ModelSnapshot)\\.cs$)' }, take: { key: 0, literal: true, entity: '$recvType' } },
   { rule: 'jpa-table', langs: JVM, kind: 'table', role: 'map', match: { site: 'ann', callee: '^Table$', on: 'class' }, take: { key: 'name', entity: '$cls' } },
   { rule: 'jpa-entity-named', langs: JVM, kind: 'table', role: 'map', conf: 'inferred', tokens: 'snake', match: { site: 'ann', callee: '^Entity$', on: 'class' }, take: { key: 'name', entity: '$cls' } },
   { rule: 'jpa-entity', langs: JVM, kind: 'table', role: 'map', conf: 'inferred', tokens: 'snake', match: { site: 'ann', callee: '^Entity$', on: 'class' }, take: { key: '$cls', entity: '$cls' } },

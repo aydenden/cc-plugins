@@ -427,6 +427,24 @@ export const FORMS = {
     },
     links: ['call.ts:1 -> Items.cs:4 http PUT /api/items/:param/name fact', 'call.ts:2 -> Items.cs:5 http POST /api/items fact'],
   },
+  'minimal-pattern-name': {
+    lib: 'ASP.NET Minimal API', form: 'the pattern in a name, before the handler or named',
+    files: {
+      'Extensions.cs': ['public static class Extensions {', '  public static void MapOne(this IEndpointRouteBuilder builder, string pattern, Delegate handler) {', '    builder.MapGet(pattern, handler); // @http', '    builder.MapPut(handler: handler, pattern: "/api/named"); // @http', '  }', '}'],
+      'call.ts': ["export const put = () => fetch('/api/named', { method: 'PUT' }); // @http"],
+    },
+    links: ['call.ts:1 -> Extensions.cs:4 http PUT /api/named inferred'],
+    unresolved: ['Extensions.cs:3 http dynamic-key'],
+  },
+  'minimal-group-parameter': {
+    lib: 'ASP.NET Minimal API', form: 'routes on a group handed in, its prefix set by whoever finds the class',
+    files: {
+      'Items.cs': ['public class Items : IEndpointGroup {', '  public static void Map(RouteGroupBuilder group) {', '    group.MapPost(CreateItem); // @http', '    group.MapDelete(DeleteItem, "{id}"); // @http', '    group.MapGet("open", () => 1); // @http', '  }', '}'],
+      'call.ts': ["export const open = () => fetch('/open'); // @http"],
+    },
+    unresolved: ['Items.cs:3 http base-unknown', 'Items.cs:4 http base-unknown', 'Items.cs:5 http base-unknown'],
+    excluded: { 'call.ts:1 http': 'the only route has a prefix the repository does not say' },
+  },
   'fast-endpoints': {
     lib: 'FastEndpoints', form: 'the verb and URL set in Configure',
     files: {

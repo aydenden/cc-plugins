@@ -14,7 +14,7 @@ import { diPackOf } from './di-packs.mjs';
 import { pairInjections } from './di.mjs';
 import { DI_KIND, link } from './link.mjs';
 import { grammarOf, narrowOf, packOf } from './packs.mjs';
-import { pointKinds } from './points.mjs';
+import { pointKinds, RECEIVER_ROUTES } from './points.mjs';
 import { resolveByRule } from './resolve.mjs';
 
 export { langOf } from './packs.mjs';
@@ -1262,7 +1262,10 @@ function globalNames(facts, filesOf) {
       // a URL is whole without a client handed in from outside; any other key needs its base
       if (base === p.base && p.kind === 'http' && f.binds?.[p.base] === undefined) {
         // with no client in sight, `x.get('key')` may be any map: only a URL-shaped string counts
-        if (p.parts.every((x) => 'lit' in x) && !p.parts.some((x) => x.lit.includes('/'))) return [];
+        if (p.parts.every((x) => 'lit' in x) && !p.parts.some((x) => x.lit.includes('/'))) {
+          // a route is no map lookup: a group handed in gives it a prefix this file does not say
+          return RECEIVER_ROUTES.has(p.rule) ? [{ ...q, base }] : [];
+        }
         delete q.base;
         return [{ ...q, conf: 'inferred' }];
       }
