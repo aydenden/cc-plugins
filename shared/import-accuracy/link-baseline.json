@@ -2,7 +2,7 @@
   "bulletproof-react": {
     "links": {
       "state fact": 83,
-      "state inferred": 42
+      "state inferred": 36
     },
     "unresolved": {
       "http base-unknown": 99,

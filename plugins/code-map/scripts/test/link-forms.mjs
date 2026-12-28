@@ -665,6 +665,16 @@ export const FORMS = {
     },
     links: ['write.ts:2 -> one.ts:1 state query/todos/:param fact', 'write.ts:3 -> one.ts:1 state query/todos/:param fact', 'write.ts:4 -> one.ts:1 state query/todos/:param fact', 'write.ts:4 -> page.ts:1 state query/todos/:param fact'],
   },
+  'tanstack-object-cell-chosen': {
+    lib: 'TanStack Query', form: 'an id and an object, each in one of the keys a condition chooses',
+    files: {
+      'one.ts': ["export const useOne = (todoId) => useQuery({ queryKey: todoId ? ['todos', todoId] : ['todos'], queryFn }); // @state"],
+      'page.ts': ["export const usePage = ({ page }) => useQuery({ queryKey: page ? ['todos', { page }] : ['todos'], queryFn }); // @state"],
+      'any.ts': ["export const useAny = (what) => useQuery({ queryKey: what && ['todos', what], queryFn }); // @state"],
+      'write.ts': ["export const a = (todo) => queryClient.refetchQueries({ queryKey: ['todos', todo.id] }); // @state", "export const b = (page) => queryClient.refetchQueries({ queryKey: page ? ['todos', { page }] : ['other'] }); // @state"],
+    },
+    links: ['write.ts:1 -> one.ts:1 state query/todos/:param inferred', 'write.ts:1 -> any.ts:1 state query/todos/:param fact', 'write.ts:2 -> page.ts:1 state query/todos/:param inferred', 'write.ts:2 -> any.ts:1 state query/todos/:param inferred'],
+  },
   'state-in-tests': {
     lib: 'TanStack Query', form: 'a write without a key, in the app and in a test; a write of a test with a key; and two tests of one key',
     files: {

@@ -46,6 +46,7 @@ const ENV = /^(?:import\.meta|process)\.env$/;
 const NO_PROMISES = Symbol('no promises');
 /** A name of what holds an id: no object. */
 export const NAMES_ID = /^id$|Id$/;
+const namesId = (n) => (n.type === 'identifier' || n.type === 'member_expression') && NAMES_ID.test(n.text.split('.').pop());
 const forKeys = () => new Map([[NO_PROMISES, () => null]]);
 // components and hooks: what they return is no key, and there are many of them
 const RENDERS = /^(use[A-Z]|[A-Z][a-z])/;
@@ -164,7 +165,7 @@ export function exprOf(n, scope = new Map()) {
       const key = at.type === 'number' ? Number(at.text) : stringOf(at);
       return key === null ? null : member(go(field('object')), key);
     }
-    case 'array': return { list: real(n).map((c) => { const e = go(c); return e && c.type === 'spread_element' ? { spread: e } : e; }) };
+    case 'array': return { list: real(n).map((c) => { const e = go(c); return e ? (c.type === 'spread_element' ? { spread: e } : e) : namesId(c) ? { id: true } : null; }) };
     case 'object': return objectOf(n, scope);
     case 'template_string': return templateOf(n, scope);
     case 'ternary_expression': return anyOf([field('consequence'), field('alternative')].filter((x) => !isNothing(x)).map(go));
@@ -338,14 +339,15 @@ const starts = (e) => Boolean(e && !('param' in e || 'of' in e));
 
 /**
  * An expression without the parts no key can come from; null when nothing is left.
- * @param {{given?: boolean, names?: boolean, asked?: boolean, answer?: boolean}} [at] answer: what a function a
+ * @param {{given?: boolean, names?: boolean, asked?: boolean, answer?: boolean, cells?: boolean}} [at] cells: of an array, what is
+ *   known of a cell that leads nowhere is kept, that it is an object or an id; answer: what a function a
  *   call is given returns, where an array may be the end of a key a library starts; asked: a call is kept though nothing it
  *   is given is known; given: inside what a call is given; names: beside
  *   something to be named by, where a library may make a key of a member's name alone
  */
-function keyed(e, { given = false, names = false, asked = false, answer = false } = {}) {
+function keyed(e, { given = false, names = false, asked = false, answer = false, cells = false } = {}) {
   if (!e) return null;
-  const go = (x) => keyed(x, { given, asked, answer });
+  const go = (x) => keyed(x, { given, asked, answer, cells });
   if ('text' in e) return e.text.includes('\n') ? null : e;
   if ('ref' in e || 'param' in e || 'env' in e) return e;
   if (e.any) return anyOf(e.any.map(go));
@@ -370,6 +372,7 @@ function keyed(e, { given = false, names = false, asked = false, answer = false 
   if (e.list) {
     const list = e.list.map((x) => { if (!x?.spread) return go(x); const spread = go(x.spread); return spread && { spread }; });
     if (answer) return { list: list.map((x) => (x?.obj || x?.list ? null : x)) };
+    if (cells) e.list.forEach((x, i) => { if (i) list[i] ??= x?.obj ? { obj: {} } : isId(x) ? x : null; });
     // a key whose first cell is not known is none, and a list of objects or of rows is data
     return list[0] && !list[0].obj && !list[0].list ? { list } : null;
   }
@@ -393,8 +396,8 @@ function keyed(e, { given = false, names = false, asked = false, answer = false 
  */
 export function keptKey(e) {
   const rest = (x, i) => (i && x && typeof x === 'object' && !x.spread && isCall(x) ? null : x);
-  const kept = keyed(e, { asked: true });
-  if (kept?.list) return { list: kept.list.map(rest) };
+  const kept = keyed(e, { asked: true, cells: true });
+  if (kept?.list) return { list: kept.list.map((x, i) => rest(x, i) ?? (NAMES_ID.test(x?.at) ? { id: true } : null)) };
   return kept?.tmpl ? { tmpl: kept.tmpl.map(rest) } : kept;
 }
 
@@ -419,6 +422,7 @@ export function keptAction(e) {
  */
 export const keptOptions = (e) => (e?.obj ? e.with && keyed(e.with.length > 1 ? { obj: {}, with: e.with } : e.with[0], { asked: true }) : keptKey(e)) ?? null;
 
+const isId = (e) => Boolean(e?.id && !('param' in e));
 const isCall = (e) => 'call' in e || Boolean(e.of && isCall(e.of));
 
 /** A value small enough to keep: of a large object, what may be keys. */

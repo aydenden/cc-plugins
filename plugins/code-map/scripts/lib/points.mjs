@@ -7,7 +7,7 @@
  * turn the sites they match into points. Framework knowledge lives in the rows only.
  */
 
-import { IN_BODY, NAMES_ID, exprOf, keptAction, keptKey, keptOptions, leads, scopeAt } from './exprs.mjs';
+import { IN_BODY, exprOf, keptAction, keptKey, keptOptions, leads, scopeAt } from './exprs.mjs';
 import { appPrefixOf, endpointGroupOf, endpointOf } from './fast-endpoints.mjs';
 import { CELL_SCOPE, CLIENT_CALL, HOLDERS, INNER, ROWS } from './point-packs.mjs';
 import { builderOf, extensionOf, groupOf, mountOf } from './route-groups.mjs';
@@ -898,13 +898,6 @@ function followed(a, parts, url = false) {
   return leads(e) || (e && !parts[0]?.lit && !parts[0]?.env) ? e : null;
 }
 
-/** An array key to be followed, with what is written of the cells that lead nowhere: an object, or an id by its name. */
-function withCells(key, { arr }) {
-  if (!arr || key?.list?.length > arr.length || !key?.list) return key;
-  const known = (e) => (e?.obj ? { obj: {} } : NAMES_ID.test(lastName(nameIn(e) ?? '')) ? { id: true } : null);
-  return { list: arr.map((e, i) => key.list[i] ?? known(e)) };
-}
-
 /**
  * The state path a selector function returns, past its parameter: `(s) => s.todos.items` →
  * `todos/items`; a method called at the end is not part of it. Null for anything but a function.
@@ -1016,7 +1009,7 @@ function pointOf(row, s, path) {
     const options = a || t.options === undefined ? undefined : optionsOf(s, t.options);
     if (!a && options === undefined && !t.optional) return null;
     parts = a || options === null ? segmentParts(a, row.scope === CELL_SCOPE) : [];
-    key = a?.node && row.langs.includes('js') ? withCells(followed(a, parts), a) : options ?? null;
+    key = a?.node && row.langs.includes('js') ? followed(a, parts) : options ?? null;
     if (key) parts = [];
     // an object or a name that leads nowhere may be data for a function of the same name
     if (unsure && (a?.obj || (!key && !parts[0]?.lit))) return null;
