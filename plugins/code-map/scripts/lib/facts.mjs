@@ -6,6 +6,7 @@
  * to trust it. Grammars are injected, so this module touches no disk.
  */
 
+import { withoutModel } from './ef-generated.mjs';
 import { readsRefs, specsOf as regexSpecs } from './graph.mjs';
 import { injectionsOf } from './injections.mjs';
 import { fileTagOf, grammarOf, langOf, narrowOf, packOf } from './packs.mjs';
@@ -95,7 +96,8 @@ export function extractorsOf(facts) {
  * @param {Array<{path: string, text: string}>} sources files code-map does not read are skipped
  * @param {{grammars?: import('./grammars.mjs').Grammars|null, forGraph?: boolean}} [opts]
  *   forGraph: leave out `refs` where the graph does not read them (graph.mjs readsRefs) — the
- *   largest field of the cached facts
+ *   largest field of the cached facts — and the model EF Core repeats in the files it generates
+ *   (ef-generated.mjs)
  * @returns {Promise<{facts: Fact[], extractors: Record<string, Extractor|'mixed'>}>}
  */
 export async function extractFacts(sources, { grammars = null, forGraph = false } = {}) {
@@ -137,7 +139,7 @@ export async function extractFacts(sources, { grammars = null, forGraph = false 
     const grammar = grammarOf(path);
     const viaTree = readable(grammar);
     const read = viaTree
-      ? await readTree(grammar, text, { ...packOf(lang), narrow: narrowOf(path) !== null }, 0, path)
+      ? await readTree(grammar, forGraph ? withoutModel(path, text) : text, { ...packOf(lang), narrow: narrowOf(path) !== null }, 0, path)
       : { imports: regexSpecs(lang, text), modules: [], uses: [], tags: [], defs: [], refs: [], binds: [], exports: [] };
     const extractor = viaTree ? 'tree-sitter' : 'regex';
     const unique = (xs) => [...new Set(xs.filter(Boolean))];

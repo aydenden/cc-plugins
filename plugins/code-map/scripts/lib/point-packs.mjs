@@ -79,6 +79,8 @@
  * goes before a general one.
  */
 
+import { EF_GENERATED } from './ef-generated.mjs';
+
 export const MATCH_FIELDS = ['site', 'callee', 'from', 'on', 'within', 'type', 'file', 'args'];
 
 const JS = ['js'];
@@ -101,7 +103,7 @@ const STORE = { langs: JS, kind: 'state', scope: 'store' };
 const DOCUMENT = { langs: JS, kind: 'state', scope: 'document', conf: 'inferred' };
 const ACTION_CASE = '^(on|ofType)$|\\.addCase$';
 const DISPATCH = '(^|\\.)dispatch$';
-const EF_SOURCE = '^(?!.*(\\.Designer|ModelSnapshot)\\.cs$)';
+const EF_SOURCE = `^(?!.*${EF_GENERATED})`;
 const ESCAPE = { kind: 'table', role: 'escape', take: {} };
 
 export const ROWS = [
