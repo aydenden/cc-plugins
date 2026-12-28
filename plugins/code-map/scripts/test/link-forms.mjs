@@ -19,6 +19,7 @@ const NGRX = "import { createReducer, on } from '@ngrx/store';";
 const SLICE = "import { createSlice } from '@reduxjs/toolkit';";
 const NO_SELECTOR = 'nothing in the example reads this slice of the store';
 const NOT_HTTP = 'not an HTTP client';
+const OTHER_SERVICE = 'the host is of another service';
 const NOT_ACTION = 'what is dispatched is not an action';
 
 /** An Express server with one route, on line 3. */
@@ -231,6 +232,23 @@ export const FORMS = {
     lib: 'fetch', form: 'a query string after the path',
     files: { 'call.ts': ["export const a = (id) => fetch(`/api/todos?user=${id}&page=1`); // @http", "export const b = () => fetch('/api/todos?all=1#top'); // @http"], 'server.js': server('/api/todos') },
     links: ['call.ts:1 -> server.js:3 http GET /api/todos fact', 'call.ts:2 -> server.js:3 http GET /api/todos fact'],
+  },
+  'fetch-other-service': {
+    lib: 'fetch', form: 'the URL of another service, whose path a route of the repository has too',
+    files: {
+      'def.ts': ["export const WUMPUS_API = 'https://api.wumpus.dev/api';", 'export const shopUrl = (shop) => `https://${shop}.glorp.dev/api/todos`;'],
+      'call.ts': ["import { WUMPUS_API, shopUrl } from './def';", 'export const a = () => fetch(`${WUMPUS_API}/todos`); // @http', 'export const b = (shop) => fetch(shopUrl(shop)); // @http'],
+      'server.js': server('/api/todos'),
+    },
+    excluded: { 'call.ts:2 http': OTHER_SERVICE, 'call.ts:3 http': OTHER_SERVICE, 'server.js:3 http': 'nothing in the example calls it' },
+  },
+  'fetch-own-host': {
+    lib: 'fetch', form: 'a URL with a host of this machine, of the network of containers, or known only at run time',
+    files: {
+      'call.ts': ["export const a = () => fetch('http://localhost:3000/api/todos'); // @http", "export const b = () => fetch('http://127.0.0.1/api/todos'); // @http", "export const c = () => fetch('http://backend:8080/api/todos'); // @http", 'export const d = (host) => fetch(`https://${host}:443/api/todos`); // @http', "export const e = () => fetch('https://sync.example.com/api/todos'); // @http"],
+      'server.js': server('/api/todos'),
+    },
+    links: [1, 2, 3, 4, 5].map((n) => `call.ts:${n} -> server.js:3 http GET /api/todos fact`),
   },
   'fetch-unknown': {
     lib: 'fetch', form: 'a URL no constant tells',

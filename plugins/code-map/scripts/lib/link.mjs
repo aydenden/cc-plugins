@@ -87,6 +87,16 @@ function segmentOf(s) {
 }
 
 /**
+ * Whether a URL is written with the host of another service: a domain in so many letters. A name
+ * without a dot, a private address, a domain kept for examples and what only the run knows may be a server
+ * of the repository.
+ */
+function elsewhere(url) {
+  const host = /^[a-z][\w+.-]*:\/\/([^/?#]*)/i.exec(url)?.[1].split('@').pop().replace(/:[^:]*$/, '');
+  return Boolean(host) && /(^|\.)[a-z\d-]+\.[a-z]{2,}$/i.test(host.split(HOLE).pop()) && !/(\.(local|localhost|internal|test)|(^|\.)example\.(com|org|net))$/i.test(host);
+}
+
+/**
  * The segments of a path key, normalized; an origin, `/` and `~/` alone or doubled slashes add none.
  * @param {string} text
  */
@@ -116,7 +126,8 @@ function speller(points, env) {
       else if ('param' in p) text += HOLE;
       else if ('env' in p) {
         if (env[p.env] === undefined) return { why: 'env-missing' };
-        text += env[p.env];
+        // the environment says which server the repository talks to, so its host is no other service
+        text += text ? env[p.env] : env[p.env].replace(/^[a-z][\w+.-]*:\/\/[^/]*/i, '');
       } else return { why: 'dynamic-key' };
     }
     return { texts: [text] };
@@ -194,7 +205,8 @@ export function link(points, { env = {}, unread = [] } = {}) {
       const over = p.entity !== undefined && p.conf !== 'fact' && kind === 'table' ? named.get(p.entity) : null;
       const { texts: spelled, why } = over ? { texts: [over.text] } : spell(p);
       // a route has no query string, and may write `?` after a parameter
-      const texts = match === 'path' && role === source ? spelled?.map((t) => t.replace(/[?#][^]*$/, '')) : spelled;
+      const texts = match === 'path' && role === source ? spelled?.filter((t) => !elsewhere(t)).map((t) => t.replace(/[?#][^]*$/, '')) : spelled;
+      if (texts && !texts.length) return [];
       if (texts && local && texts.every((t) => local.has(t))) return [];
       const dynamic = match === 'name' && texts?.some((t) => t.includes(HOLE));
       const ends = texts?.map((t) => [t, match === 'name' ? null : segmentsOf(t)]).map(([t, segments]) => ({
