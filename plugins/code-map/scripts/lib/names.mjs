@@ -8,8 +8,8 @@
  * modules that pass it on. Members written after it are kept: `Tokens.Repo` is `Repo` of `Tokens`.
  * @param {import('./facts.mjs').Fact[]} facts
  * @param {(fact: import('./facts.mjs').Fact, spec: string) => string[]} filesOf the files a specifier written in a file reaches
- * @returns {(file: string, ref: string) => {file: string, name: string}|{outside: true, name: string}|null} outside for
- *   a name of a package, `name` the package's own; null when the file does not say
+ * @returns {(file: string, ref: string) => {file: string, name: string}|{outside: true, name: string, from: string}|null} outside for
+ *   a name of a package, `name` the package's own and `from` as it is imported; null when the file does not say
  */
 export function declarationFinder(facts, filesOf) {
   const byPath = new Map(facts.filter((f) => f.lang === 'js').map((f) => [f.path, f]));
@@ -43,7 +43,7 @@ export function declarationFinder(facts, filesOf) {
     if (spec === undefined) return f && declares(f, head) ? { file, name: ref } : null;
     const files = filesOf(f, spec);
     const orig = f.renames?.[head] ?? head;
-    if (!files.length) return spec.startsWith('.') ? null : { outside: true, name: (orig === '*' ? rest : [orig, ...rest]).join('.') };
+    if (!files.length) return spec.startsWith('.') ? null : { outside: true, name: (orig === '*' ? rest : [orig, ...rest]).join('.'), from: spec };
     for (const to of files) {
       const at = exported(to, orig === '*' ? rest : [orig, ...rest], seen);
       if (at) return at;

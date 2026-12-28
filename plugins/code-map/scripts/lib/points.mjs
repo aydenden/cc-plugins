@@ -614,7 +614,7 @@ function planOf(family) {
       return [rule, limited ? new RegExp(rs.map((r) => `(?:${r.match.callee})`).join('|')) : null];
     }));
     plans.set(family, {
-      family, T, rows, kinds, readers, byType, keys, types, fromRows, binders,
+      family, T, rows, kinds, readers, byType, keys, types, fromRows, binders, also: rows.filter((r) => r.also),
       gates: gatesOf(family, rows), callTypes: new Set(kinds.has('call') ? T.calls : []),
     });
   }
@@ -887,6 +887,7 @@ function pointOf(row, s, path) {
   let parts = [];
   let key = null;
   let maybe = false;
+  const unsure = t.sure && !((t.sure.callee && re(t.sure.callee).test(callee(s))) || (t.sure.from && re(t.sure.from).test(s.source)));
   if (row.role === 'escape') parts = [lit(s.name)];
   else if (t.unsaid) parts = [{ ref: 'expr', name: s.name }];
   const route = t.key === '$file' ? fileRoute(row, path) : null;
@@ -917,7 +918,7 @@ function pointOf(row, s, path) {
     const type = a?.obj?.type;
     if (!nameIn(a) && !a?.call && !type && a?.node.type !== 'new_expression') return null;
     key = keptAction(exprOf((type ?? a).node, scopeAt(a.node)));
-    maybe = Boolean(t.sure) && !(re(t.sure.callee).test(callee(s)) || (t.sure.from && re(t.sure.from).test(s.source)));
+    maybe = Boolean(unsure);
     if (!key && maybe) return null;
     if (!key) parts = [{ ref: 'expr', name: nameIn(a) ?? a.call ?? '?' }];
   } else if (t.key !== undefined && t.segments) {
@@ -927,6 +928,9 @@ function pointOf(row, s, path) {
     parts = a || options === null ? segmentParts(a) : [];
     key = a?.node && row.langs.includes('js') ? followed(a, parts) : options ?? null;
     if (key) parts = [];
+    // an object or a name that leads nowhere may be data for a function of the same name
+    if (unsure && (a?.obj || (!key && !parts[0]?.lit))) return null;
+    maybe = Boolean(unsure);
   } else if (t.key !== undefined) {
     const a = first(t.written ? writtenArg(from, t.key) : argOf(from, t.key));
     const found = a?.parts;
@@ -1064,7 +1068,7 @@ export function pointsOf(root, grammar, path, walk) {
   const sites = sitesOf(root, plan, shared).flatMap(apart);
   const first = (s, boundBy, usable) => {
     for (const row of s.rows ?? rows) {
-      if (!usable(row) || !matches(row, s, boundBy, path)) continue;
+      if (row.also || !usable(row) || !matches(row, s, boundBy, path)) continue;
       const ps = [pointOf(row, s, path) ?? []].flat();
       if (ps.length) return { row, ps };
     }
@@ -1076,5 +1080,6 @@ export function pointsOf(root, grammar, path, walk) {
     const got = first(s, boundBy, (row) => !row.match.from);
     if (got?.ps[0].id) boundBy.set(got.ps[0].id, got.row.rule);
   }
-  return sites.flatMap((s) => first(s, boundBy, () => true)?.ps ?? []).sort((a, b) => a.line - b.line);
+  const also = (s) => plan.also.filter((row) => matches(row, s, boundBy, path)).flatMap((row) => pointOf(row, s, path) ?? []);
+  return sites.flatMap((s) => [...first(s, boundBy, () => true)?.ps ?? [], ...also(s)]).sort((a, b) => a.line - b.line);
 }

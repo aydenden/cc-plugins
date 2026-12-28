@@ -69,6 +69,7 @@
  * - `apart` the call is read once for each argument, as if it were the only one: `all` of them, or `front`,
  *   all but the last — the function they are handled by. Every row that could take the call says the same
  * - `anyCase` a route that takes a URL in any case
+ * - `also` the site is a point of this row besides the one it is of another
  * - `mounted` a prefix reached only through its mounts — a router
  * - `tokens` `aspnet`: route tokens and rooted templates, those of a class prefix left for routes.mjs; `sveltekit`: a rest parameter that also
  *   matches no segment; `snake`: Spring Boot's default table naming (`UserAccount` → `user_account`); `graphql`: an operation document keyed by its root type and first root field
@@ -108,6 +109,9 @@ const OPTIONS = { key: 'queryKey', segments: true, options: '^(@tanstack/|react-
 /** The first segment of an action's key. */
 export const ACTION_SCOPE = 'action';
 const ACTION = { langs: JS, kind: 'state', scope: ACTION_SCOPE };
+/** The first segment of a key SWR compares whole, its query string included. */
+export const WHOLE_SCOPE = 'swr';
+const SWR = { langs: JS, kind: 'state', scope: WHOLE_SCOPE };
 const STORE = { langs: JS, kind: 'state', scope: 'store' };
 const DOCUMENT = { langs: JS, kind: 'state', scope: 'document', conf: 'inferred' };
 const ACTION_CASE = '^on$|\\.addCase$';
@@ -222,6 +226,10 @@ export const ROWS = [
   { rule: 'tanstack-set', ...QUERY, role: 'write', match: { site: 'call', callee: '\\.setQueryData$' }, take: { key: 0, segments: true } },
   { rule: 'tanstack-fetch', ...QUERY, role: 'write', match: { site: 'call', callee: '\\.(fetchQuery|prefetchQuery|ensureQueryData|fetchInfiniteQuery|prefetchInfiniteQuery)$' }, take: { ...OPTIONS, options: '' } },
   { rule: 'tanstack-filter', ...QUERY, role: 'write', match: { site: 'call', callee: '\\.(invalidateQueries|refetchQueries|resetQueries|removeQueries|setQueriesData)$' }, take: { key: ['queryKey', 0], segments: true, optional: true, prefix: 'exact' } },
+
+  // --- FE state: SWR keys, which are the URL asked for; the `mutate` a hook gives takes data and no key ---
+  { rule: 'swr-read', ...SWR, role: 'read', also: true, match: { site: 'call', callee: '^(useSWR|useSWRImmutable)$' }, take: { key: 0, segments: true, sure: { from: '^swr(/|$)' } } },
+  { rule: 'swr-mutate', ...SWR, role: 'write', match: { site: 'call', callee: '^mutate$' }, take: { key: 0, segments: true, sure: { from: '^swr(/|$)' } } },
 
   // --- FE state: RTK Query cache tags, `type` then `id` ---
   { rule: 'rtkq-provides', langs: JS, kind: 'state', scope: 'tag', role: 'read', match: { site: 'key', callee: '^providesTags$' }, take: { key: 0, each: ['type', 'id'] } },

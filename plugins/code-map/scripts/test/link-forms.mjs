@@ -275,6 +275,26 @@ export const FORMS = {
     },
     links: ['read.tsx:2 -> server.js:3 http GET /api/todos fact', 'write.ts:2 -> read.tsx:2 state swr/api/todos fact'],
   },
+  'swr-query-string': {
+    lib: 'SWR', form: 'keys that differ only before or in their query string, a condition around them, and a constant',
+    files: {
+      'def.ts': ["export const ALL = '/api/labels/all';"],
+      'read.tsx': ["import useSWR from 'swr';", "import { ALL } from './def';", 'export const useLabels = (id) => useSWR(id && `/api/labels?space=${id}`, fetcher); // @http @state', 'export const useForms = (id) => useSWR(id ? `/api/forms?space=${id}` : null, fetcher); // @http @state', 'export const useAll = () => useSWR(ALL, fetcher); // @http @state'],
+      'write.ts': ["import { useSWRConfig } from 'swr';", "import { ALL } from './def';", 'export function useSave(id) {', '  const { mutate } = useSWRConfig();', '  return () => {', '    mutate(`/api/labels?space=${id}`); // @state', '    mutate(ALL); // @state', '  };', '}'],
+    },
+    links: ['write.ts:6 -> read.tsx:3 state swr/api/labels?space=:param fact', 'write.ts:7 -> read.tsx:5 state swr/api/labels/all fact'],
+    excluded: { 'read.tsx:4 state': 'no mutate names this key', ...Object.fromEntries([3, 4, 5].map((n) => [`read.tsx:${n} http`, 'the example has no server'])) },
+  },
+  'swr-bound-mutate': {
+    lib: 'SWR', form: 'the mutate a hook gives, which takes data, and one of another library',
+    files: {
+      'read.tsx': ["import useSWR from 'swr';", 'export function useMe(next) {', "  const { data, mutate } = useSWR('/api/me', fetcher); // @http @state", '  return () => mutate(next(data)); // @state', '}'],
+      'other.ts': ["import { useMutation } from '@tanstack/react-query';", 'export function useSave(todo) {', '  const { mutate } = useMutation({ mutationFn });', '  return () => mutate({ id: todo.id }); // @state', '}'],
+      'all.ts': ["import { mutate } from 'swr';", "export const refresh = (start) => mutate((key) => key.startsWith(start)); // @state"],
+    },
+    unresolved: ['all.ts:2 state dynamic-key'],
+    excluded: { 'read.tsx:3 http': 'the example has no server', 'read.tsx:3 state': 'no mutate names this key', 'read.tsx:4 state': 'it writes what its own hook reads', 'other.ts:4 state': 'it sends variables, not a key' },
+  },
   'swr-no-prefix': {
     lib: 'SWR', form: 'mutate(key) of a key that is only the start of the one read',
     files: {
@@ -426,6 +446,17 @@ export const FORMS = {
       'write.ts': ["import { Dispatcher } from '@ngrx/signals/events';", "import { todoEvents } from './def';", 'export const run = (dispatcher: Dispatcher) => dispatcher.dispatch(todoEvents.opened()); // @state'],
     },
     links: W_R('[Todo Page] opened'),
+  },
+  'ngrx-signals-event': {
+    lib: 'NgRx Signals', form: 'one event made by event(), and a function of the repository of that name',
+    files: {
+      'def.ts': ["import { event } from '@ngrx/signals/events';", "export const opened = event('[Todo Page] Opened');"],
+      'own.ts': ['export function event(name) {', '  return registry.find(name);', '}', "export const closed = event('[Todo Page] Opened');"],
+      'read.ts': ["import { on, withReducer } from '@ngrx/signals/events';", "import { opened } from './def';", 'export const feature = withReducer(on(opened, () => ({}))); // @state'],
+      'write.ts': ["import { opened } from './def';", "import { closed } from './own';", 'export const run = (dispatcher) => dispatcher.dispatch(opened()); // @state', 'export const no = (dispatcher) => dispatcher.dispatch(closed()); // @state'],
+    },
+    links: W_R('[Todo Page] Opened'),
+    unresolved: ['write.ts:4 state dynamic-key'],
   },
   'dispatch-not-action': {
     lib: 'DOM and editors', form: 'dispatch on an object that is no store',

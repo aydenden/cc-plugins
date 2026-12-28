@@ -4,7 +4,8 @@
  * are used.
  *
  * A row:
- * - `call` the function, as its package names it
+ * - `call` the function, as its package names it; `package#name` for a name others have as well, which is
+ *   taken only where it is imported from there
  * - `type` the type of the action it makes, a template: `$0` its first argument, `$member` the name the
  *   action is reached by, any other `$name` that option. With `$member` it makes several, one per member
  * - `under` the member that holds the actions (`slice.actions`)
@@ -35,6 +36,7 @@ export const VALUE_ROWS = [
   // --- NgRx ---
   { call: 'createActionGroup', type: '[$source] $member', each: 'events' },
   { call: 'eventGroup', type: '[$source] $member' },
+  { call: '@ngrx/signals/events#event', type: '$0' },
 
   // --- TanStack Query ---
   { call: 'queryOptions', is: 'argument' },

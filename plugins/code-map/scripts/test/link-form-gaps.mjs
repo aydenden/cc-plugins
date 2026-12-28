@@ -10,7 +10,6 @@
  */
 
 export const TICKETS = {
-  K9: 'K9 SWR mutate 와 NgRx Signals 이벤트',
   K10: 'K10 감싼 HTTP 호출',
   F1: 'F1 HTTP 오탐, cy.get 과 params.get',
   N4: 'N4 다른 파일의 접두사 상수',
@@ -19,12 +18,6 @@ export const TICKETS = {
 
 /** @type {Record<string, {missing?: string[], extra?: string[], vanished?: string[], why: string, ticket: string|null}>} */
 export const FORM_GAPS = {
-  'swr-mutate': {
-    missing: ['write.ts:2 -> read.tsx:2 state swr/api/todos fact'],
-    vanished: ['read.tsx:2 state', 'write.ts:2 state'],
-    why: 'SWR keys are read as URLs only, and mutate not at all',
-    ticket: TICKETS.K9,
-  },
   'fetch-wrapped': {
     missing: ['call.ts:2 -> server.js:3 http GET /api/todos inferred'],
     vanished: ['call.ts:2 http', 'server.js:3 http'],

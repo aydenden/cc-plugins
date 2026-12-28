@@ -6,7 +6,7 @@
  * environment values a key needs are passed in.
  */
 
-import { ANY_CASE } from './point-packs.mjs';
+import { ANY_CASE, WHOLE_SCOPE } from './point-packs.mjs';
 import { compareSchemas } from './schemas.mjs';
 
 /**
@@ -105,6 +105,9 @@ function segmentsOf(text) {
   return text.replace(/^[a-z][\w+.-]*:\/\/[^/]*/i, '').replace(/^~/, '')
     .split('/').filter(Boolean).map(segmentOf).filter(Boolean);
 }
+
+/** The segments of a state key; of one compared whole, with the text around a value kept. */
+const keySegments = (text) => (text.startsWith(`${WHOLE_SCOPE}/`) ? text.split('/').filter(Boolean).map((s) => s.replaceAll(HOLE, ':param')) : segmentsOf(text));
 
 /**
  * Spell keys out: every prefix a point sits under — an instance base, a class route, a router and
@@ -212,7 +215,7 @@ export function link(points, { env = {}, unread = [], sameApp = () => true } = {
       if (texts && !texts.length) return [];
       if (texts && local && texts.every((t) => local.has(t))) return [];
       const dynamic = match === 'name' && texts?.some((t) => t.includes(HOLE));
-      const ends = texts?.map((t) => [t, match === 'name' ? null : segmentsOf(t)]).map(([t, segments]) => ({
+      const ends = texts?.map((t) => [t, match === 'name' ? null : match === 'keys' ? keySegments(t) : segmentsOf(t)]).map(([t, segments]) => ({
         p, conf: over ? over.conf : p.conf, schema: over ? over.schema : p.schema, method: methodOf(p),
         text: fold ? t.toLowerCase() : t,
         segments, anyCase: ANY_CASE.has(p.rule), ...(match === 'path' && { low: segments.map((s) => s.toLowerCase()) }),

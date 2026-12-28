@@ -46,13 +46,15 @@
   "dub": {
     "links": {
       "http fact": 166,
-      "http inferred": 56
+      "http inferred": 56,
+      "state fact": 50
     },
     "unresolved": {
       "http base-unknown": 11,
       "http dynamic-key": 57,
       "http env-missing": 9,
-      "http no-literal": 4
+      "http no-literal": 4,
+      "state dynamic-key": 11
     },
     "factsBytes": 1844218
   },

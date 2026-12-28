@@ -43,7 +43,7 @@ function combined(lists) {
 
 /**
  * @param {Map<string, Record<string, Expr>>} valuesOf file → what its names stand for
- * @param {(file: string, ref: string) => {file: string, name: string}|{outside: true, name: string}|null} declared
+ * @param {(file: string, ref: string) => {file: string, name: string}|{outside: true, name: string, from: string}|null} declared
  * @returns {{keyOf: Reader, actionOf: Reader, urlOf: Reader}} keyOf: every key an expression of a file may be, cell by
  *   cell; actionOf: the same for the type of an action, `none` where a function stands in its place — a thunk, which a
  *   store runs; urlOf: the same for a URL, one cell that may start at a base of the environment. `several` when it is one of
@@ -90,7 +90,8 @@ export function keyReader(valuesOf, declared) {
       return v?.row?.gives ? made(ROW_OF.get(v.row.gives), given, depth) : [null];
     });
     if (own.some(Boolean)) return own;
-    const row = ROW_OF.get(declared(file, e.call)?.name ?? e.call);
+    const at = declared(file, e.call);
+    const row = ROW_OF.get(at?.name ?? e.call) ?? (at?.outside && ROW_OF.get(`${at.from}#${at.name}`));
     return row ? made(row, given, depth) : own;
   }
 
@@ -207,7 +208,7 @@ export function keyReader(valuesOf, declared) {
     return (typeof url === 'string' ? url : url?.[0]) ? [url] : null;
   });
   const spell = (v) => {
-    const key = v?.cells?.map(cellOf) ?? (v?.action ? [cellOf(v.action)] : v && 'text' in v ? [v.text] : []);
+    const key = v?.cells?.map(cellOf) ?? (v?.action ? [cellOf(v.action)] : [cellOf(v)]);
     return starts(key[0]) ? key : null;
   };
   return {

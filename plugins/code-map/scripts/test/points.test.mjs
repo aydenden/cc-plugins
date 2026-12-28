@@ -90,6 +90,7 @@ test('HTTP client libraries: a method call names the method, an instance is a pr
     'http prefix /f id=f @7',
     'http call PATCH /d @8',
     'http call GET /e @9',
+    'state read swr//e @9',
     'http call GET /g @10',
     'http call DELETE key={"tmpl":["/h/",{"ref":"id"}]} base=this.http @11',
     'http call GET key={"ref":"key"} base=cache maybe @12',
