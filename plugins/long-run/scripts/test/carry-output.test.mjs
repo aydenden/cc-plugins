@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { isTerminalGone, keepPlanOf, outcomeOf } from '../lib/carry-output.mjs';
+import { keepPlanOf, outcomeOf, terminalWatch } from '../lib/carry-output.mjs';
 import { buildPrompt } from '../lib/handoff-prompt.mjs';
 
 const WAIT = fileURLToPath(new URL('../wait-output.mjs', import.meta.url));
@@ -26,17 +26,38 @@ test('🚨 표시가 중간에 있거나 없으면 아직 도는 것이다 — �
   assert.equal(outcomeOf(''), null);
 });
 
-test('🚨 탭이 사라졌다는 답만 «사라졌다» 로 읽는다 — orca 가 잠깐 죽은 것을 작업이 죽은 것으로 읽지 않는다', () => {
-  assert.equal(isTerminalGone('{"ok":false,"error":{"code":"terminal_handle_stale"}}'), true);
-  assert.equal(isTerminalGone('connect ECONNREFUSED'), false);
-  assert.equal(isTerminalGone(''), false);
+// --- 탭이 살아 있는가 ---
+
+const shown = (terminal) => JSON.stringify({ ok: true, result: { terminal: { leafId: 'leaf_1', ptyId: 'pty_1', connected: true, ...terminal } } });
+const listed = (...terminals) => JSON.stringify({ ok: true, result: { terminals, truncated: false } });
+const STALE = '{"ok":false,"error":{"code":"terminal_handle_stale"}}';
+
+/** `show` 의 답을 순서대로 내는 감시. 첫 답은 감시를 시작할 때의 탭이다. */
+const watchOf = (shows, list = listed()) => terminalWatch('term_old', (args) => (args[0] === 'list' ? list : shows.length > 1 ? shows.shift() : shows[0]));
+
+test('🚨 끊긴 까닭이 실렸으면 사라진 것이고, orca 가 잠깐 답하지 않는 것은 사라진 것이 아니다', () => {
+  assert.equal(watchOf([shown(), shown({ connected: false, exitCause: { kind: 'operator_close' } })]).gone(), true);
+  assert.equal(watchOf([shown(), shown({ preview: 'terminal_handle_stale' })]).gone(), false);
+  const silent = watchOf([shown(), 'connect ECONNREFUSED', '', undefined]);
+  assert.deepEqual([silent.gone(), silent.gone(), silent.gone()], [false, false, false]);
 });
 
-test('🚨 막 닫힌 탭은 조회가 성공하고 끊긴 까닭이 실려 온다', () => {
-  const show = (terminal) => JSON.stringify({ ok: true, result: { terminal } });
-  assert.equal(isTerminalGone(show({ connected: false, orphaned: true, exitCause: { kind: 'operator_close' } })), true);
-  assert.equal(isTerminalGone(show({ connected: true, preview: 'terminal_handle_stale' })), false);
-  assert.equal(isTerminalGone(show({ connected: false })), false);
+test('🚨 orca 를 다시 시작해 이름이 바뀐 탭은 같은 자리의 새 이름으로 이어 본다', () => {
+  const watch = watchOf([shown(), STALE, shown()], listed({ handle: 'term_new', leafId: 'leaf_1' }));
+  assert.equal(watch.gone(), false);
+  assert.equal(watch.handle, 'term_new');
+});
+
+test('이름이 무효이고 같은 자리의 탭도 없으면 사라진 것이다. 목록을 못 읽으면 모르는 것이다', () => {
+  assert.equal(watchOf([shown(), STALE], listed({ handle: 'term_x', leafId: 'leaf_9' })).gone(), true);
+  assert.equal(watchOf([shown(), STALE], '').gone(), false);
+  assert.equal(watchOf([STALE], listed()).gone(), true);
+});
+
+test('🚨 까닭 없이 프로세스만 없는 탭은 두 번 이어서 그럴 때 사라진 것으로 본다', () => {
+  const dead = shown({ connected: false, ptyId: null });
+  const watch = watchOf([shown(), dead, shown(), dead, dead]);
+  assert.deepEqual([watch.gone(), watch.gone(), watch.gone(), watch.gone()], [false, false, false, true]);
 });
 
 // --- 넘기기 ---
