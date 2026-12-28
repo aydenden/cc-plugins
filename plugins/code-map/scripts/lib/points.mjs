@@ -8,7 +8,7 @@
  */
 
 import { ROWS } from './point-packs.mjs';
-import { routeTokens } from './routes.mjs';
+import { routeTokens } from './route-tokens.mjs';
 
 /**
  * @typedef {{parts: import('./link.mjs').Part[]}|{obj: Record<string, Arg>}|{fn: true, ret?: Arg}|{arr: Arg[]}|{other: true}} Arg
@@ -26,7 +26,8 @@ import { routeTokens } from './routes.mjs';
  *   that name on the member this one is on, in order
  */
 
-const FAMILIES = {
+/** Grammar → the family whose adapter and rows read it. */
+export const FAMILIES = {
   javascript: 'js', typescript: 'js', tsx: 'js', c_sharp: 'cs', java: 'java', kotlin: 'kt', python: 'py',
 };
 

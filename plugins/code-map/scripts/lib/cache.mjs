@@ -9,11 +9,14 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { cacheSettings, isInside, planEviction } from './cache-policy.mjs';
 
 const LOCK = '.evict.lock';
 const STALE_LOCK_MS = 10 * 60 * 1000;
+const LIB_DIR = fileURLToPath(new URL('./', import.meta.url));
+const NODE_MODULES = fileURLToPath(new URL('../../node_modules/', import.meta.url));
 
 /**
  * Open the cache entry for one repository.
@@ -49,6 +52,16 @@ export function writeAtomic(file, content) {
 export function readJson(file) {
   if (!fs.existsSync(file)) return null;
   return JSON.parse(fs.readFileSync(file, 'utf8'));
+}
+
+/** Names the extractor that writes facts: its own code and the parser packages it loads. */
+export function extractorSalt() {
+  const h = createHash('sha256');
+  for (const f of fs.readdirSync(LIB_DIR).filter((n) => n.endsWith('.mjs')).sort()) h.update(f).update(fs.readFileSync(path.join(LIB_DIR, f)));
+  for (const pkg of ['web-tree-sitter', 'tree-sitter-wasm']) {
+    h.update(`${pkg}@${readJson(path.join(NODE_MODULES, pkg, 'package.json'))?.version ?? 'none'}`);
+  }
+  return h.digest('hex').slice(0, 16);
 }
 
 /** Total bytes of every file under a directory. */

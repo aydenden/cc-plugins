@@ -13,6 +13,7 @@ import { parseArgs } from 'node:util';
 import { checkoutOrExit, filesOf } from './clones.mjs';
 import { diRecordOf, scoreDi, statesOf } from './di-score.mjs';
 import { codeMapCode, keep, oracleCode } from './kept.mjs';
+import { keptFacts } from './kept-facts.mjs';
 import { baselineFor, differences, withReasons } from './score.mjs';
 
 const LIB = new URL('../../plugins/code-map/scripts/lib/', import.meta.url);
@@ -48,7 +49,7 @@ function reachIn(users) {
 function measure(name, repo, oracle, fetch, codeMap) {
   const root = checkoutOrExit(name, repo, { fetch, tool: `${repo.framework}-di.mjs` });
   const from = { commit: repo.commit, oracle: oracleCode(`${repo.framework}-di.mjs`), grammars: oracleCode('../../plugins/code-map/scripts/lib/grammars.mjs') };
-  return keep(`di-${name}`, { ...from, codeMap: codeMapCode() }, () => score(root, oracle, (work) => keep(`di-truth-${name}`, from, work), codeMap));
+  return keep(`di-${name}`, { ...from, codeMap: codeMapCode() }, () => score(name, root, oracle, (work) => keep(`di-truth-${name}`, from, work), codeMap));
 }
 
 /** What an oracle says of a repo, by the files that do not parse. */
@@ -65,13 +66,13 @@ async function truthOf(root, oracle, { files, text, sources, grammars }) {
   return { ...said, broken: [...broken, ...unread] };
 }
 
-async function score(root, oracle, kept, { grammars, extractFacts, buildGraph, isManifest, makeContext }) {
+async function score(name, root, oracle, kept, { grammars, extractFacts, buildGraph, isManifest, makeContext }) {
   const files = filesOf(root);
   const text = (f) => fs.readFileSync(path.join(root, f), 'utf8');
   const sources = files.filter(oracle.reads);
   const { edges: truth, unsure = new Map(), points, extra, broken } = await kept(() => truthOf(root, oracle, { files, text, sources, grammars }));
 
-  const facts = await extractFacts(sources.map((f) => ({ path: f, text: text(f) })), { grammars, forGraph: true });
+  const facts = await keptFacts(name, sources.map((f) => ({ path: f, text: text(f) })), { grammars, extractFacts });
   const ctx = makeContext(files, Object.fromEntries(files.filter(isManifest).map((f) => [f, text(f)])));
   const empty = () => new Map(sources.map((f) => [f, new Set()]));
   const [drawn, users, trueUsers] = [empty(), empty(), empty()];

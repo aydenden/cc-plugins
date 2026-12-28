@@ -14,6 +14,7 @@ import { parseArgs } from 'node:util';
 
 import { checkoutOrExit, filesOf } from './clones.mjs';
 import { codeMapCode, codeOf, keep } from './kept.mjs';
+import { keptFacts } from './kept-facts.mjs';
 import { against, FAKE_CALLS, FAKE_ROUTES, fakeCalls, fakeRoutes, requestsOf, scoreCalls, scoreRoutes } from './route-score.mjs';
 
 const LIB = new URL('../../plugins/code-map/scripts/lib/', import.meta.url);
@@ -23,10 +24,10 @@ const isTest = (f) => /(^|\/)[^/]*tests?[^/]*\/|\.(spec|test|e2e)\.[cm]?[jt]sx?$
 
 const setupError = (message) => { console.error(message); process.exit(2); };
 
-const measure = (name, { side, doc, files }, commit, root, codeMap) => keep(`routes-${name.replaceAll(' ', '-')}`,
-  { commit, side, doc, files, codeMap: codeMapCode(), tool: codeOf(new URL(import.meta.url)) }, () => score({ side, doc, files }, root, codeMap));
+const measure = (name, { repo, side, doc, files }, commit, root, codeMap) => keep(`routes-${name.replaceAll(' ', '-')}`,
+  { commit, side, doc, files, codeMap: codeMapCode(), tool: codeOf(new URL(import.meta.url)) }, () => score({ repo, side, doc, files }, root, codeMap));
 
-async function score({ side, doc, files: pattern }, root, { grammars, extractFacts, buildGraph, isManifest, makeContext }) {
+async function score({ repo, side, doc, files: pattern }, root, { grammars, extractFacts, buildGraph, isManifest, makeContext }) {
   const text = (f) => fs.readFileSync(path.join(root, f), 'utf8');
   const wanted = new RegExp(pattern);
   const files = filesOf(root);
@@ -34,7 +35,7 @@ async function score({ side, doc, files: pattern }, root, { grammars, extractFac
   const requests = requestsOf(JSON.parse(text(doc).replace(/^\uFEFF/, '')));
   const fake = side === 'routes' ? { path: FAKE_CALLS, text: fakeCalls(requests) } : { path: FAKE_ROUTES, text: fakeRoutes(requests) };
 
-  const read = await extractFacts([...sources, fake], { grammars, forGraph: true });
+  const read = await keptFacts(repo, [...sources, fake], { grammars, extractFacts });
   const ctx = makeContext([...files, fake.path], Object.fromEntries(files.filter(isManifest).map((f) => [f, text(f)])));
   const { links, unresolved } = buildGraph(read, ctx);
   const spots = (role) => read.facts.filter((f) => f.path !== fake.path)

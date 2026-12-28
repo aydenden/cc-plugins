@@ -5,27 +5,12 @@
  */
 
 import { CONTROLLER_BASE } from './point-packs.mjs';
+import { routeTokens } from './route-tokens.mjs';
 
 const PREFIXES = new Set(['aspnet-controller', 'aspnet-own-route']);
 const ACTIONS = new Set(['aspnet-action', 'aspnet-route']);
 const keyOf = (file, name) => `${file}\0${name}`;
 const bare = (name) => name.replace(/`\d+$/, '');
-
-/**
- * Route tokens spelled out: `[controller]` is the class name without its suffix, `[action]` the
- * method's without `Async`. A name not given leaves its token as written.
- * @param {import('./link.mjs').Part[]} parts
- * @param {{cls?: string, fn?: string}} names
- */
-export function routeTokens(parts, { cls, fn }) {
-  return parts.map((p) => {
-    if (!('lit' in p)) return p;
-    let text = p.lit;
-    if (cls !== undefined) text = text.replace(/\[controller\]/gi, cls.replace(/Controller$/, ''));
-    if (fn !== undefined) text = text.replace(/\[action\]/gi, fn.replace(/Async$/, ''));
-    return { lit: text };
-  });
-}
 
 /**
  * Controllers by file and bare name, the parts of a partial class sharing one record: the routes

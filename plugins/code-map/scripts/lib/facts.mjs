@@ -2,15 +2,15 @@
  * Facts per source file — the one shape every extractor produces and the graph consumes.
  *
  * A file is read by tree-sitter when the install has its grammar, otherwise by the regex extractor
- * in graph.mjs. Which one read each language is returned so the graph can tell the reader how far
+ * in regex-imports.mjs. Which one read each language is returned so the graph can tell the reader how far
  * to trust it. Grammars are injected, so this module touches no disk.
  */
 
 import { withoutModel } from './ef-generated.mjs';
-import { readsRefs, specsOf as regexSpecs } from './graph.mjs';
 import { injectionsOf } from './injections.mjs';
-import { fileTagOf, grammarOf, langOf, narrowOf, packOf } from './packs.mjs';
+import { fileTagOf, grammarOf, langOf, narrowOf, packOf, readsRefs } from './packs.mjs';
 import { pointsOf, pointTypes } from './points.mjs';
+import { specsOf as regexSpecs } from './regex-imports.mjs';
 import { idleInjectionPatterns, injectedCode, patternRoot, readSyntax, walkTree } from './syntax.mjs';
 
 // a template inside a script inside a component is as deep as real files go
@@ -95,7 +95,7 @@ export function extractorsOf(facts) {
  * Extract facts from source files.
  * @param {Array<{path: string, text: string}>} sources files code-map does not read are skipped
  * @param {{grammars?: import('./grammars.mjs').Grammars|null, forGraph?: boolean}} [opts]
- *   forGraph: leave out `refs` where the graph does not read them (graph.mjs readsRefs) — the
+ *   forGraph: leave out `refs` where the graph does not read them (packs.mjs readsRefs) — the
  *   largest field of the cached facts — and the model EF Core repeats in the files it generates
  *   (ef-generated.mjs)
  * @returns {Promise<{facts: Fact[], extractors: Record<string, Extractor|'mixed'>}>}

@@ -10,19 +10,18 @@
  */
 
 import { spawn, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { evict, openRepoCache, readJson, touch, writeAtomic } from './lib/cache.mjs';
+import { evict, extractorSalt, openRepoCache, readJson, touch, writeAtomic } from './lib/cache.mjs';
 import { chartOf, compareExpect, DEFAULT_MAX_STATES, DEFAULT_PER_RULE, explore, pathTo, projectOnto, replay, replayReport, report, sequenceOf } from './lib/check.mjs';
 import { fromChannels } from './lib/channels.mjs';
 import { CHANGES_LISTED, ghChanges, gitChanges, summarize, worktreeFiles } from './lib/changes.mjs';
 import { changeNotes, compareBoxes, compareDeps, depLine, depsOf, DEPS_LISTED, overlayDeps, summarizeDeps } from './lib/compare.mjs';
 import { boxEdges, CUTS_SHOWN, findCycles } from './lib/cycles.mjs';
 import { emit, provenanceLine } from './lib/emit.mjs';
-import { blobOid, mergeFacts, planFacts } from './lib/fact-cache.mjs';
+import { blobOid, MAX_FILE_BYTES, mergeFacts, planFacts } from './lib/fact-cache.mjs';
 import { extractInParallel, openPool, threadsFor } from './lib/fact-pool.mjs';
 import { extractFacts } from './lib/facts.mjs';
 import { DEFAULT_FOCUS_DEPTH, DEFAULT_TOP, fileFocus, hubs, injectionNotes, pathBetween, symbolFocus, textSymbolFocus } from './lib/focus.mjs';
@@ -39,7 +38,6 @@ import { subfolderOf } from './lib/repo.mjs';
 import { DEFAULT_SKELETON_DEPTH, skeletonOf } from './lib/skeleton.mjs';
 
 const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', 'build', 'target', 'vendor', '.venv', 'venv', '__pycache__', '.next', 'out', 'coverage']);
-const MAX_FILE_BYTES = 1024 * 1024;
 /** Cycles `cycles` lists when no count is given. */
 const DEFAULT_CYCLES = 10;
 const TOOLS = ['git', 'gh', 'rg', 'codegraph', 'depcruise', 'fizz'];
@@ -387,19 +385,6 @@ function listFiles(root, stamp, staged) {
   };
   walk('');
   return { files, oids: new Map() };
-}
-
-const LIB_DIR = fileURLToPath(new URL('./lib/', import.meta.url));
-const NODE_MODULES = fileURLToPath(new URL('../node_modules/', import.meta.url));
-
-/** Names the extractor that writes facts: its own code and the parser packages it loads. */
-function extractorSalt() {
-  const h = createHash('sha256');
-  for (const f of fs.readdirSync(LIB_DIR).filter((n) => n.endsWith('.mjs')).sort()) h.update(f).update(fs.readFileSync(path.join(LIB_DIR, f)));
-  for (const pkg of ['web-tree-sitter', 'tree-sitter-wasm']) {
-    h.update(`${pkg}@${readJson(path.join(NODE_MODULES, pkg, 'package.json'))?.version ?? 'none'}`);
-  }
-  return h.digest('hex').slice(0, 16);
 }
 
 /**

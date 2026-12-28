@@ -1,16 +1,18 @@
 #!/usr/bin/env node
 /**
  * The totals of code-map's integration links on pinned public repos, held to link-baseline.json: links by
- * kind, points left open by reason, and the size of the cached facts. `extract` runs as a user runs it,
- * on an empty cache. The repos are those of link-corpus.json, in three groups: `guard` is held by a test,
- * `hand` is measured when a change calls for it, and the code of `held` is not opened while rules are
- * written, so its totals show whether a rule fits only the repos it was written from.
+ * kind, points left open by reason, and the size of the cached facts. `extract` runs as a user runs it, on
+ * a cache holding the facts an earlier measurement read with the same code (kept-facts.mjs). The repos are
+ * those of link-corpus.json, in three groups: `guard` is held by a test, `hand` is measured when a change
+ * calls for it, and the code of `held` is not opened while rules are written, so its totals show whether a
+ * rule fits only the repos it was written from.
  *
  *   node shared/import-accuracy/link-measure.mjs [--repo NAME | --group guard|hand|held] [--update]
  *        [--details FILE] [--no-fetch]
  *
  * --details writes every link and open point. The time shown is that of one `extract` beside others, when it
- * last ran (kept.mjs), and is held to nothing. Exit codes: 0 same as the baseline · 1 different · 2 usage or setup error.
+ * last ran (kept.mjs), and of the files it still had to parse; it is held to nothing.
+ * Exit codes: 0 same as the baseline · 1 different · 2 usage or setup error.
  */
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
@@ -21,6 +23,7 @@ import { parseArgs, promisify } from 'node:util';
 
 import { checkout, SetupError } from './clones.mjs';
 import { codeMapCode, codeOf, keep } from './kept.mjs';
+import { withKeptFacts } from './kept-facts.mjs';
 import { changesOf, crossingsOf, totalsOf } from './link-score.mjs';
 
 const CLI = fileURLToPath(new URL('../../plugins/code-map/scripts/code-map.mjs', import.meta.url));
@@ -35,23 +38,25 @@ const run = promisify(execFile);
 /** One repo's totals and links, kept while neither code-map nor this tool changes. */
 function measure(name, repo, fetch) {
   const root = checkout(name, repo, { fetch, tool: `link-measure.mjs --repo ${name}` });
-  return keep(`links-${name}`, { commit: repo.commit, codeMap: codeMapCode(), tool: codeOf(new URL(import.meta.url)) }, () => extract(root));
+  return keep(`links-${name}`, { commit: repo.commit, codeMap: codeMapCode(), tool: codeOf(new URL(import.meta.url)) }, () => extract(name, root));
 }
 
 /** One repo read by `extract` with a cache of its own, which is removed afterwards. */
-async function extract(root) {
+async function extract(name, root) {
   const cache = fs.mkdtempSync(path.join(os.tmpdir(), 'link-measure-'));
   try {
-    const start = performance.now();
-    const { stdout } = await run(process.execPath, [CLI, 'extract', '--repo', root], { env: { ...process.env, CODE_MAP_CACHE_DIR: cache }, maxBuffer: 1 << 28 });
-    const seconds = Math.round((performance.now() - start) / 100) / 10;
-    const { work, cache: { dir } } = JSON.parse(stdout);
-    if (!work.parser) throw new SetupError('the parser of code-map is missing: run (cd plugins/code-map && npm ci --ignore-scripts)');
+    const { stdout, seconds } = await withKeptFacts(name, root, cache, async () => {
+      const start = performance.now();
+      const done = await run(process.execPath, [CLI, 'extract', '--repo', root], { env: { ...process.env, CODE_MAP_CACHE_DIR: cache }, maxBuffer: 1 << 28 });
+      return { stdout: done.stdout, seconds: Math.round((performance.now() - start) / 100) / 10 };
+    });
+    const { work, factCache, cache: { dir } } = JSON.parse(stdout);
+    if (factCache.parsed && !work.parser) throw new SetupError('the parser of code-map is missing: run (cd plugins/code-map && npm ci --ignore-scripts)');
     const graph = json(path.join(dir, 'graph.json'));
     const manifests = graph.allFiles.filter((f) => path.posix.basename(f) === 'package.json');
     return {
       totals: totalsOf(graph, fs.statSync(path.join(dir, 'facts.json')).size), crossings: crossingsOf(graph.links, manifests, isTest),
-      seconds, files: graph.files.length, links: graph.links, unresolved: graph.unresolved,
+      seconds, parsed: factCache.parsed, files: graph.files.length, links: graph.links, unresolved: graph.unresolved,
     };
   } finally {
     fs.rmSync(cache, { recursive: true, force: true });
@@ -78,7 +83,7 @@ async function main() {
   console.log('points left open'); table((r) => r.totals.unresolved);
   console.log('links between two packages of the repo'); table((r) => r.crossings.packages);
   console.log('links between a test and other code'); table((r) => r.crossings.tests);
-  console.log('cost'); table((r) => ({ files: r.files, 'facts.json': r.totals.factsBytes, seconds: r.seconds }));
+  console.log('cost'); table((r) => ({ files: r.files, 'facts.json': r.totals.factsBytes, parsed: r.parsed, seconds: r.seconds }));
   if (args.details) fs.writeFileSync(args.details, JSON.stringify(all, null, 1));
 
   const base = fs.existsSync(BASELINE) ? json(BASELINE) : {};

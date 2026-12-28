@@ -33,5 +33,15 @@ node shared/import-accuracy/route-measure.mjs                # 라우트를 저�
 같을 때만 다시 쓴다(`shared/import-accuracy/kept.mjs`). 모두 새로 계산하려면 `KEPT_RESULTS=off` 를 준다. 새 측정이 입력을
 하나 더 읽게 되면 `keep` 의 `inputs` 에도 넣는다. 빠뜨리면 낡은 결과로 통과한다.
 
+파일에서 뽑은 facts 도 같은 곳에 저장해 측정끼리 나눠 쓴다(`shared/import-accuracy/kept-facts.mjs`). 파일의 글자와 그
+언어를 뽑는 코드가 같으면 다시 파싱하지 않는다.
+
+- `graph.mjs`, `link.mjs`, `routes.mjs` 처럼 그래프 쪽만 고치면 아무 파일도 다시 읽지 않는다. 추출 쪽 모듈(`facts.mjs` 가
+  import 하는 것)이 그래프 쪽 모듈을 import 하면 이 이점이 사라진다.
+- `point-packs.mjs`·`di-packs.mjs` 의 행과 `injections-csharp.mjs`·`injections-nest.mjs` 를 고치면 그 언어만 다시 읽는다.
+  `points.mjs`·`syntax.mjs` 처럼 여러 언어가 쓰는 파일을 고치면 전부 다시 읽는다.
+- 한 언어만 쓰는 새 모듈은 `kept-facts.mjs` 의 `READERS` 에, 언어별 행을 가진 새 표는 `TABLES` 에 적는다. 적지 않으면 모든
+  언어의 것으로 친다.
+
 저장소는 `link-corpus.json` 의 `group` 으로 나뉜다. `guard` 는 테스트가 지키고 `hand` 는 손으로 잰다. `held` 는 규칙이
 본 저장소에만 맞는지 보려고 남겨 둔 것이라, 규칙을 만드는 동안 그 코드를 열지 않는다.

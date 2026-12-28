@@ -539,7 +539,7 @@ function typesOf(language, narrow) {
  * @param {import('web-tree-sitter').Node} root
  * @param {{resolve?: object}} [pack] the language pack of the file, as readSyntax() is given it
  * @param {string[]} [extra] node types the other reader wants; the same array for every call of one reader
- * @param {{forGraph?: boolean}} [opts] forGraph: the walk feeds facts without `refs` (graph.mjs
+ * @param {{forGraph?: boolean}} [opts] forGraph: the walk feeds facts without `refs` (packs.mjs
  *   readsRefs), so plain names, the most common nodes, are not walked unless `extra` asks for them
  * @returns {{nodes: import('web-tree-sitter').Node[], types: string[]}}
  */

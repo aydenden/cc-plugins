@@ -10,6 +10,9 @@ import { createHash } from 'node:crypto';
 
 import { extractorsOf } from './facts.mjs';
 
+/** A larger file is not read: it is generated or vendored, and holds up everything around it. */
+export const MAX_FILE_BYTES = 1024 * 1024;
+
 /**
  * The git blob id of some bytes, so a file git already hashed in its index needs no reading.
  * @param {Buffer} bytes

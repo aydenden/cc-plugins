@@ -13,8 +13,10 @@ import v8 from 'node:v8';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CODE_MAP = path.join(HERE, '../../plugins/code-map');
 const KEEP_DAYS = 14;
-const hashOf = (...texts) => texts.reduce((h, t) => h.update(t).update('\0'), createHash('sha256')).digest('hex');
-const folderOf = (env) => env.KEPT_RESULTS ?? path.join(os.homedir(), '.cache', 'code-map-accuracy-kept');
+/** @returns {string} a hash telling the texts apart, and where one ends */
+export const hashOf = (...texts) => texts.reduce((h, t) => h.update(t).update('\0'), createHash('sha256')).digest('hex');
+/** The folder kept results are in. */
+export const folderOf = (env) => env.KEPT_RESULTS ?? path.join(os.homedir(), '.cache', 'code-map-accuracy-kept');
 
 /**
  * @template T
@@ -26,12 +28,25 @@ const folderOf = (env) => env.KEPT_RESULTS ?? path.join(os.homedir(), '.cache', 
 export async function keep(name, inputs, work, { env = process.env, dir = folderOf(env) } = {}) {
   if (env.KEPT_RESULTS === 'off') return work();
   const file = path.join(dir, `${name}-${hashOf(process.version, JSON.stringify(inputs)).slice(0, 32)}`);
+  const kept = readKept(file);
+  if (kept !== undefined) return kept;
+  const value = await work();
+  writeKept(file, value);
+  return value;
+}
+
+/** A kept value, now used; undefined when it was never worked out, or cut short while it was written. */
+export function readKept(file) {
   try {
     const value = v8.deserialize(fs.readFileSync(file));
     fs.utimesSync(file, new Date(), new Date());
     return value;
-  } catch { /* never worked out, or cut short while it was written */ }
-  const value = await work();
+  } catch { return undefined; }
+}
+
+/** Keep a value, and drop those no run asked for in a while. */
+export function writeKept(file, value) {
+  const dir = path.dirname(file);
   fs.mkdirSync(dir, { recursive: true });
   // written aside first: another process may be reading, or writing the same
   const aside = `${file}.${process.pid}`;
@@ -39,7 +54,6 @@ export async function keep(name, inputs, work, { env = process.env, dir = folder
   // Windows does not replace a file another process holds open; that one is the same
   try { fs.renameSync(aside, file); } catch { fs.rmSync(aside, { force: true }); }
   dropOld(dir);
-  return value;
 }
 
 /** Results no run asked for in a while belong to code that has changed since. */

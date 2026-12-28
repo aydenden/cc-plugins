@@ -1,11 +1,9 @@
 /**
- * Import graph: the regex extractor, specifier resolution, and the graph built from facts.
+ * Import graph: specifier resolution, and the graph built from facts.
  * Pure: callers pass file paths and texts; this module never reads disk.
  *
- * The regex extractor is the fallback for languages tree-sitter cannot read in this install
- * (facts.mjs decides). Module-level edges are right for the common cases, and what regex cannot
- * see (dynamic imports, macro-made modules) is missed rather than guessed. Callers
- * report that limit to the reader.
+ * Module-level edges are right for the common cases, and what an extractor did not see is missed
+ * rather than guessed. Callers report that limit to the reader.
  */
 
 import path from 'node:path';
@@ -13,7 +11,7 @@ import path from 'node:path';
 import { diPackOf } from './di-packs.mjs';
 import { pairInjections } from './di.mjs';
 import { DI_KIND, link } from './link.mjs';
-import { grammarOf, narrowOf, packOf } from './packs.mjs';
+import { grammarOf, narrowed, narrowOf, packOf } from './packs.mjs';
 import { declarationFinder } from './names.mjs';
 import { pointKinds, RECEIVER_ROUTES } from './points.mjs';
 import { controllerRoutes } from './routes.mjs';
@@ -27,48 +25,6 @@ export { langOf } from './packs.mjs';
 const JS_EXTS = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts', '.vue', '.svelte', '.astro'];
 const C_ROOTS = ['', 'include', 'src'];
 const RUST_ROOTS = new Set(['crate', 'self', 'super', 'std', 'core', 'alloc']);
-
-/**
- * Import specifiers written in one file, by regex.
- * @param {Lang} lang
- * @param {string} text
- * @returns {string[]}
- */
-export function specsOf(lang, text) {
-  const all = (re, group = 1) => [...text.matchAll(re)].map((m) => m[group]);
-  switch (lang) {
-    case 'js':
-      return [
-        ...all(/(?:^|\n)\s*(?:import|export)(?!\s+type\b)[^'"`;]*?from\s*['"]([^'"]+)['"]/g),
-        ...all(/(?:^|\n)\s*import\s+['"]([^'"]+)['"]/g),
-        ...all(/(?:\bimport|\brequire)\(\s*['"]([^'"]+)['"]\s*\)/g),
-      ];
-    case 'py':
-      return [
-        ...[...text.matchAll(/^\s*from\s+(\.*[\w.]*)\s+import\s+(?:\(([^)]*)\)|([\w \t,*]+))/gm)].flatMap((m) => {
-          const names = (m[2] ?? m[3]).split(',').map((s) => s.trim().split(/\s+/)[0]).filter((s) => s && s !== '*');
-          // "from pkg import mod" may name a submodule; resolve() falls back to the package when it is not one
-          return [m[1], ...names.map((n) => `${m[1]}${m[1].endsWith('.') ? '' : '.'}${n}`)];
-        }),
-        ...all(/^\s*import\s+([\w., ]+)$/gm).flatMap((s) => s.split(',').map((x) => x.trim().split(/\s+/)[0])),
-      ];
-    case 'go': {
-      const block = all(/^import\s*\(([^)]*)\)/gm).flatMap((b) => [...b.matchAll(/"([^"]+)"/g)].map((m) => m[1]));
-      return [...block, ...all(/^import\s+(?:[\w.]+\s+)?"([^"]+)"/gm)];
-    }
-    case 'java':
-      return all(/^\s*import\s+(?:static\s+)?([\w.]+(?:\.\*)?)\s*;?\s*$/gm);
-    case 'c':
-      return all(/^[ \t]*#[ \t]*include[ \t]*("[^"]+"|<[^>]+>)/gm);
-    case 'rust':
-      return [
-        ...all(/^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;/gm).map((m) => `mod:${m}`),
-        ...all(/\buse\s+([\w:]+)/g),
-      ];
-    default:
-      return [];
-  }
-}
 
 /**
  * Parse JSON as tsconfig writes it: comments and trailing commas allowed.
@@ -727,18 +683,6 @@ export function resolve(lang, from, spec, ctx) {
   if (RESOLVERS[lang]) return RESOLVERS[lang](from, spec, ctx) ?? null;
   const rule = packOf(lang)?.resolve;
   return rule ? resolveByRule(rule, from, spec, ctx) : null;
-}
-
-// refs exist only where a grammar read the file; without them a namespace keeps all its files
-const narrowed = ({ path: file, extractor }) => (extractor === 'tree-sitter' ? narrowOf(file) : null);
-
-/**
- * Whether the graph reads a fact's `refs`: only to narrow a namespace import to the types the
- * file names, and to join the parts of a partial type. Elsewhere they can be left out of a fact.
- * @param {{path: string, extractor: string, defs?: Array<{partial?: true}>}} fact
- */
-export function readsRefs({ path: file, extractor, defs = [] }) {
-  return narrowed({ path: file, extractor }) !== null || defs.some((d) => d.partial);
 }
 
 /** Declared module name → files, per language, from the facts' `modules`. */

@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { extractFacts } from '../lib/facts.mjs';
-import { buildGraph, langOf, makeContext, resolve, specsOf } from '../lib/graph.mjs';
+import { buildGraph, langOf, makeContext, resolve } from '../lib/graph.mjs';
+import { specsOf } from '../lib/regex-imports.mjs';
 
 const ctxOf = (files, manifests) => makeContext(files, manifests);
 

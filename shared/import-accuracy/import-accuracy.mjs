@@ -20,6 +20,7 @@ import { parseArgs, promisify } from 'node:util';
 
 import { checkout, filesOf, SetupError } from './clones.mjs';
 import { codeMapCode, codeOf, keep, oracleCode } from './kept.mjs';
+import { keptFacts } from './kept-facts.mjs';
 import { asPackages, baselineFor, differences, recordOf, scoreRepo, summaryOf, withReasons } from './score.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -68,15 +69,15 @@ async function measure(name, entry, fetch) {
   const { commit } = entry;
   const code = { codeMap: codeMapCode(), tool: codeOf(new URL(import.meta.url)) };
   const keptTruth = (sources, work) => keep(`imports-truth-${name}`, { commit, sources, oracle }, work);
-  return keep(`imports-${name}`, { commit, oracle, ...code }, () => score(root, { scored, judge, keptTruth }, { grammars, extractFacts, buildGraph, isManifest, makeContext, resolve }));
+  return keep(`imports-${name}`, { commit, oracle, ...code }, () => score(name, root, { scored, judge, keptTruth }, { grammars, extractFacts, buildGraph, isManifest, makeContext, resolve }));
 }
 
-async function score(root, { scored, judge, keptTruth }, { grammars, extractFacts, buildGraph, isManifest, makeContext, resolve }) {
+async function score(name, root, { scored, judge, keptTruth }, { grammars, extractFacts, buildGraph, isManifest, makeContext, resolve }) {
   const files = filesOf(root);
   const text = (f) => fs.readFileSync(path.join(root, f), 'utf8');
   const sources = files.filter((f) => scored.test(f) && fs.statSync(path.join(root, f)).size <= MAX_BYTES);
 
-  const read = await extractFacts(sources.map((f) => ({ path: f, text: text(f) })), { grammars, forGraph: true });
+  const read = await keptFacts(name, sources.map((f) => ({ path: f, text: text(f) })), { grammars, extractFacts });
   const ctx = makeContext(files, Object.fromEntries(files.filter(isManifest).map((f) => [f, text(f)])));
   const { truth, unitsOf } = await judge((work) => keptTruth(sources, work), root, files, sources);
   const drawn = new Map();

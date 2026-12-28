@@ -17,6 +17,7 @@ import { parseArgs } from 'node:util';
 
 import { checkoutOrExit, filesOf } from './clones.mjs';
 import { codeMapCode, codeOf, keep, oracleCode } from './kept.mjs';
+import { keptFacts } from './kept-facts.mjs';
 import { against } from './route-score.mjs';
 import { scoreState } from './state-score.mjs';
 
@@ -36,7 +37,7 @@ async function score(name, commit, root, { grammars, extractFacts, buildGraph, i
   const text = (f) => fs.readFileSync(path.join(root, f), 'utf8');
   const sources = files.filter((f) => /\.[cm]?tsx?$/.test(f));
   const sites = await keep(`state-truth-${name}`, { commit, sources, oracle: oracleCode('state-oracle.mjs') }, () => stateSites(stateProgram(root, files, sources)));
-  const facts = await extractFacts(sources.map((f) => ({ path: f, text: text(f) })), { grammars, forGraph: true });
+  const facts = await keptFacts(name, sources.map((f) => ({ path: f, text: text(f) })), { grammars, extractFacts });
   const { links = [], unresolved = [] } = buildGraph(facts, makeContext(files, Object.fromEntries(files.filter(isManifest).map((f) => [f, text(f)]))));
   return { sites, ...scoreState(sites, links, unresolved, isTest) };
 }

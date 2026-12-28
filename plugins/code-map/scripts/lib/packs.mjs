@@ -158,6 +158,18 @@ export function narrowOf(file) {
   return pack?.packages?.includes(path.extname(file).toLowerCase()) ? 'package' : null;
 }
 
+/** As narrowOf, for a fact: refs exist only where a grammar read the file, and without them a namespace keeps all its files. */
+export const narrowed = ({ path: file, extractor }) => (extractor === 'tree-sitter' ? narrowOf(file) : null);
+
+/**
+ * Whether the graph reads a fact's `refs`: only to narrow a namespace import to the types the
+ * file names, and to join the parts of a partial type. Elsewhere they can be left out of a fact.
+ * @param {{path: string, extractor: string, defs?: Array<{partial?: true}>}} fact
+ */
+export function readsRefs({ path: file, extractor, defs = [] }) {
+  return narrowed({ path: file, extractor }) !== null || defs.some((d) => d.partial);
+}
+
 // a file of one of these is one component, and templates name it by the file's base name
 const COMPONENT_FILE_EXTS = new Set(['.vue', '.svelte', '.astro', '.razor']);
 
