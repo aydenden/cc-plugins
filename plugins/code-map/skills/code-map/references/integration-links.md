@@ -46,6 +46,7 @@ import 가 잇지 않는 파일 사이의 연결 — 프론트 호출과 그 요
 - 액션은 만드는 함수(`createAction` 등), 클래스의 `type` 필드(`new Load()`), `{ type: 상수 }` 객체를 따라가 타입으로 잇는다. 보낸 것이 함수(thunk)로 풀리면 액션이 아니므로 `unresolved` 에 남기지 않는다. 받는 쪽 이름이 store 가 아닌 `x.dispatch(…)` 와 `@ngrx/*` 에서 오지 않은 `on(…)` 은 타입이 풀릴 때만 액션으로 친다.
 - SWR 의 `useSWR(키)` 는 HTTP 호출이면서 상태를 읽는 곳이다. `mutate(키)` 와는 쿼리 문자열까지 통째로 같을 때만 잇는다. 훅이 돌려준 `mutate(데이터)` 와 `mutate` 를 감싼 저장소의 함수는 읽지 않는다.
 - `x.get(글자)` 처럼 아무 객체에나 있는 이름은 `x` 가 HTTP 클라이언트로 풀리거나 글자가 URL 꼴일 때만 HTTP 호출로 친다. `Map`·`Headers` 처럼 값을 담는 객체의 `get` 은 뺀다. 그래서 `cy.get('.btn')`, `redis.get('import:…')` 는 `unresolved` 에도 남지 않는다.
+- `apiFetch('/api/…')` 처럼 저장소의 함수가 받은 경로를 `fetch`·`axios` 로 보내면 그 함수를 부르는 곳을 HTTP 호출로 친다. 감싼 함수를 다시 감싸도 따라가고, 앞에 붙는 base 와 메서드도 함께 푼다. 링크는 추정이다. 파일의 최상위에 선언한 함수만 읽는다. 클래스의 메서드와, URL 이 그 자리에 적혀 있지 않은데 이름에 `fetch`·`request`·`http`·`api` 도 없는 함수의 호출은 읽지 않는다.
 - path 와 focus --file 은 import 간선과 통합 링크를 함께 건너간다. Mermaid 에서 import 는 `-->`, 확인된 링크는 `==>`, 추정 링크는 `-.->` 이고 라벨은 `종류 키`(동점이면 끝에 `?`)다. 따라갈 종류는 `--kinds` 로 고른다. map·hubs·cycles 는 의존 간선만 본다.
 - `extract --env VITE_API=/api,…` 는 URL·키를 만드는 환경 변수 값을 준다. `.env` 파일은 읽지 않는다. 준 값은 `graph.json` 에 남아 다음 실행이 그대로 쓰고, 값이 바뀌면 그래프를 다시 만든다.
 - `skeleton --from <파일> --out flow.model.mjs` 는 그 파일에서 `--depth` 홉 안에 건너는 링크마다 `SEND_…`·`RECEIVE_…` 이벤트를 model.json 그룹별 병렬 영역에 넣은 states 모델을 쓴다. `di` 링크는 따라가기만 하고 이벤트로 만들지 않는다. 규칙은 비워 둔다 — 쓰는 법은 `states-model.md` "통합 지점에서 시작하기".

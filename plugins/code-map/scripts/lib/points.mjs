@@ -10,6 +10,7 @@
 import { exprOf, keptAction, keptKey, keptOptions, leads, scopeAt } from './exprs.mjs';
 import { CLIENT_CALL, HOLDERS, ROWS } from './point-packs.mjs';
 import { routeTokens } from './route-tokens.mjs';
+import { mayBeUrl, pathOnly, wrapsOf } from './urls.mjs';
 
 /**
  * @typedef {{parts: import('./link.mjs').Part[]}|{obj: Record<string, Arg>}|{fn: true, ret?: Arg}|{arr: Arg[]}|{other: true}} Arg
@@ -826,19 +827,19 @@ function optionsOf(s, from) {
   return keptOptions(exprOf(a.node, scopeAt(a.node)));
 }
 
-/** A URL up to its query string, which is no part of its path; each of several so. */
-function pathOnly(e) {
-  if (e?.any) return { any: e.any.map(pathOnly) };
-  if (e?.text) return { text: e.text.replace(/[?#][^]*$/, '') };
-  const at = e?.tmpl?.findIndex((x) => typeof x === 'string' && /[?#]/.test(x)) ?? -1;
-  return at < 0 ? e : { tmpl: [...e.tmpl.slice(0, at), e.tmpl[at].replace(/[?#][^]*$/, '')].filter((x) => x !== '') };
+/** Whether a URL is written out but for values, each a segment of its own or in the query string. */
+function ownPath(parts) {
+  if (!parts?.[0]?.lit) return false;
+  const at = parts.findIndex((p) => !('lit' in p) || /[?#]/.test(p.lit));
+  return at < 0 || 'lit' in parts[at] || (parts[at - 1].lit.endsWith('/') && parts[at - 1].lit !== '/');
 }
 
-/** Whether an expression may be a URL: an object is none, nor is text without a slash. */
-function mayBeUrl(e) {
-  if (!e || e.obj || e.list || e.fn || e.new) return false;
-  const text = [e.text, ...(e.tmpl ?? [])].filter((x) => typeof x === 'string');
-  return !text.length || typeof e.tmpl?.[0] === 'object' || text.some((x) => x.includes('/'));
+/** What the function around a request sends of what it is given; undefined where its URL is its own. */
+function wrapsAt(s, a, method) {
+  const own = method?.startsWith('opt:') ? argOf(s, 'method') : null;
+  const passed = Boolean(method?.startsWith('opt:')) && !own
+    && [...s.args.slice(1), ...(a.node.type === 'spread_element' ? [a] : [])].some((o) => !o.obj || o.node.namedChildren.some((c) => c.type === 'spread_element'));
+  return wrapsOf(a.node, { method: own && !own.parts?.[0]?.lit ? own.node : null, passed }) ?? undefined;
 }
 
 /** The key as an expression, where another place of the file or the repo may tell more of it; null where it says all there is. */
@@ -896,6 +897,7 @@ function pointOf(row, s, path) {
   let parts = [];
   let key = null;
   let maybe = false;
+  let wraps;
   const unsure = t.sure && !((t.sure.callee && re(t.sure.callee).test(callee(s))) || (t.sure.from && re(t.sure.from).test(s.source)));
   if (row.role === 'escape') parts = [lit(s.name)];
   else if (t.unsaid) parts = [{ ref: 'expr', name: s.name }];
@@ -951,6 +953,7 @@ function pointOf(row, s, path) {
     maybe = Boolean(t.literal && !found?.some((p) => 'lit' in p));
     if (maybe && !key && found) return null;
     parts = key ? [] : found ?? (unread ? [{ ref: 'expr', name: '?' }] : []);
+    if (a?.node && row.kind === 'http' && row.role === 'call' && row.langs.includes('js') && !t.literal && !ownPath(found)) wraps = wrapsAt(from, a, t.method);
     // `tail`: a generator puts a runtime base before the path it writes out
     if (t.tail) parts = parts.slice(Math.max(0, parts.findIndex((p) => 'lit' in p)));
   }
@@ -978,7 +981,7 @@ function pointOf(row, s, path) {
   const schema = t.schema && first(argOf(s, t.schema))?.parts;
   const prefix = t.prefix && !(typeof t.prefix === 'string' && argOf(s, t.prefix)?.bool);
   return {
-    kind: row.kind, role: row.role, ...(method && { method }), parts, ...(key && { key }), ...(key && maybe && { maybe }), line: s.line,
+    kind: row.kind, role: row.role, ...(method && { method }), parts, ...(key && { key }), ...(key && maybe && { maybe }), ...(wraps && { wraps }), line: s.line,
     conf: row.conf ?? 'fact', rule: row.rule,
     ...Object.fromEntries(Object.entries(names).filter(([, v]) => v)),
     ...(schema && { schema }),

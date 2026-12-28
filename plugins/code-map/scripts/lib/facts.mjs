@@ -13,6 +13,7 @@ import { injects } from './injections-nest.mjs';
 import { fileTagOf, grammarOf, langOf, narrowOf, packOf, readsRefs } from './packs.mjs';
 import { FAMILIES, pointsOf, pointTypes } from './points.mjs';
 import { specsOf as regexSpecs } from './regex-imports.mjs';
+import { handedOf } from './urls.mjs';
 import { idleInjectionPatterns, injectedCode, patternRoot, readSyntax, walkTree } from './syntax.mjs';
 
 // a template inside a script inside a component is as deep as real files go
@@ -76,6 +77,7 @@ function injectionMatches(query, root) {
  *   a re-export carries the specifier it passes on (syntax.mjs SyntaxFacts). Empty when regex read it
  * @property {Array<Omit<import('./link.mjs').Point, 'file'>>} [points] integration points (points.mjs);
  *   absent when the file has none or regex read it
+ * @property {import('./urls.mjs').Handed[]} [handed] calls that may hand a URL to a function of the repository (urls.mjs)
  * @property {import('./injections.mjs').Injections} [di] what it asks to be handed and registers; only for
  *   a grammar di-packs.mjs has a row for
  * @property {Record<string, import('./exprs.mjs').Expr>} [values] what the names a JavaScript or TypeScript
@@ -115,6 +117,7 @@ export async function extractFacts(sources, { grammars = null, forGraph = false 
     const walk = walkTree(tree.rootNode, pack, pointTypes(grammar), { forGraph });
     const read = readSyntax(tree.rootNode, pack, walk);
     read.points = pointsOf(tree.rootNode, grammar, path, walk);
+    read.handed = FAMILIES[grammar] === 'js' ? handedOf(text, walk, new Map(read.binds), new Set(read.points.flatMap((p) => p.wraps?.fn ?? []))) : [];
     const di = injectionsOf(grammar, { ...walk, root: tree.rootNode, text });
     read.di = di ? [di] : [];
     read.values = FAMILIES[grammar] === 'js' ? Object.entries(valuesOf(tree.rootNode, { every: injects(text) })) : [];
@@ -164,6 +167,7 @@ export async function extractFacts(sources, { grammars = null, forGraph = false 
       ...(read.renames?.length && { renames: Object.fromEntries(read.renames) }),
       exports: read.exports,
       ...(read.points?.length && { points: read.points }),
+      ...(read.handed?.length && { handed: read.handed }),
       ...(read.di?.length && { di: read.di[0] }),
       ...(read.values?.length && { values: Object.fromEntries(read.values) }),
     });

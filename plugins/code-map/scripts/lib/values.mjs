@@ -47,6 +47,15 @@ const starts = (cell) => (typeof cell === 'string' ? cell !== '' : typeof cell?.
 /** A cell that may be something not known is not known: a fallback beside it is no key of its own. */
 const sure = (vs) => (vs.length > 1 && vs.some((v) => !v || v.obj || v.fn || v.text === '') ? [null] : vs);
 
+/** A URL up to its query string, which a value put into it may begin. */
+function withoutQuery(url) {
+  if (typeof url === 'string') return url.replace(/[?#][^]*$/, '');
+  const at = url?.findIndex((p) => typeof p === 'string' && /[?#]/.test(p)) ?? -1;
+  if (at < 0) return url;
+  const parts = [...url.slice(0, at), url[at].replace(/[?#][^]*$/, '')].filter((p) => p !== '');
+  return parts.every((p) => typeof p === 'string') ? parts.join('') : parts;
+}
+
 /** A name without what a library changes to make a member of it. */
 const folded = (name) => name.replace(/ /g, '').toLowerCase();
 
@@ -62,11 +71,13 @@ function combined(lists) {
 /**
  * @param {Map<string, Record<string, Expr>>} valuesOf file → what its names stand for
  * @param {(file: string, ref: string) => {file: string, name: string}|{outside: true, name: string, from: string}|null} declared
- * @returns {{keyOf: Reader, actionOf: Reader, urlOf: Reader}} keyOf: every key an expression of a file may be, cell by
+ * @returns {{keyOf: Reader, actionOf: Reader, urlOf: Reader, methodOf: (file: string, expr: Expr|'given', call: Call) => string|undefined}} keyOf: every key an expression of a file may be, cell by
  *   cell; actionOf: the same for the type of an action, `none` where a function stands in its place — a thunk, which a
- *   store runs; urlOf: the same for a URL, one cell that may start at a base of the environment. `several` when it is one of
+ *   store runs; urlOf: the same for a URL, one cell up to its query string that may start at a base of the environment; methodOf: the first text a method may be, `given` for that among the options of a call. `several` when it is one of
  *   them, or of these and others that could not be read; `wrapped` for an action a function around it sends
- * @typedef {(file: string, expr: Expr|null) => {keys: Array<Array<Piece|Piece[]>>, several?: true, wrapped?: true}|{why: string, none?: true}} Reader
+ * @typedef {{file: string, args: Array<Expr|null>, within?: Call}} Call what the function around an expression is called
+ *   with, and where; within: what the function around that call was called with itself
+ * @typedef {(file: string, expr: Expr|null, call?: Call) => {keys: Array<Array<Piece|Piece[]>>, several?: true, wrapped?: true}|{why: string, none?: true}} Reader
  */
 export function keyReader(valuesOf, declared) {
   let steps = 0;
@@ -205,11 +216,16 @@ export function keyReader(valuesOf, declared) {
     return found.members.reduce((vs, key) => vs.flatMap((v) => member(v, key, depth + 1)), read(at.file, found.expr, null, depth + 1));
   }
 
+  const argumentsOf = (call) => {
+    const around = call.within ? argumentsOf(call.within) : null;
+    return call.args.map((a) => () => read(call.file, a, around, 0));
+  };
+
   /** The keys `spell` makes of the values an expression may have, `opened` first; one it makes null of was not read. */
-  const reader = (spell, opened = (v) => [v]) => (file, expr) => {
+  const reader = (spell, opened = (v) => [v]) => (file, expr, call) => {
     steps = 0;
     let found;
-    try { found = read(file, expr, null, 0).flatMap(opened); } catch (e) { if (e instanceof TooFar) return UNKNOWN; throw e; }
+    try { found = read(file, expr, call ? argumentsOf(call) : null, 0).flatMap(opened); } catch (e) { if (e instanceof TooFar) return UNKNOWN; throw e; }
     const keys = found.map(spell);
     const known = new Map(keys.filter(Boolean).map((k) => [JSON.stringify(k), k]));
     if (!known.size && found.length && found.every((v) => v?.fn)) return { ...UNKNOWN, none: true };
@@ -217,7 +233,7 @@ export function keyReader(valuesOf, declared) {
     return { keys: [...known.values()], ...((known.size > 1 || !keys.every(Boolean)) && { several: true }), ...(found.some((v) => v?.wrapped) && { wrapped: true }) };
   };
   const urls = reader((v) => {
-    const url = cellOf(v);
+    const url = withoutQuery(cellOf(v));
     return (typeof url === 'string' ? url : url?.[0]) ? [url] : null;
   });
   const spell = (v) => {
@@ -227,8 +243,16 @@ export function keyReader(valuesOf, declared) {
   return {
     keyOf: reader(spell, (v) => (v?.obj || v?.entry ? member(v, OPTIONS_KEY, 0) : [v])),
     actionOf: reader(spell, (v) => (v?.obj ? member(v, 'type', 0) : [v])),
-    urlOf(file, expr) {
-      const { keys, ...more } = urls(file, expr);
+    methodOf(file, expr, call) {
+      steps = 0;
+      try {
+        const args = argumentsOf(call);
+        const found = expr === 'given' ? args.flatMap((a) => a()).flatMap((v) => (v?.obj ? member(v, 'method', 0) : [])) : read(file, expr, args, 0);
+        return found.find((v) => v?.text)?.text.toUpperCase();
+      } catch (e) { if (e instanceof TooFar) return undefined; throw e; }
+    },
+    urlOf(file, expr, call) {
+      const { keys, ...more } = urls(file, expr, call);
       if (!keys) return more;
       // a default beside a variable of the environment says what the variable would
       const written = keys.filter(([url]) => typeof url === 'string' || !url.some((p) => p?.env));

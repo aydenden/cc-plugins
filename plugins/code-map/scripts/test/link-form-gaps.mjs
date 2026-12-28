@@ -10,19 +10,12 @@
  */
 
 export const TICKETS = {
-  K10: 'K10 감싼 HTTP 호출',
   N4: 'N4 다른 파일의 접두사 상수',
   N5: 'N5 라우트 그룹을 받는 확장 메서드',
 };
 
 /** @type {Record<string, {missing?: string[], extra?: string[], vanished?: string[], why: string, ticket: string|null}>} */
 export const FORM_GAPS = {
-  'fetch-wrapped': {
-    missing: ['call.ts:2 -> server.js:3 http GET /api/todos inferred'],
-    vanished: ['call.ts:2 http', 'server.js:3 http'],
-    why: 'a function of the repository is not known to reach fetch, so calling it is no HTTP call',
-    ticket: TICKETS.K10,
-  },
   'aspnet-constant-prefix': {
     missing: ['call.ts:1 -> UsersController.cs:4 http GET /api/users fact'],
     extra: ['UsersController.cs:4 http dynamic-key'],

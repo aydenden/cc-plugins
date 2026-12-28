@@ -17,6 +17,7 @@ import { compareSchemas } from './schemas.mjs';
  * @property {Part[]} parts the key as written, in pieces
  * @property {import('./exprs.mjs').Expr} [key] what of the key is to be followed to other files; parts holds the rest
  * @property {true} [maybe] a call that is none of its kind unless its key turns out to be a URL, or an action
+ * @property {import('./urls.mjs').Wraps} [wraps] a request's: what the function around it sends of what it is given
  * @property {string} [method] HTTP method; `*` for any
  * @property {string} file
  * @property {number} line

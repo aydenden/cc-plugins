@@ -367,6 +367,60 @@ export const FORMS = {
     links: ['call.ts:2 -> server.js:3 http GET /api/todos inferred'],
     unresolved: ['def.ts:1 http dynamic-key'],
   },
+  'fetch-wrapped-base': {
+    lib: 'fetch', form: 'a function that puts a base before the path it is given and passes on the options, called with a query string, a constant, a method and as itself in another file',
+    files: {
+      'env.ts': ['export const env = load();'],
+      'def.ts': [
+        "import { env } from './env';", 'export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {', '  const { headers, ...rest } = init;',
+        "  const url = path.startsWith('http') ? path : `${env.apiBase}${path}`;", '  const run = () => fetch(url, { ...rest, headers }); // @http', '  let response = await run();',
+        '  if (response.status === 401) response = await fetch(url, { ...rest, headers }); // @http', '  return response.json();', '}',
+        "export const ping = () => request('/api/todos'); // @http",
+      ],
+      'call.ts': [
+        "import { request as sendRequest } from './def';", "const ROOT = '/api/todos';", 'export const list = (q) => { const more = q ? `?${q}` : \'\'; return sendRequest<Todo[]>(`${ROOT}${more}`); }; // @http',
+        "export const add = (todo) => sendRequest<{ id: string }>(ROOT, { method: 'POST', body: JSON.stringify(todo) }); // @http", 'export const one = (id) => sendRequest(`${ROOT}/${encodeURIComponent(id)}`); // @http', 'export const any = (id) => sendRequest(gone(id) + \'/x\'); // @http',
+      ],
+      'server.js': server('/api/todos'), 'add.js': server('/api/todos', 'post'), 'one.js': server('/api/todos/:id'),
+    },
+    links: ['call.ts:3 -> server.js:3 http GET /api/todos inferred', 'call.ts:4 -> add.js:3 http POST /api/todos inferred', 'call.ts:5 -> one.js:3 http GET /api/todos/:param inferred', 'def.ts:10 -> server.js:3 http GET /api/todos inferred'],
+    unresolved: ['call.ts:6 http dynamic-key', 'def.ts:5 http dynamic-key', 'def.ts:7 http dynamic-key'],
+  },
+  'fetch-wrapped-options': {
+    lib: 'fetch, axios', form: 'functions given the method or an object with the URL, or whose verb is their own',
+    files: {
+      'def.ts': [
+        "import axios from 'axios';", "const API = '/api';", 'export const send = (method, path, body) => fetch(`${API}${path}`, { method, body }); // @http',
+        'export function call({ url, method = "GET" }) { return fetch(API + url, { method }); } // @http', 'export default async function remove(path) { return axios.delete(API + path); } // @http',
+      ],
+      'call.ts': ["import remove, { send, call } from './def';", "export const a = (todo) => send('PUT', '/todos', todo); // @http", "export const b = () => call({ url: '/todos' }); // @http", "export const c = (id) => remove(`/todos/${id}`); // @http"],
+      'put.js': server('/api/todos', 'put'), 'get.js': server('/api/todos'), 'delete.js': server('/api/todos/:id', 'delete'),
+    },
+    links: ['call.ts:2 -> put.js:3 http PUT /api/todos inferred', 'call.ts:3 -> get.js:3 http GET /api/todos inferred', 'call.ts:4 -> delete.js:3 http DELETE /api/todos/:param inferred'],
+    unresolved: [3, 4, 5].map((n) => `def.ts:${n} http no-literal`),
+  },
+  'fetch-wrapped-twice': {
+    lib: 'fetch', form: 'functions around a function around fetch, each with a method of its own, in its file and in another',
+    files: {
+      'base.ts': ['export async function request(path, options) { return fetch(`/api${path}`, options); } // @http', "export const get = (path) => request(path, { method: 'GET' }); // @http", 'export const post = (path, body) => request(path, { method: "POST", body }); // @http'],
+      'todos.ts': ["import { request } from './base';", "export const send = (path) => request(`/todos${path}`, { method: 'PUT' }); // @http"],
+      'call.ts': ["import { get, post } from './base';", "import { send } from './todos';", "export const a = () => get('/todos'); // @http", "export const b = (todo) => post('/todos', todo); // @http", "export const c = () => send('/order'); // @http"],
+      'get.js': server('/api/todos'), 'post.js': server('/api/todos', 'post'), 'put.js': server('/api/todos/order', 'put'),
+    },
+    links: ['call.ts:3 -> get.js:3 http GET /api/todos inferred', 'call.ts:4 -> post.js:3 http POST /api/todos inferred', 'call.ts:5 -> put.js:3 http PUT /api/todos/order inferred'],
+    unresolved: ['base.ts:1 http no-literal', 'base.ts:2 http no-literal', 'base.ts:3 http no-literal'],
+    excluded: { 'todos.ts:2 http': 'its own path goes on with what it is given, and no route is that alone' },
+  },
+  'fetch-not-wrapped': {
+    lib: 'fetch', form: 'a function whose URL is its own but for a part, and one that sends nothing, each given a path',
+    files: {
+      'def.ts': ['export const todo = (id) => fetch(`/api/todos/${id}`); // @http', 'export const go = (path) => history.push(path);', "export const log = (path) => fetch('/api/log', { method: 'POST', body: path }); // @http"],
+      'call.ts': ["import { todo, go, log } from './def';", "export const a = () => todo('/api/users');", "export const b = () => go('/api/users');", "export const c = () => log('/api/users');", "export const d = (go) => go('/api/users');"],
+      'server.js': server('/api/users'), 'todo.js': server('/api/todos/:id'), 'log.js': server('/api/log', 'post'),
+    },
+    links: ['def.ts:1 -> todo.js:3 http GET /api/todos/:param fact', 'def.ts:3 -> log.js:3 http POST /api/log fact'],
+    excluded: { 'server.js:3 http': 'nothing in the example calls it' },
+  },
   'map-get': {
     lib: 'JavaScript', form: 'Map.get, imported and local, at the top of a file and in a function',
     files: {

@@ -205,11 +205,12 @@ function bound(pattern, from) {
  * leads to it: most of a function has no part in what it returns.
  * @param {import('web-tree-sitter').Node} fn
  * @param {Scope} [around] names of the functions around it, which are not known within
- * @param {{running?: boolean, answers?: boolean}} [opts] running: read from within, where `around` holds
- *   what it says and the parameters are what only the run knows; answers: what it returns is asked for as well
+ * @param {{running?: boolean, given?: boolean, answers?: boolean}} [opts] running: read from within, where `around` holds
+ *   what it says and the parameters are what only the run knows, unless they are asked for as `given`; answers: what it
+ *   returns is asked for as well
  * @returns {{found: Array<Expr|null>, scope: Scope}} found: null last when one of the answers was not read
  */
-export function readFunction(fn, around = new Map(), { running = false, answers: asked = !running } = {}) {
+export function readFunction(fn, around = new Map(), { running = false, given = !running, answers: asked = !running } = {}) {
   const scope = running ? new Map(around) : new Map([...around.keys()].map((name) => [name, () => null]));
   const body = fn.childForFieldName('body');
   const text = body?.text ?? '';
@@ -229,7 +230,7 @@ export function readFunction(fn, around = new Map(), { running = false, answers:
   params.forEach((p, i) => {
     const pattern = p.childForFieldName('pattern') ?? p;
     const rest = pattern.type === 'rest_pattern';
-    bind(rest ? real(pattern)[0] : pattern, () => (running ? null : { param: i, ...(rest && { rest }) }), 0);
+    bind(rest ? real(pattern)[0] : pattern, () => (given ? { param: i, ...(rest && { rest }) } : null), 0);
   });
   if (!body) return { found: [], scope };
   if (body.type !== 'statement_block') return { found: [exprOf(body, scope)].filter(Boolean), scope };
@@ -254,19 +255,21 @@ const scopes = new WeakMap();
 /**
  * The names the functions around a node hold, as they are when it runs.
  * @param {import('web-tree-sitter').Node} n
+ * @param {import('web-tree-sitter').Node} [given] one of those functions, whose parameters stand for what it is called with
  * @returns {Scope}
  */
-export function scopeAt(n) {
+export function scopeAt(n, given) {
   let around = n.parent;
   while (around && !FUNCTIONS.has(around.type) && around.type !== 'class_body') around = around.parent;
   if (!around) return forKeys();
   if (!scopes.has(n.tree)) scopes.set(n.tree, new Map());
   const known = scopes.get(n.tree);
-  if (!known.has(around.id)) {
-    const outer = scopeAt(around);
-    known.set(around.id, around.type === 'class_body' ? new Map(outer).set('this', fieldsOf(around)) : readFunction(around, outer, { running: true }).scope);
+  const id = given ? `${given.id} ${around.id}` : around.id;
+  if (!known.has(id)) {
+    const outer = scopeAt(around, given);
+    known.set(id, around.type === 'class_body' ? new Map(outer).set('this', fieldsOf(around)) : readFunction(around, outer, { running: true, given: around.id === given?.id }).scope);
   }
-  return known.get(around.id);
+  return known.get(id);
 }
 
 /** What a field of a class is made with, where nothing sets it again. */

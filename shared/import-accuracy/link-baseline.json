@@ -20,8 +20,8 @@
     },
     "unresolved": {
       "http base-unknown": 10,
-      "http dynamic-key": 26,
-      "http env-missing": 1,
+      "http dynamic-key": 89,
+      "http env-missing": 2,
       "http no-literal": 8,
       "state dynamic-key": 5
     },
@@ -36,7 +36,7 @@
     },
     "unresolved": {
       "event dynamic-key": 1,
-      "http dynamic-key": 39,
+      "http dynamic-key": 44,
       "http no-literal": 4,
       "state dynamic-key": 28
     },
@@ -45,12 +45,12 @@
   "dub": {
     "links": {
       "http fact": 166,
-      "http inferred": 56,
+      "http inferred": 59,
       "state fact": 50
     },
     "unresolved": {
-      "http dynamic-key": 57,
-      "http env-missing": 9,
+      "http dynamic-key": 60,
+      "http env-missing": 10,
       "http no-literal": 3,
       "state dynamic-key": 11
     },
@@ -61,7 +61,7 @@
       "state fact": 205
     },
     "unresolved": {
-      "http dynamic-key": 6,
+      "http dynamic-key": 8,
       "http no-literal": 7,
       "state dynamic-key": 2
     },
@@ -88,12 +88,13 @@
   },
   "fullstackhero": {
     "links": {
+      "http inferred": 2,
       "rpc inferred": 1,
       "state fact": 343,
       "table inferred": 31
     },
     "unresolved": {
-      "http dynamic-key": 12,
+      "http dynamic-key": 14,
       "http no-literal": 9,
       "state dynamic-key": 16
     },
@@ -125,7 +126,7 @@
       "event fact": 44
     },
     "unresolved": {
-      "http dynamic-key": 89,
+      "http dynamic-key": 94,
       "http no-literal": 6,
       "state dynamic-key": 1169
     },
@@ -139,7 +140,7 @@
     },
     "unresolved": {
       "http dynamic-key": 44,
-      "http no-literal": 8,
+      "http no-literal": 9,
       "state dynamic-key": 165
     },
     "factsBytes": 7268718
@@ -160,7 +161,7 @@
     },
     "unresolved": {
       "http base-unknown": 20,
-      "http dynamic-key": 173,
+      "http dynamic-key": 177,
       "http no-literal": 1,
       "state dynamic-key": 17
     },
@@ -200,15 +201,15 @@
       "event fact": 385,
       "http fact": 32,
       "http fact ?": 2,
-      "http inferred": 3,
-      "http inferred ?": 14,
+      "http inferred": 5,
+      "http inferred ?": 32,
       "state fact": 891
     },
     "unresolved": {
       "http base-unknown": 1,
-      "http dynamic-key": 161,
-      "http env-missing": 50,
-      "http no-literal": 12,
+      "http dynamic-key": 276,
+      "http env-missing": 61,
+      "http no-literal": 14,
       "state dynamic-key": 53
     },
     "factsBytes": 15641203
@@ -221,7 +222,7 @@
     },
     "unresolved": {
       "http base-unknown": 1087,
-      "http dynamic-key": 3,
+      "http dynamic-key": 4,
       "http env-missing": 3,
       "state dynamic-key": 59
     },

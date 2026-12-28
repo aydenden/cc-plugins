@@ -1218,10 +1218,28 @@ function globalNames(facts, filesOf, routed, declared) {
   }
   const at = (file, name) => `${file}#${name}`;
   const values = new Map(facts.filter((f) => f.values).map((f) => [f.path, f.values]));
-  const { keyOf, actionOf, urlOf } = keyReader(values, declared);
+  const { keyOf, actionOf, urlOf, methodOf } = keyReader(values, declared);
   const valueOf = valueFinder(values);
   const holds = (file, name) => { const to = declared(file, name); return Boolean(to && !('outside' in to)) && HOLDERS.has(valueOf(to)?.expr.new); };
   const readerOf = (p) => (p.kind !== 'state' ? urlOf : p.parts[0]?.lit === ACTION_SCOPE ? actionOf : keyOf);
+  const wrappers = Map.groupBy(facts.flatMap((f) => (f.points ?? []).filter((p) => p.wraps).map((p) => ({ p, id: at(f.path, p.wraps.fn) }))), (w) => w.id);
+  const passers = Map.groupBy(facts.flatMap((f) => (f.handed ?? []).filter((h) => h.wraps).map((h) => ({ h, file: f.path, id: at(f.path, h.wraps.fn) }))), (w) => w.id);
+  /** The requests a call of a function makes, through the functions it hands its arguments on to; `met` those on the way. */
+  const requestsOf = (to, call, met = []) => {
+    const def = declared(call.file, to);
+    const id = def && !('outside' in def) ? at(def.file, def.name) : null;
+    if (!id || met.includes(id)) return [];
+    const own = (wrappers.get(id) ?? []).flatMap(({ p: { wraps, key: _, maybe: __, ...p } }) => {
+      const method = (wraps.method && methodOf(def.file, wraps.method, call)) || (typeof wraps.method === 'object' ? 'GET' : p.method);
+      return spelled({ ...p, method, parts: [], conf: 'inferred' }, urlOf(def.file, wraps.url, call));
+    });
+    return [...own, ...(passers.get(id) ?? []).flatMap(({ h, file }) => requestsOf(h.to, { file, args: h.wraps.args, within: call }, [...met, id]))];
+  };
+  /** The requests a file makes through functions of the repository, each once though such a function may repeat it. */
+  const sentThrough = (f) => (f.handed ?? []).flatMap(({ to, args, line }) => {
+    const sent = requestsOf(to, { file: f.path, args }).map((p) => ({ ...p, line }));
+    return [...new Map(sent.map((p) => [JSON.stringify(p), { ...p, file: f.path }])).values()];
+  });
   const inFile = (file, name) => (owners.get(name)?.has(file) ? at(file, name) : null);
   const usedBy = (f) => (name) => {
     const own = inFile(f.path, name);
@@ -1241,7 +1259,7 @@ function globalNames(facts, filesOf, routed, declared) {
   return facts.flatMap((f) => {
     const use = usedBy(f);
     const nameOf = (name) => use(name) ?? name;
-    return (f.points ?? []).flatMap((p) => (p.key ? spelled(p, readerOf(p)(f.path, p.key)) : [p])).flatMap((p) => {
+    return [...sentThrough(f), ...(f.points ?? []).flatMap((p) => (p.key ? spelled(p, readerOf(p)(f.path, p.key)) : [p])).flatMap((p) => {
       const whole = routed(f.path, p);
       if (whole) return whole;
       const q = { ...p, file: f.path, ...(p.id && { id: at(f.path, p.id) }), ...(p.onto && { onto: nameOf(p.onto) }) };
@@ -1259,7 +1277,7 @@ function globalNames(facts, filesOf, routed, declared) {
         return [{ ...q, conf: 'inferred' }];
       }
       return [{ ...q, base }];
-    });
+    })];
   });
 }
 
