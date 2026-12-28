@@ -593,7 +593,7 @@ test('RTK Query tags: each tag an endpoint provides is read, each it invalidates
   ]);
 });
 
-test('Redux and NgRx action types: a creator names its type, the cases, reducers and effects handling it and the dispatches sending it sit under that name', needsInstall, async () => {
+test('Redux and NgRx action types: the cases, reducers and effects handling one and the dispatches sending it keep the creator they name', needsInstall, async () => {
   assert.deepEqual(brief(await pointsOf('web/users.ts', [
     "export const fetchUserById = createAsyncThunk('users/fetchById', async (id) => get(id));",
     "export const added = createAction('todos/added');",
@@ -603,15 +603,18 @@ test('Redux and NgRx action types: a creator names its type, the cases, reducers
     'store.dispatch(added());',
     "dispatch({ type: 'todos/cleared' });",
     'dispatch(action);',
+    "dispatch(moved({ id: 'a', to: 'b' }));",
+    "dispatch(send('todos', { id: 'a' }));",
   ])), [
-    'state write action/users/fetchById id=fetchUserById match=prefix @1',
-    'state prefix action/todos/added id=added @2',
-    'state read base=fetchUserById.fulfilled @3',
+    'state write action/users/fetchById match=prefix @1',
+    'state read action key={"ref":"fetchUserById.fulfilled"} @3',
     'state read action/todos/removed @4',
-    'state write base=fetchUserById match=prefix @5',
-    'state write base=added match=prefix @6',
+    'state write action key={"call":"fetchUserById"} match=prefix @5',
+    'state write action key={"call":"added"} match=prefix @6',
     'state write action/todos/cleared @7',
-    'state write base=action match=prefix @8',
+    'state write action key={"ref":"action"} match=prefix @8',
+    'state write action key={"call":"moved"} match=prefix @9',
+    'state write action key={"call":"send","args":[{"text":"todos"}]} match=prefix @10',
   ]);
   assert.deepEqual(brief(await pointsOf('web/users.effects.ts', [
     "export const loadUsers = createAction('[Users Page] Load');",
@@ -620,10 +623,9 @@ test('Redux and NgRx action types: a creator names its type, the cases, reducers
     'this.store.dispatch(loadUsers());',
     "ofType('[Users API] Loaded');",
   ])), [
-    'state prefix action/[Users Page] Load id=loadUsers @1',
-    'state read base=loadUsers @2',
-    'state read base=loadUsers @3',
-    'state write base=loadUsers match=prefix @4',
+    'state read action key={"ref":"loadUsers"} @2',
+    'state read action key={"ref":"loadUsers"} @3',
+    'state write action key={"call":"loadUsers"} match=prefix @4',
     'state read action/[Users API] Loaded @5',
   ]);
 });
@@ -696,5 +698,5 @@ test('an arrow function of one bare parameter is an argument like any other, not
   assert.deepEqual(brief(await pointsOf('web/a.ts', [
     'builder.addCase(load, state => state);',
     'const items = useSelector(state => state.todos.items);',
-  ])), ['state read base=load @1', 'state read store/todos/items @2']);
+  ])), ['state read action key={"ref":"load"} @1', 'state read store/todos/items @2']);
 });

@@ -62,17 +62,20 @@ export function pathOf(n) {
 
 const member = (e, at) => (!e ? null : 'ref' in e && typeof at === 'string' && /^[\w$]+$/.test(at) ? { ref: `${e.ref}.${at}` } : { of: e, at });
 
-/** Whether a name declared before `from` is given another value after it, or what it holds is changed. */
-function changes(name, text, from, holds) {
+/** Whether a name declared before `from` is given another value after it, unless it is a constant, or what it holds is changed. */
+function changes(name, text, from, holds, constant = false) {
+  const ways = [...(constant ? [] : [SET]), ...(holds ? [SET_WITHIN] : [])];
+  if (!ways.length) return false;
   for (let i = text.indexOf(name, from); i >= 0; i = text.indexOf(name, i + name.length)) {
     if (i && /[\w$.]/.test(text[i - 1])) continue;
-    for (const re of holds ? [SET, SET_WITHIN] : [SET]) {
+    for (const re of ways) {
       re.lastIndex = i + name.length;
       if (re.test(text)) return true;
     }
   }
   return false;
 }
+const isConst = (declarator) => has(declarator.parent, 'const');
 const holdsMore = (e) => Boolean(e && ('list' in e || 'obj' in e));
 
 /** The parts of a template or a sum, one inside another laid flat and neighbouring text joined. */
@@ -209,7 +212,7 @@ export function readFunction(fn, around = new Map(), { running = false, answers:
   const scope = running ? new Map(around) : new Map([...around.keys()].map((name) => [name, () => null]));
   const body = fn.childForFieldName('body');
   const text = body?.text ?? '';
-  const bind = (pattern, from, start) => {
+  const bind = (pattern, from, start, declarator) => {
     for (const [name, value] of bound(pattern, from)) {
       let reading = false;
       scope.set(name, () => {
@@ -217,7 +220,7 @@ export function readFunction(fn, around = new Map(), { running = false, answers:
         reading = true;
         const e = value();
         reading = false;
-        return e && changes(name, text, start, holdsMore(e)) ? null : e;
+        return e && changes(name, text, start, holdsMore(e), declarator && isConst(declarator)) ? null : e;
       });
     }
   };
@@ -234,7 +237,7 @@ export function readFunction(fn, around = new Map(), { running = false, answers:
   for (const n of body.descendantsOfType(IN_BODY)) {
     if (n.startIndex < inside) continue;
     if (n.type === 'return_statement') { if (asked && !isNothing(real(n)[0])) found.push(exprOf(real(n)[0], scope)); }
-    else if (n.type === 'variable_declarator') bind(n.childForFieldName('name'), () => exprOf(n.childForFieldName('value'), scope), n.endIndex - body.startIndex);
+    else if (n.type === 'variable_declarator') bind(n.childForFieldName('name'), () => exprOf(n.childForFieldName('value'), scope), n.endIndex - body.startIndex, n);
     else if (n.type === 'for_in_statement') bind(n.childForFieldName('left'), () => null, 0);
     else {
       if (n.type === 'function_declaration' || n.type === 'generator_function_declaration') scope.set(n.childForFieldName('name').text, () => null);
@@ -345,6 +348,20 @@ export function keptKey(e) {
   if (kept?.list) return { list: kept.list.map(rest) };
   return kept?.tmpl ? { tmpl: kept.tmpl.map(rest) } : kept;
 }
+
+/**
+ * What is worth keeping of an action named or made where it is used. The objects it is made with are what
+ * it carries, and say nothing of its type.
+ * @param {Expr|null} e
+ * @returns {Expr|null}
+ */
+export function keptAction(e) {
+  if (!e?.args) return keptKey(e);
+  const args = e.args.map((a) => (a?.obj ? null : a));
+  while (args.length && !args.at(-1)) args.pop();
+  return keptKey({ call: e.call, ...(args.length && { args }) });
+}
+
 const isCall = (e) => 'call' in e || Boolean(e.of && isCall(e.of));
 
 /** A value small enough to keep: of a large object, what may be keys. */
@@ -366,9 +383,9 @@ export function valuesOf(root, { every = false } = {}) {
   const values = [];
   const text = root.text;
   const read = (n) => exprOf(n, every ? new Map() : forKeys());
-  const keep = (name, e, after) => {
+  const keep = (name, e, after, constant) => {
     const kept = every ? e : sized(keyed(e));
-    if (kept && !(after !== undefined && changes(name, text, after, holdsMore(kept)))) values.push([name, kept]);
+    if (kept && !(after !== undefined && changes(name, text, after, holdsMore(kept), constant))) values.push([name, kept]);
   };
   const renders = (name, n) => !every && n && FUNCTIONS.has(n.type) && RENDERS.test(name);
 
@@ -391,13 +408,14 @@ export function valuesOf(root, { every = false } = {}) {
       const name = d?.childForFieldName('name')?.text;
       keep('default', name ? { ref: name } : read(n.childForFieldName('value')));
     } else if (n.type === 'lexical_declaration' || n.type === 'variable_declaration') {
+      const constant = has(n, 'const');
       for (const d of kids(n, 'variable_declarator')) {
         const name = d.childForFieldName('name');
         const value = d.childForFieldName('value');
         if (!value || renders(name.text, value)) continue;
         const from = read(value);
-        if (!PATTERNS.has(name.type)) keep(name.text, from, d.endIndex);
-        else if (from) for (const [own, part] of bound(name, () => from)) keep(own, part(), d.endIndex);
+        if (!PATTERNS.has(name.type)) keep(name.text, from, d.endIndex, constant);
+        else if (from) for (const [own, part] of bound(name, () => from)) keep(own, part(), d.endIndex, constant);
       }
     } else {
       const name = n.childForFieldName('name')?.text;

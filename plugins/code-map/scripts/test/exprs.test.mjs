@@ -81,6 +81,9 @@ test('what changes after it is made is not known', needsInstall, async () => {
   assert.deepEqual(await valuesOf("const keys = { a: 'a' }; keys.a = 'b';"), {});
   assert.deepEqual(await valuesOf("export const f = (id) => { let key = 'a'; key += id; return ['todo', key]; };"), { f: { fn: [{ list: [text('todo'), null] }] } });
   assert.deepEqual(await valuesOf("let base = '/a'; if (base >= 1 || base == 2) go(base);"), { base: text('/a') });
+  assert.deepEqual(await valuesOf("const base = '/a'; const f = ({ base = 'none' }) => { go(base); };"), { base: text('/a') }, 'a constant is never set again: another of its name is');
+  assert.deepEqual(await valuesOf("const keys = { all: ['a'] }; keys.all = ['b'];"), {}, 'what a constant holds may change');
+  assert.deepEqual(await valuesOf("const f = () => { const key = 'a'; g((key = 1) => key); return ['todo', key]; };"), { f: { fn: [{ list: [text('todo'), text('a')] }] } });
 });
 
 test('members of an enum and static fields stand under their type', needsInstall, async () => {

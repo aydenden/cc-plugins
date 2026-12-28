@@ -7,7 +7,7 @@
  * turn the sites they match into points. Framework knowledge lives in the rows only.
  */
 
-import { exprOf, keptKey, leads, scopeAt } from './exprs.mjs';
+import { exprOf, keptAction, keptKey, leads, scopeAt } from './exprs.mjs';
 import { ROWS } from './point-packs.mjs';
 import { routeTokens } from './route-tokens.mjs';
 
@@ -684,7 +684,6 @@ function nameOf(s, how) {
     const t = /<([\w.]+)>/.exec(s.recv)?.[1];
     return t && lastName(t);
   }
-  if (how === '$argname') return nameIn(s.args[0]) ?? (s.args[0]?.call || undefined);
   const arg = /^\$arg(\d)$/.exec(how);
   if (arg) return nameIn(s.args[Number(arg[1])]);
   if (how.startsWith('$opt:')) return nameIn(argOf(s, how.slice(5)));
@@ -706,7 +705,7 @@ function writtenArg(s, key) {
 }
 
 // a name that is what the point is about: the row does not apply without it
-const needed = (how) => (Array.isArray(how) ? how.every(needed) : /^\$(arg\d|argname|opt:|outer:)/.test(how ?? ''));
+const needed = (how) => (Array.isArray(how) ? how.every(needed) : /^\$(arg\d|opt:|outer:)/.test(how ?? ''));
 
 function methodOf(s, how) {
   if (!how) return undefined;
@@ -889,6 +888,11 @@ function pointOf(row, s, path) {
     const name = nameIn(first(argOf(from, t.key)));
     if (!name) return null;
     parts = [lit(lastName(name))];
+  } else if (t.key !== undefined && t.named) {
+    const a = argOf(from, t.key);
+    if (!nameIn(a) && !a?.call) return null;
+    key = keptAction(exprOf(a.node, scopeAt(a.node)));
+    if (!key) parts = [{ ref: 'expr', name: nameIn(a) ?? a.call }];
   } else if (t.key !== undefined && t.segments) {
     const a = argOf(from, t.key);
     if (!a && !t.optional) return null;

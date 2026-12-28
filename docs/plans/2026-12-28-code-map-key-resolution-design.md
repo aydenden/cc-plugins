@@ -106,7 +106,7 @@
 | `queryOptions(o)`, `infiniteQueryOptions(o)` | `o` 그대로 |
 | `createQueryKeys(def, schema)` | 항목마다 `{ queryKey: [def, 항목, …값] }` |
 
-- 이름을 바꾸는 규칙은 `camel` 처럼 이름 붙은 변환으로 둔다. NgRx 규칙은 공백으로 나눈 단어의 첫 글자만 바꾼다(`API Loaded` → `aPILoaded`).
+- `createActionGroup` 의 속성 이름은 이벤트 이름에서 공백을 뺀 것과 대소문자를 가리지 않고 견준다. NgRx 는 단어의 첫 글자만 바꾸는데(`API Loaded` → `aPILoaded`), 15 판 전에는 규칙이 달랐다(`apiLoaded`).
 - 행으로 적기 어려운 `createQueryKeys` 는 함수 하나로 둔다. CodeQL 과 knip 도 위치는 데이터로, 만드는 규칙은 코드로 둔다.
 - **호출한 이름이 저장소의 함수면 행보다 그 함수의 본문이 먼저다.** `buildCreateSlice` 로 만든 이름은 `createSlice` 로 본다.
 

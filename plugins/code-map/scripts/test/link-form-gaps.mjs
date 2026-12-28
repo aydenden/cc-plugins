@@ -10,7 +10,6 @@
  */
 
 export const TICKETS = {
-  K6: 'K6 value-packs.mjs, 액션·thunk·slice·그룹',
   K7: 'K7 NgRx 클래스 액션, isAnyOf, 액션이 아닌 dispatch 빼기',
   K8: 'K8 queryOptions 와 createQueryKeys',
   K9: 'K9 SWR mutate 와 NgRx Signals 이벤트',
@@ -35,12 +34,6 @@ export const FORM_GAPS = {
     why: 'the keys createQueryKeys makes are unknown',
     ticket: TICKETS.K8,
   },
-  'rtk-slice-actions': {
-    missing: ['write.ts:2 -> read.ts:4 state action/todos/added fact'],
-    extra: ['read.ts:4 state base-unknown', 'write.ts:2 state base-unknown'],
-    why: 'the actions createSlice makes are unknown',
-    ticket: TICKETS.K6,
-  },
   'rtk-any-of': {
     missing: ['write.ts:2 -> read.ts:3 state action/todos/loaded fact', 'write.ts:3 -> read.ts:3 state action/todos/failed fact'],
     vanished: ['read.ts:3 state', 'write.ts:2 state', 'write.ts:3 state'],
@@ -48,7 +41,7 @@ export const FORM_GAPS = {
     ticket: TICKETS.K7,
   },
   'redux-function-thunk': {
-    extra: ['write.ts:2 state base-unknown'],
+    extra: ['write.ts:2 state dynamic-key'],
     why: 'every dispatch is taken for an action, a function thunk included',
     ticket: TICKETS.K7,
   },
@@ -69,40 +62,14 @@ export const FORM_GAPS = {
     why: 'any `x.get(key)` whose key has a slash or whose receiver is imported passes for an HTTP call',
     ticket: TICKETS.F1,
   },
-  'ngrx-group': {
-    missing: ['write.ts:3 -> read.ts:3 state action/[Todo] Load Todos fact'],
-    extra: ['read.ts:3 state base-unknown', 'write.ts:3 state base-unknown'],
-    why: 'the actions createActionGroup makes are unknown',
-    ticket: TICKETS.K6,
-  },
-  'ngrx-destructured': {
-    missing: ['write.ts:3 -> read.ts:3 state action/[Todo] Load Done fact'],
-    extra: ['read.ts:3 state base-unknown', 'write.ts:3 state base-unknown'],
-    why: "a call of the repository's own factory, and names destructured from it, are not followed",
-    ticket: TICKETS.K6,
-  },
-  'ngrx-wrapped': {
-    missing: ['write.ts:3 -> read.ts:3 state action/[Todo] Load inferred'],
-    extra: ['write.ts:3 state base-unknown'],
-    vanished: ['read.ts:3 state'],
-    why: 'a function returning an action is not followed to the creator it calls',
-    ticket: TICKETS.K6,
-  },
   'ngrx-class': {
     missing: ['write.ts:3 -> read.ts:3 state action/[Todo] Load fact'],
-    extra: ['read.ts:3 state base-unknown'],
-    vanished: ['write.ts:3 state'],
-    why: 'a class action has no creator call: its type constant is not followed, and `new` in a dispatch is not read',
+    vanished: ['read.ts:3 state', 'write.ts:3 state'],
+    why: '`new` in a dispatch is not read',
     ticket: TICKETS.K7,
   },
-  'ngrx-signals-events': {
-    missing: ['write.ts:3 -> read.ts:3 state action/[Todo Page] opened fact'],
-    extra: ['read.ts:3 state base-unknown', 'write.ts:3 state base-unknown'],
-    why: 'the events eventGroup makes are unknown',
-    ticket: TICKETS.K9,
-  },
   'dispatch-not-action': {
-    extra: ['write.ts:3 state base-unknown'],
+    extra: ['write.ts:3 state dynamic-key'],
     why: 'every dispatch is taken for an action, whatever the receiver',
     ticket: TICKETS.K7,
   },

@@ -30,6 +30,8 @@
  *   - `selector` the key is the path the function passed returns, past its parameter and without a
  *     method called at the end (`(s) => s.todos.items` → `todos/items`); anything but a function
  *     drops the row
+ *   - `named` the key is what the name passed stands for (`A.load.fulfilled`), or the call passed makes
+ *     (`dispatch(A.load())`), wherever it is declared; anything else drops the row
  *   - `ref` the key is the name of a document passed by name, its last name only (`ops.GetTodos` →
  *     `GetTodos`); anything but a name drops the row
  *   - `each` a point for every element of an array key (or of the one a function returns); an object
@@ -54,11 +56,9 @@
  *   - `in` the name of a function option whose return value holds the key and method
  *   - `id`, `base`, `onto` `$as` the bound name, `$recv` the receiver, `$cls` the class, `$argN` a name
  *     passed, `$opt:<name>` a name passed as an option, `$outer:<regex>` the nearest call around this
- *     one with a matching callee — its receiver, or else its bound name; `$argname` the whole name
- *     passed first (`A.load.fulfilled`), or what the call passed first calls (`dispatch(A.load())`): the
- *     graph finds which part of it is the prefix, and the rest is the key's; a list takes the
- *     first found. A row needing `$argN`, `$argname`, `$opt:` or `$outer:` does not apply where that
- *     name is missing. A write with an `id` is also the prefix of the points based on it
+ *     one with a matching callee — its receiver, or else its bound name; a list takes the
+ *     first found. A row needing `$argN`, `$opt:` or `$outer:` does not apply where that
+ *     name is missing
  *   - `schema` the argument, named argument or list of either naming the schema a table is in
  *   - `entity` a table mapping's class: `$cls`, `$typeArg0` a member type's first type argument
  *     (`DbSet<User>`), `$recvType` the type argument on the receiver (`Entity<Order>()`)
@@ -215,15 +215,14 @@ export const ROWS = [
   { rule: 'rtkq-provides', langs: JS, kind: 'state', scope: 'tag', role: 'read', match: { site: 'key', callee: '^providesTags$' }, take: { key: 0, each: ['type', 'id'] } },
   { rule: 'rtkq-invalidates', langs: JS, kind: 'state', scope: 'tag', role: 'write', match: { site: 'key', callee: '^invalidatesTags$' }, take: { key: 0, each: ['type', 'id'], prefix: 'partial' } },
 
-  // --- FE state: Redux and NgRx action types, handled and sent by the creator's name ---
-  { rule: 'redux-thunk', ...ACTION, role: 'write', match: { site: 'call', callee: '^createAsyncThunk$' }, take: { key: 0, literal: true, id: '$as', prefix: true } },
-  { rule: 'action-creator', ...ACTION, role: 'prefix', match: { site: 'call', callee: '^createAction$' }, take: { key: 0, literal: true, id: '$as' } },
+  // --- FE state: Redux and NgRx action types, handled and sent by the creator, whose type value-packs.mjs tells ---
+  { rule: 'redux-thunk', ...ACTION, role: 'write', match: { site: 'call', callee: '^createAsyncThunk$' }, take: { key: 0, literal: true, prefix: true } },
   { rule: 'action-case-type', ...ACTION, role: 'read', apart: 'front', match: { site: 'call', callee: ACTION_CASE }, take: { key: 0, literal: true } },
-  { rule: 'action-case', ...ACTION, role: 'read', apart: 'front', match: { site: 'call', callee: ACTION_CASE }, take: { base: '$argname' } },
+  { rule: 'action-case', ...ACTION, role: 'read', apart: 'front', match: { site: 'call', callee: ACTION_CASE }, take: { key: 0, named: true } },
   { rule: 'action-filter-type', ...ACTION, role: 'read', apart: 'all', match: { site: 'call', callee: '^ofType$' }, take: { key: 0, literal: true } },
-  { rule: 'action-filter', ...ACTION, role: 'read', apart: 'all', match: { site: 'call', callee: '^ofType$' }, take: { base: '$argname' } },
+  { rule: 'action-filter', ...ACTION, role: 'read', apart: 'all', match: { site: 'call', callee: '^ofType$' }, take: { key: 0, named: true } },
   { rule: 'dispatch-type', ...ACTION, role: 'write', match: { site: 'call', callee: DISPATCH }, take: { key: 'type', literal: true } },
-  { rule: 'dispatch', ...ACTION, role: 'write', match: { site: 'call', callee: DISPATCH }, take: { base: '$argname', prefix: true } },
+  { rule: 'dispatch', ...ACTION, role: 'write', match: { site: 'call', callee: DISPATCH }, take: { key: 0, named: true, prefix: true } },
 
   // --- FE state: store paths, owned by a slice or feature name and read by selectors ---
   { rule: 'store-slice', ...STORE, role: 'write', match: { site: 'call', callee: '^(createSlice|createFeature)$' }, take: { key: 'name', literal: true, prefix: true } },

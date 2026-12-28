@@ -1136,14 +1136,14 @@ function integrationOf(facts, filesOf, env, typeOf, declared, { packaged, togeth
 }
 
 /** A point for every key its expression may be, after what its parts already say. */
-function spelled({ key, maybe, ...p }, { keys, several }) {
+function spelled({ key, maybe, ...p }, { keys, several, wrapped }) {
   // `x.get(KEY)` may be any map, and one prefix cannot be two
   if (maybe && !keys?.some(([url]) => [url].flat().some((c) => typeof c === 'string' && c.includes('/')))) return [];
   if (keys?.length > 1 && p.id) return spelled({ ...p, key }, {});
   if (!keys) return [{ ...p, parts: [...p.parts, { ref: 'expr', name: '?' }] }];
   const partOf = (c) => (typeof c === 'string' ? { lit: c } : c ?? { param: '?' });
   return keys.map((cells) => ({
-    ...p, ...(several && { conf: 'inferred' }),
+    ...p, ...((several || wrapped) && { conf: 'inferred' }),
     parts: [...p.parts, ...cells.flatMap((c, i) => [...(i || p.parts.length ? [{ lit: '/' }] : []), ...(Array.isArray(c) ? c : [c]).map(partOf)])],
   }));
 }
@@ -1152,7 +1152,6 @@ function spelled({ key, maybe, ...p }, { keys, several }) {
  * Every point with its file, its names made repository-wide: a prefix a file defines is
  * `file#name`; a name it uses is its own file's prefix, else the one its declaration is, else — where
  * nothing says what declares it — the one its import reaches, or the only prefix of that name anywhere.
- * What a state key's base has after the prefix, `fulfilled` of `Users.load.fulfilled`, goes to the key.
  * @param {ReturnType<typeof controllerRoutes>} routed the actions of a controller, whose prefix goes by classes
  * @param {ReturnType<typeof declarationFinder>} declared
  */
@@ -1167,17 +1166,7 @@ function globalNames(facts, filesOf, routed, declared) {
   }
   const at = (file, name) => `${file}#${name}`;
   const { keyOf, urlOf } = keyReader(new Map(facts.filter((f) => f.values).map((f) => [f.path, f.values])), declared);
-  /** The longest start of a name that is a prefix of the file `fileOf` gives for it, and what comes after. */
-  const longest = (name, fileOf) => {
-    const parts = name.split('.');
-    for (let n = parts.length; n; n--) {
-      const id = parts.slice(0, n).join('.');
-      const file = owners.has(id) ? fileOf(owners.get(id)) : undefined;
-      if (file !== undefined) return { id: at(file, id), rest: parts.slice(n) };
-    }
-    return null;
-  };
-  const inFile = (file, name) => longest(name, (files) => (files.has(file) ? file : undefined));
+  const inFile = (file, name) => (owners.get(name)?.has(file) ? at(file, name) : null);
   const usedBy = (f) => (name) => {
     const own = inFile(f.path, name);
     if (own) return own;
@@ -1190,21 +1179,17 @@ function globalNames(facts, filesOf, routed, declared) {
     const orig = js ? f.renames?.[head] ?? head : head;
     const meant = [...(orig === '*' ? [] : [orig === 'default' ? head : orig]), ...rest].join('.');
     for (const to of filesOf(f, spec)) { const found = inFile(to, meant); if (found) return found; }
-    return longest(meant, (files) => (files.size === 1 ? [...files][0] : undefined));
+    const all = owners.get(meant);
+    return all?.size === 1 ? at([...all][0], meant) : null;
   };
   return facts.flatMap((f) => {
     const use = usedBy(f);
-    const nameOf = (name) => { const found = use(name); return found && !found.rest.length ? found.id : name; };
+    const nameOf = (name) => use(name) ?? name;
     return (f.points ?? []).flatMap((p) => (p.key ? spelled(p, (p.kind === 'state' ? keyOf : urlOf)(f.path, p.key)) : [p])).flatMap((p) => {
       const whole = routed(f.path, p);
       if (whole) return whole;
       const q = { ...p, file: f.path, ...(p.id && { id: at(f.path, p.id) }), ...(p.onto && { onto: nameOf(p.onto) }) };
       if (!p.base) return [q];
-      if (p.kind === 'state') {
-        const found = use(p.base);
-        const rest = found?.rest.length ? [{ lit: found.rest.join('/') }, ...(p.parts.length ? [{ lit: '/' }] : [])] : [];
-        return [found ? { ...q, base: found.id, parts: [...rest, ...p.parts] } : { ...q, base: p.base }];
-      }
       const base = nameOf(p.base);
       // a URL is whole without a client handed in from outside; any other key needs its base
       if (base === p.base && p.kind === 'http' && f.binds?.[p.base] === undefined) {

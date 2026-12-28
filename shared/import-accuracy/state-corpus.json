@@ -7,6 +7,6 @@
     "social-app": {"url": "https://github.com/bluesky-social/social-app.git", "commit": "946700f30a6fcb239e477a9f5eaf3aeffff344b5",
       "expect": {"pairs": 278, "recall": 96.04, "silent": 11, "links": 488, "wrong": 0, "unjudged": 147}},
     "actual": {"url": "https://github.com/actualbudget/actual.git", "commit": "b0ce4120ab3ffdd8c50d4d4de9d15eea4e2ddbe9",
-      "expect": {"pairs": 117, "recall": 17.95, "silent": 82, "links": 47, "wrong": 0, "unjudged": 14}}
+      "expect": {"pairs": 117, "recall": 17.95, "silent": 82, "links": 104, "wrong": 0, "unjudged": 71}}
   }
 }

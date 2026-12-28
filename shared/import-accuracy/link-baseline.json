@@ -15,7 +15,7 @@
       "event fact": 104,
       "http fact": 1,
       "http inferred": 4,
-      "state fact": 81,
+      "state fact": 138,
       "state inferred": 11
     },
     "unresolved": {
@@ -23,8 +23,7 @@
       "http dynamic-key": 27,
       "http env-missing": 1,
       "http no-literal": 9,
-      "state base-unknown": 606,
-      "state dynamic-key": 38
+      "state dynamic-key": 70
     },
     "factsBytes": 2757322
   },
@@ -40,8 +39,7 @@
       "http base-unknown": 63,
       "http dynamic-key": 36,
       "http no-literal": 4,
-      "state base-unknown": 55,
-      "state dynamic-key": 28
+      "state dynamic-key": 83
     },
     "factsBytes": 3577237
   },
@@ -55,7 +53,7 @@
       "http dynamic-key": 56,
       "http env-missing": 9,
       "http no-literal": 4,
-      "state base-unknown": 2
+      "state dynamic-key": 2
     },
     "factsBytes": 1844218
   },
@@ -66,17 +64,17 @@
     "unresolved": {
       "http dynamic-key": 6,
       "http no-literal": 7,
-      "state base-unknown": 2
+      "state dynamic-key": 2
     },
     "factsBytes": 1814565
   },
   "ngrx-platform": {
     "links": {
-      "state fact": 24
+      "state fact": 43
     },
     "unresolved": {
       "http base-unknown": 1,
-      "state base-unknown": 184
+      "state dynamic-key": 125
     },
     "factsBytes": 1300804
   },
@@ -98,8 +96,7 @@
     "unresolved": {
       "http dynamic-key": 12,
       "http no-literal": 9,
-      "state base-unknown": 2,
-      "state dynamic-key": 16
+      "state dynamic-key": 18
     },
     "factsBytes": 4044626
   },
@@ -113,7 +110,7 @@
       "http base-unknown": 32,
       "http no-literal": 6,
       "rpc dynamic-key": 2,
-      "state base-unknown": 20
+      "state dynamic-key": 20
     },
     "factsBytes": 1910621
   },

@@ -59,7 +59,7 @@ test('a package is outside; a file that does not say, or a circle of files, give
     'a.ts': "export * from './b';", 'b.ts': "export * from './a';",
     'use.ts': "import { of as just } from 'rxjs';\nimport { gone } from './missing';\nimport { round } from './a';",
   });
-  assert.deepEqual(declared('use.ts', 'just'), { outside: true });
+  assert.deepEqual(declared('use.ts', 'just'), { outside: true, name: 'of' });
   for (const name of ['gone', 'round', 'nowhere']) assert.equal(declared('use.ts', name), null, name);
   assert.equal(declared('no-such.ts', 'x'), null);
 });

@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
+import { keyReader } from '../../plugins/code-map/scripts/lib/values.mjs';
 import { FORMS } from '../../plugins/code-map/scripts/test/link-forms.mjs';
 import { loadLibrary } from '../import-accuracy/libraries.mjs';
 
@@ -11,6 +12,12 @@ function expects(row, key) {
   const keys = FORMS[row].links.map((l) => /^\S+ -> \S+ \S+ (.*) \w+$/.exec(l)[1]);
   assert.ok(keys.includes(key), `${row} expects ${keys.join(', ')}, and the library made ${key}`);
 }
+/** The types code-map reads for these members of a call of the library, by name. */
+function readTypes(call, members, under = '') {
+  const { keyOf } = keyReader(new Map([['a.ts', { made: call }]]), (file, name) => (name.split('.')[0] === 'made' ? { file, name } : { outside: true, name }));
+  return Object.fromEntries(members.map((m) => [m, keyOf('a.ts', [under, m].filter(Boolean).reduce((of, at) => ({ of, at }), { ref: 'made' })).keys?.[0][0]]));
+}
+const text = (t) => ({ text: t });
 const typesOf = (creators) => Object.fromEntries(Object.entries(creators).map(([name, c]) => [name, c.type]));
 
 describe('Redux Toolkit', () => {
@@ -19,6 +26,7 @@ describe('Redux Toolkit', () => {
     const { actions } = createSlice({ name: 'todos', initialState: 0, reducers: { added: (s) => s, 'two words': (s) => s, prepared: { reducer: (s) => s, prepare: (payload) => ({ payload }) } } });
     assert.deepEqual(typesOf(actions), { added: 'todos/added', 'two words': 'todos/two words', prepared: 'todos/prepared' });
     assert.equal(actions.added().type, 'todos/added');
+    assert.deepEqual(readTypes({ call: 'createSlice', args: [{ obj: { name: text('todos') } }] }, Object.keys(actions), 'actions'), typesOf(actions));
     expects('rtk-slice-actions', `action/${actions.added.type}`);
   });
 
@@ -39,6 +47,8 @@ describe('Redux Toolkit', () => {
     await store.dispatch(thunk(true));
     assert.deepEqual(sent, ['todos/fetch/pending', 'todos/fetch/fulfilled', 'todos/fetch/pending', 'todos/fetch/rejected']);
     assert.deepEqual([thunk.pending.type, thunk.fulfilled.type, thunk.rejected.type, thunk.typePrefix], ['todos/fetch/pending', 'todos/fetch/fulfilled', 'todos/fetch/rejected', 'todos/fetch']);
+    const states = ['pending', 'fulfilled', 'rejected'];
+    assert.deepEqual(readTypes({ call: 'createAsyncThunk', args: [text('todos/fetch')] }, [...states, 'typePrefix']), { ...typesOf(Object.fromEntries(states.map((s) => [s, thunk[s]]))), typePrefix: thunk.typePrefix });
     expects('rtk-thunk', `action/${thunk.fulfilled.type}`);
     expects('rtk-thunk-namespace', `action/${thunk.fulfilled.type}`);
   });
@@ -118,6 +128,7 @@ describe('NgRx', () => {
     assert.deepEqual(typesOf(group), {
       loadTodos: '[Todo] Load Todos', aPILoaded: '[Todo] API Loaded', loadDone: '[Todo] load done', alreadyCamel: '[Todo] alreadyCamel', 'item-AddedNow': '[Todo] Item-Added now',
     });
+    assert.deepEqual(readTypes({ call: 'createActionGroup', args: [{ obj: { source: text('Todo'), events: { obj: Object.fromEntries(names.map((n) => [n, null])) } } }] }, Object.keys(group)), typesOf(group));
     expects('ngrx-group', `action/${group.loadTodos().type}`);
   });
 
@@ -134,6 +145,7 @@ describe('NgRx', () => {
     const [{ eventGroup }, { type }] = [await loadLibrary('@ngrx/signals/events'), await loadLibrary('@ngrx/signals')];
     const events = eventGroup({ source: 'Todo Page', events: { opened: type(), 'Row Clicked': type() } });
     assert.deepEqual(typesOf(events), { opened: '[Todo Page] opened', 'Row Clicked': '[Todo Page] Row Clicked' });
+    assert.deepEqual(readTypes({ call: 'eventGroup', args: [{ obj: { source: text('Todo Page') } }] }, Object.keys(events)), typesOf(events));
     expects('ngrx-signals-events', `action/${events.opened().type}`);
   });
 });

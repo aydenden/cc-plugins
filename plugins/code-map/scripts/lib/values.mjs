@@ -1,8 +1,10 @@
 /**
  * What an expression comes to as a key, followed through the constants and functions of the repository.
  * Pure, and knows no language: expressions are data (exprs.mjs), and the caller says where a name is
- * declared (names.mjs).
+ * declared (names.mjs). What a library's function makes is a row of value-packs.mjs.
  */
+
+import { VALUE_ROWS } from './value-packs.mjs';
 
 /**
  * @typedef {import('./exprs.mjs').Expr} Expr
@@ -12,6 +14,8 @@
 const DEPTH = 24; // a chain of names and calls longer than this is a circle
 const STEPS = 500; // for one key: functions calling each other may branch without end
 const MOST_KEYS = 4; // more than this say nothing about which one is meant
+
+const ROW_OF = new Map(VALUE_ROWS.map((r) => [r.call, r]));
 
 const UNKNOWN = { why: 'dynamic-key' };
 class TooFar extends Error {}
@@ -24,6 +28,9 @@ const starts = (cell) => (typeof cell === 'string' ? cell !== '' : typeof cell?.
 /** A cell that may be something not known is not known: a fallback beside it is no key of its own. */
 const sure = (vs) => (vs.length > 1 && vs.some((v) => !v || v.obj || v.fn || v.text === '') ? [null] : vs);
 
+/** A name without what a library changes to make a member of it. */
+const folded = (name) => name.replace(/ /g, '').toLowerCase();
+
 function combined(lists) {
   let out = [[]];
   for (const alternatives of lists) {
@@ -35,18 +42,18 @@ function combined(lists) {
 
 /**
  * @param {Map<string, Record<string, Expr>>} valuesOf file → what its names stand for
- * @param {(file: string, ref: string) => {file: string, name: string}|{outside: true}|null} declared
+ * @param {(file: string, ref: string) => {file: string, name: string}|{outside: true, name: string}|null} declared
  * @returns {{keyOf: Reader, urlOf: Reader}} keyOf: every key an expression of a file may be, cell by cell; urlOf: the
  *   same for a URL, one cell that may start at a base of the environment. `several` when it is one of
- *   them, or of these and others that could not be read
- * @typedef {(file: string, expr: Expr|null) => {keys: Array<Array<Piece|Piece[]>>, several?: true}|{why: string}} Reader
+ *   them, or of these and others that could not be read; `wrapped` for an action a function around it sends
+ * @typedef {(file: string, expr: Expr|null) => {keys: Array<Array<Piece|Piece[]>>, several?: true, wrapped?: true}|{why: string}} Reader
  */
 export function keyReader(valuesOf, declared) {
   let steps = 0;
 
   /**
    * Every value an expression may have: `{text}`, `{parts}`, `{cells}`, `{obj}` or `{fn}` with where it
-   * was written, null for one not known.
+   * was written, `{action}` its type, `{row}` what else a library makes; null for one not known.
    * @param {Array<() => Array<object|null>>|null} args what the function around was called with
    */
   function read(file, e, args, depth) {
@@ -72,8 +79,57 @@ export function keyReader(valuesOf, declared) {
     if (!e.call) return [null];
     if (e.call === 'Object.freeze') return go(e.args?.[0]);
     const given = (e.args ?? []).map((a) => { let v; return () => (v ??= a?.spread ? [null] : go(a)); });
-    return named(file, e.call, depth).flatMap((v) => (v?.fn ? v.fn.fn.flatMap((x) => read(v.file, x, given, depth + 1)) : [null]));
+    const own = named(file, e.call, depth).flatMap((v) => {
+      if (v?.fn) return v.fn.fn.flatMap((x) => read(v.file, x, given, depth + 1));
+      if (v?.action) return [args ? { ...v, wrapped: true } : v];
+      return v?.row?.gives ? made(ROW_OF.get(v.row.gives), given, depth) : [null];
+    });
+    if (own.some(Boolean)) return own;
+    const row = ROW_OF.get(declared(file, e.call)?.name ?? e.call);
+    return row ? made(row, given, depth) : own;
   }
+
+  // --- What a library makes ---
+
+  /** What a call of a row's function makes, given these arguments. */
+  function made(row, given, depth) {
+    return row.gives || row.type.includes('$member') ? [{ row, given }] : typed(row, given, null, depth);
+  }
+
+  /** The action a row makes, its type put together from the arguments. */
+  function typed(row, given, name, depth) {
+    const option = (at) => (given[0]?.() ?? [null]).flatMap((v) => member(v, at, depth + 1));
+    const parts = row.type.split(/(\$\w+)/).filter(Boolean).map((p) => {
+      if (p === '$member') return [name];
+      if (p === '$0') return (given[0]?.() ?? [null]).map(cellOf);
+      return p[0] === '$' ? option(p.slice(1)).map(cellOf) : [p];
+    });
+    return combined(parts).map((ps) => together(ps.flat())).map((type) => type && { action: type, members: row.members });
+  }
+
+  /** The names of the events a member of a group stands for. */
+  function eventsNamed(v, at, depth) {
+    return (v.given[0]?.() ?? [null]).flatMap((o) => member(o, v.row.each, depth + 1)).flatMap(function names(o) {
+      if (!o?.obj) return [];
+      const own = Object.keys(o.obj.obj).filter((name) => folded(name) === folded(at));
+      return own.length ? own : (o.obj.with ?? []).flatMap((s) => read(o.file, s, o.args, depth + 1)).flatMap(names);
+    });
+  }
+
+  function memberMade(v, at, depth) {
+    const { row, given, inside } = v;
+    if (row.gives) return [null];
+    if (row.under && !inside) return at === row.under ? [{ ...v, inside: true }] : [null];
+    const names = row.each ? eventsNamed(v, String(at), depth) : [String(at)];
+    return names.length ? names.flatMap((name) => typed(row, given, name, depth)) : [null];
+  }
+
+  function memberOfAction({ action, members }, at) {
+    if (at === 'type' || at === 'typePrefix') return [action];
+    return [members?.includes(at) ? { action: together([cellOf(action), `/${at}`].flat()) } : null];
+  }
+
+  // --- Parts ---
 
   function together(parts) {
     if (parts.every((p) => typeof p === 'string')) return { text: parts.join('') };
@@ -82,6 +138,8 @@ export function keyReader(valuesOf, declared) {
 
   function member(v, at, depth) {
     if (v?.cells) return [v.cells[at] ?? null];
+    if (v?.action) return memberOfAction(v, at);
+    if (v?.row) return memberMade(v, at, depth);
     if (!v?.obj) return [null];
     const { obj, with: spread = [] } = v.obj;
     if (Object.hasOwn(obj, at)) return read(v.file, obj[at], v.args, depth + 1);
@@ -114,7 +172,7 @@ export function keyReader(valuesOf, declared) {
     const keys = found.map(spell);
     const known = new Map(keys.filter(Boolean).map((k) => [JSON.stringify(k), k]));
     if (!known.size || known.size > MOST_KEYS) return UNKNOWN;
-    return { keys: [...known.values()], ...((known.size > 1 || !keys.every(Boolean)) && { several: true }) };
+    return { keys: [...known.values()], ...((known.size > 1 || !keys.every(Boolean)) && { several: true }), ...(found.some((v) => v?.wrapped) && { wrapped: true }) };
   };
   const urls = reader((v) => {
     const url = cellOf(v);
@@ -122,7 +180,7 @@ export function keyReader(valuesOf, declared) {
   });
   return {
     keyOf: reader((v) => {
-      const key = v?.cells?.map(cellOf) ?? (v && 'text' in v ? [v.text] : []);
+      const key = v?.cells?.map(cellOf) ?? (v?.action ? [cellOf(v.action)] : v && 'text' in v ? [v.text] : []);
       return starts(key[0]) ? key : null;
     }),
     urlOf(file, expr) {

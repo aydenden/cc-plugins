@@ -8,14 +8,14 @@
  * modules that pass it on. Members written after it are kept: `Tokens.Repo` is `Repo` of `Tokens`.
  * @param {import('./facts.mjs').Fact[]} facts
  * @param {(fact: import('./facts.mjs').Fact, spec: string) => string[]} filesOf the files a specifier written in a file reaches
- * @returns {(file: string, ref: string) => {file: string, name: string}|{outside: true}|null} outside for
- *   a name of a package; null when the file does not say
+ * @returns {(file: string, ref: string) => {file: string, name: string}|{outside: true, name: string}|null} outside for
+ *   a name of a package, `name` the package's own; null when the file does not say
  */
 export function declarationFinder(facts, filesOf) {
   const byPath = new Map(facts.filter((f) => f.lang === 'js').map((f) => [f.path, f]));
   const names = new Map();
   const declares = (f, name) => {
-    if (!names.has(f)) names.set(f, new Set(f.defs.map((d) => d.name)));
+    if (!names.has(f)) names.set(f, new Set([...f.defs.map((d) => d.name), ...Object.keys(f.values ?? {})])); // a name taken out of another value is only among the values
     return names.get(f).has(name);
   };
   /** `names` is the exported name and the members after it; none when a whole module is meant, which no file declares. */
@@ -42,8 +42,8 @@ export function declarationFinder(facts, filesOf) {
     const spec = f && Object.hasOwn(f.binds, head) ? f.binds[head] : undefined;
     if (spec === undefined) return f && declares(f, head) ? { file, name: ref } : null;
     const files = filesOf(f, spec);
-    if (!files.length) return spec.startsWith('.') ? null : { outside: true };
     const orig = f.renames?.[head] ?? head;
+    if (!files.length) return spec.startsWith('.') ? null : { outside: true, name: (orig === '*' ? rest : [orig, ...rest]).join('.') };
     for (const to of files) {
       const at = exported(to, orig === '*' ? rest : [orig, ...rest], seen);
       if (at) return at;
