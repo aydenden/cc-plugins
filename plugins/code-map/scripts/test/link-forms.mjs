@@ -380,6 +380,18 @@ export const FORMS = {
     files: { 'call.ts': ["export const a = (id) => fetch(`/api/todos?user=${id}&page=1`); // @http", "export const b = () => fetch('/api/todos?all=1#top'); // @http", "export const c = (id) => fetch(id ? '/api/todos?user=' + id : '/api/todos'); // @http"], 'server.js': server('/api/todos') },
     links: ['call.ts:3 -> server.js:3 http GET /api/todos fact', 'call.ts:1 -> server.js:3 http GET /api/todos fact', 'call.ts:2 -> server.js:3 http GET /api/todos fact'],
   },
+  'fetch-vue-script': {
+    lib: 'fetch', form: 'calls in the two scripts of a Vue component, below its template',
+    files: {
+      'Todos.vue': [
+        '<template>', '  <ul><li>é 한</li></ul>', '</template>', '', '<script lang="ts">', "export const all = () => fetch('/api/todos'); // @http", '</script>', '', '<script setup lang="ts">', 'const one = (id) =>', '  fetch(`/api/todos/${id}`); // @http', "import { apiFetch } from './def';", "const again = () => apiFetch('/api/todos'); // @http", '</script>',
+      ],
+      'def.ts': ['export const apiFetch = (path) => fetch(path); // @http'],
+      'all.js': server('/api/todos'), 'one.js': server('/api/todos/:id'),
+    },
+    links: ['Todos.vue:6 -> all.js:3 http GET /api/todos fact', 'Todos.vue:11 -> one.js:3 http GET /api/todos/:param fact', 'Todos.vue:13 -> all.js:3 http GET /api/todos inferred'],
+    unresolved: ['def.ts:1 http dynamic-key'],
+  },
   'fetch-query-value': {
     lib: 'fetch', form: 'a value right after the text of a segment: a query string where a route is spelled like the text, a part of the segment elsewhere',
     files: {
@@ -700,10 +712,13 @@ export const FORMS = {
         "export const b = (base: [string]) => queryClient.invalidateQueries({ queryKey: ['todos', 'list', ...base] }); // @state",
         "export const c = (base: [params: { page: number }]) => queryClient.invalidateQueries({ queryKey: ['todos', 'list', ...base] }); // @state",
         "export const d = (base) => queryClient.invalidateQueries({ queryKey: ['todos', 'list', ...base] }); // @state",
+        "export const e = (base: [team?: string]) => queryClient.invalidateQueries({ queryKey: ['todos', 'list', ...base] }); // @state",
+        "export const f = (base: [string] | [params: { page: number }]) => queryClient.invalidateQueries({ queryKey: ['todos', 'list', ...base] }); // @state",
+        "export const g = (base: [string?]) => queryClient.invalidateQueries({ queryKey: ['todos', 'list', ...base] }); // @state",
       ],
     },
     links: [
-      ...[1, 2, 3, 4].map((n) => `write.ts:${n} -> team.ts:1 state query/todos/list/:param/:param fact`), ...[3, 4].map((n) => `write.ts:${n} -> page.ts:1 state query/todos/list/:param fact`),
+      ...[1, 2, 3, 4, 5, 6, 7].map((n) => `write.ts:${n} -> team.ts:1 state query/todos/list/:param/:param fact`), ...[3, 4, 5, 6, 7].map((n) => `write.ts:${n} -> page.ts:1 state query/todos/list/:param fact`),
     ],
   },
   'state-in-tests': {

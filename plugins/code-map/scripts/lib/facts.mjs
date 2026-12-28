@@ -100,6 +100,14 @@ export function extractorsOf(facts) {
   return extractors;
 }
 
+/** Count the lines of what was read of embedded code from the top of the file around it. */
+function moveDown({ points, handed, di }, lines) {
+  for (const at of [points, handed, ...di.flatMap((d) => Object.values(d).filter(Array.isArray))].flat()) {
+    if (at?.line) at.line += lines;
+    if (at?.ctor) at.ctor += lines;
+  }
+}
+
 /**
  * Extract facts from source files.
  * @param {Array<{path: string, text: string}>} sources files code-map does not read are skipped
@@ -141,6 +149,7 @@ export async function extractFacts(sources, { grammars = null, forGraph = false 
     for (const e of embeds) {
       if (e.grammar === grammar || !EMBEDDED_CODE.has(e.grammar) || !readable(e.grammar)) continue;
       const inner = await readTree(e.grammar, e.text, pack, depth + 1, path);
+      moveDown(inner, text.slice(0, e.at).split('\n').length - 1);
       for (const key of Object.keys(read)) if (key !== 'embeds') read[key].push(...inner[key]);
     }
     return read;

@@ -46,12 +46,17 @@ const ENV = /^(?:import\.meta|process)\.env$/;
 const NO_PROMISES = Symbol('no promises');
 /** A name of what holds an id: no object. */
 export const NAMES_ID = /^(c|d|gu|p|u|ul|uu)?id$|(I[dD]|Cid|Did|Guid|Uid|Uuid)$/;
-/** What stands first in the tuple written in the type of a parameter, `base: [id: string, …]` or `base: Some<[…]>`. */
+/**
+ * What always stands first in the tuple written in the type of a parameter, `base: [id: string, …]` or
+ * `base: Some<[…]>`; nothing where it may be left out or the type has another tuple beside it.
+ */
 function firstOfTuple(n) {
   let fn = n.parent;
   while (fn && !FUNCTIONS.has(fn.type)) fn = fn.parent;
   const param = real(fn?.childForFieldName('parameters')).find((p) => p.childForFieldName('pattern')?.text === n.text);
-  const first = real(param?.childForFieldName('type')?.descendantsOfType('tuple_type')[0])[0];
+  const [tuple, ...more] = param?.childForFieldName('type')?.descendantsOfType('tuple_type') ?? [];
+  const first = real(tuple)[0];
+  if (first?.type.startsWith('optional') || more.some((t) => t.startIndex >= tuple.endIndex)) return null;
   const type = first?.childForFieldName('type') ?? first;
   return type?.type === 'type_annotation' ? real(type)[0] : type;
 }
