@@ -100,6 +100,7 @@ test('what can be no key is left out: it would swell the cached facts', needsIns
     export const log = () => { console.log('a'); };
     const lib = require('./lib'); const parsed = JSON.parse('[]'); const merged = Object.assign({}, { a: 'a' });
     export const make = () => new Wumpus();
+    export const later = async () => ['a']; const wrapped = wrap(async () => ['a']);
     export function useTodos() { return useQuery({ queryKey: ['todo'] }); }
     export function TodoList() { return cond ? 'a' : 'b'; }
   `), {});

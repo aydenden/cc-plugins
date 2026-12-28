@@ -1136,9 +1136,12 @@ function integrationOf(facts, filesOf, env, typeOf, declared, { packaged, togeth
 }
 
 /** A point for every key its expression may be, after what its parts already say. */
-function spelled({ key, ...p }, { keys, several }) {
+function spelled({ key, maybe, ...p }, { keys, several }) {
+  // `x.get(KEY)` may be any map, and one prefix cannot be two
+  if (maybe && !keys?.some(([url]) => [url].flat().some((c) => typeof c === 'string' && c.includes('/')))) return [];
+  if (keys?.length > 1 && p.id) return spelled({ ...p, key }, {});
   if (!keys) return [{ ...p, parts: [...p.parts, { ref: 'expr', name: '?' }] }];
-  const partOf = (c) => (typeof c === 'string' ? { lit: c } : { param: '?' });
+  const partOf = (c) => (typeof c === 'string' ? { lit: c } : c ?? { param: '?' });
   return keys.map((cells) => ({
     ...p, ...(several && { conf: 'inferred' }),
     parts: [...p.parts, ...cells.flatMap((c, i) => [...(i || p.parts.length ? [{ lit: '/' }] : []), ...(Array.isArray(c) ? c : [c]).map(partOf)])],
@@ -1163,7 +1166,7 @@ function globalNames(facts, filesOf, routed, declared) {
     }
   }
   const at = (file, name) => `${file}#${name}`;
-  const { keyOf } = keyReader(new Map(facts.filter((f) => f.values).map((f) => [f.path, f.values])), declared);
+  const { keyOf, urlOf } = keyReader(new Map(facts.filter((f) => f.values).map((f) => [f.path, f.values])), declared);
   /** The longest start of a name that is a prefix of the file `fileOf` gives for it, and what comes after. */
   const longest = (name, fileOf) => {
     const parts = name.split('.');
@@ -1192,8 +1195,7 @@ function globalNames(facts, filesOf, routed, declared) {
   return facts.flatMap((f) => {
     const use = usedBy(f);
     const nameOf = (name) => { const found = use(name); return found && !found.rest.length ? found.id : name; };
-    return (f.points ?? []).flatMap((p) => {
-      if (p.key) return spelled({ ...p, file: f.path }, keyOf(f.path, p.key));
+    return (f.points ?? []).flatMap((p) => (p.key ? spelled(p, (p.kind === 'state' ? keyOf : urlOf)(f.path, p.key)) : [p])).flatMap((p) => {
       const whole = routed(f.path, p);
       if (whole) return whole;
       const q = { ...p, file: f.path, ...(p.id && { id: at(f.path, p.id) }), ...(p.onto && { onto: nameOf(p.onto) }) };

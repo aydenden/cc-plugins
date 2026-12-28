@@ -21,7 +21,7 @@ const spell = (parts) => parts.map((p) => p.lit ?? (p.param !== undefined ? `{${
 const brief = (ps) => ps.map((p) => [
   p.kind, p.role, p.method, spell(p.parts), p.key && `key=${JSON.stringify(p.key)}`,
   p.id && `id=${p.id}`, p.base && `base=${p.base}`, p.onto && `onto=${p.onto}`, p.mounted && 'mounted',
-  p.entity && `entity=${p.entity}`, p.match && `match=${p.match}`, p.conf !== 'fact' && p.conf, `@${p.line}`,
+  p.entity && `entity=${p.entity}`, p.match && `match=${p.match}`, p.maybe && 'maybe', p.conf !== 'fact' && p.conf, `@${p.line}`,
 ].filter(Boolean).join(' '));
 
 test('a pattern row selects sites with at most eight kinds of match field, all of them known', () => {
@@ -40,9 +40,28 @@ test('fetch: the URL is the first argument, the method an option defaulting to G
   ]);
   assert.deepEqual(brief(ps), [
     'http call GET /api/users @1',
-    'http call DELETE /api/users/{id} @2',
-    'http call GET <url> @3',
+    'http call DELETE key={"tmpl":["/api/users/",{"ref":"id"}]} @2',
+    'http call GET key={"ref":"url"} @3',
     'http call GET $VITE_API/me/x @4',
+  ]);
+});
+
+test('a key kept as an expression holds only what may tell it: no object for a URL, no call past its start, no text that is no path', needsInstall, async () => {
+  assert.deepEqual(brief(await pointsOf('web/a.ts', [
+    "import { KEY, find } from './def';",
+    'db.user.delete({ where: { id: KEY } });',
+    'cache.get(`user:${KEY}`);',
+    'fetch(`/api/${find(KEY).id}/${KEY}`);',
+    "useQuery({ queryKey: ['todo', find(KEY).id, KEY] });",
+    'cache.get(JSON.stringify(KEY));',
+    'useQuery({ queryKey: KEY({ page: 1 }) });',
+    'fetch(`${KEY}/a?b=${KEY}&c=${KEY}`);',
+  ])), [
+    'http call GET user:{KEY} base=cache @3',
+    'http call GET key={"tmpl":["/api/",null,"/",{"ref":"KEY"}]} @4',
+    'state read query key={"list":[{"text":"todo"},null,{"ref":"KEY"}]} @5',
+    'state read query key={"call":"KEY"} @7',
+    'http call GET key={"tmpl":[{"ref":"KEY"},"/a"]} @8',
   ]);
 });
 
@@ -72,7 +91,8 @@ test('HTTP client libraries: a method call names the method, an instance is a pr
     'http call PATCH /d @8',
     'http call GET /e @9',
     'http call GET /g @10',
-    'http call DELETE /h/{id} base=this.http @11',
+    'http call DELETE key={"tmpl":["/h/",{"ref":"id"}]} base=this.http @11',
+    'http call GET key={"ref":"key"} base=cache maybe @12',
   ]);
 });
 

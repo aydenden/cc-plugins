@@ -10,7 +10,6 @@
  */
 
 export const TICKETS = {
-  K5: 'K5 URL 상수와 클래스 필드의 base',
   K6: 'K6 value-packs.mjs, 액션·thunk·slice·그룹',
   K7: 'K7 NgRx 클래스 액션, isAnyOf, 액션이 아닌 dispatch 빼기',
   K8: 'K8 queryOptions 와 createQueryKeys',
@@ -20,8 +19,6 @@ export const TICKETS = {
   N4: 'N4 다른 파일의 접두사 상수',
   N5: 'N5 라우트 그룹을 받는 확장 메서드',
 };
-
-const IMPORTED = 'a name standing for a key is not followed to the file declaring it';
 
 /** @type {Record<string, {missing?: string[], extra?: string[], vanished?: string[], why: string, ticket: string|null}>} */
 export const FORM_GAPS = {
@@ -60,13 +57,6 @@ export const FORM_GAPS = {
     vanished: ['read.tsx:2 state', 'write.ts:2 state'],
     why: 'SWR keys are read as URLs only, and mutate not at all',
     ticket: TICKETS.K9,
-  },
-  'fetch-constant': {
-    missing: ['call.ts:2 -> server.js:3 http GET /api/todos fact'],
-    extra: ['call.ts:2 http dynamic-key'],
-    vanished: ['server.js:3 http'],
-    why: IMPORTED,
-    ticket: TICKETS.K5,
   },
   'fetch-wrapped': {
     missing: ['call.ts:2 -> server.js:3 http GET /api/todos inferred'],
@@ -115,19 +105,6 @@ export const FORM_GAPS = {
     extra: ['write.ts:3 state base-unknown'],
     why: 'every dispatch is taken for an action, whatever the receiver',
     ticket: TICKETS.K7,
-  },
-  'angular-field-url': {
-    missing: ['call.ts:4 -> server.js:3 http GET /api/todos inferred'],
-    vanished: ['call.ts:4 http', 'server.js:3 http'],
-    why: 'a URL that is only a name is taken for no HTTP call, and the class field is not read',
-    ticket: TICKETS.K5,
-  },
-  'angular-environment-base': {
-    missing: ['call.ts:5 -> server.js:3 http GET /api/todos inferred'],
-    extra: ['call.ts:5 http dynamic-key'],
-    vanished: ['server.js:3 http'],
-    why: 'a class field and the environment object it is set from are not followed',
-    ticket: TICKETS.K5,
   },
   'angular-http-resource': {
     missing: ['call.ts:2 -> server.js:3 http GET /api/todos fact', 'call.ts:3 -> server.js:3 http GET /api/todos fact'],

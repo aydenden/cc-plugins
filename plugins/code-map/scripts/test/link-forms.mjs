@@ -93,6 +93,14 @@ export const FORMS = {
     },
     links: Q('todo/:param'),
   },
+  'tanstack-local-array': {
+    lib: 'TanStack Query', form: 'an array kept in a constant of the component',
+    files: {
+      'read.tsx': [TANSTACK, "export function useTodo(id) { const queryKey = ['todo', id]; return useQuery({ queryKey, queryFn }); } // @state"],
+      'write.ts': [TANSTACK, "export const save = (client, id) => client.setQueryData(['todo', id], 1); // @state"],
+    },
+    links: ['write.ts:2 -> read.tsx:2 state query/todo/:param fact'],
+  },
   'tanstack-shadowed': {
     lib: 'TanStack Query', form: 'a parameter with the name of a constant of the file',
     files: {
@@ -211,6 +219,38 @@ export const FORMS = {
     files: { 'def.ts': ["export const TODOS_URL = '/api/todos';"], 'call.ts': ["import { TODOS_URL } from './def';", 'export const load = () => fetch(TODOS_URL); // @http'], 'server.js': server('/api/todos') },
     links: ['call.ts:2 -> server.js:3 http GET /api/todos fact'],
   },
+  'fetch-built': {
+    lib: 'fetch', form: 'a URL a function builds, and a base from the environment with a default',
+    files: {
+      'def.ts': ["const BASE = process.env.WUMPUS_API ?? 'http://localhost:3000/api';", 'export const todoUrl = (id) => `${BASE}/todos/${id}`;'],
+      'call.ts': ["import { todoUrl } from './def';", 'export const load = (id) => fetch(todoUrl(id)); // @http'], 'server.js': server('/api/todos/:id'),
+    },
+    links: ['call.ts:2 -> server.js:3 http GET /api/todos/:param inferred'],
+  },
+  'fetch-query-string': {
+    lib: 'fetch', form: 'a query string after the path',
+    files: { 'call.ts': ["export const a = (id) => fetch(`/api/todos?user=${id}&page=1`); // @http", "export const b = () => fetch('/api/todos?all=1#top'); // @http"], 'server.js': server('/api/todos') },
+    links: ['call.ts:1 -> server.js:3 http GET /api/todos fact', 'call.ts:2 -> server.js:3 http GET /api/todos fact'],
+  },
+  'fetch-unknown': {
+    lib: 'fetch', form: 'a URL no constant tells',
+    files: { 'call.ts': ["import { urlOf } from './gone';", 'export const load = (id) => fetch(urlOf(id)); // @http'] },
+    unresolved: ['call.ts:2 http dynamic-key'],
+  },
+  'route-constant': {
+    lib: 'Express', form: 'a route and an axios base written as constants of another file',
+    files: {
+      'paths.js': ["export const PATHS = { todos: '/todos' };", "export const BASE_URL = '/api';"],
+      'server.js': ["import express from 'express';", "import { PATHS, BASE_URL } from './paths';", 'const app = express(); const r = express.Router(); app.use(BASE_URL, r);', 'r.get(PATHS.todos, handler); // @http'],
+      'call.js': ["import axios from 'axios';", "import { BASE_URL } from './paths'; const api = axios.create({ baseURL: BASE_URL });", "export const load = () => api.get('/todos'); // @http"],
+    },
+    links: ['call.js:3 -> server.js:4 http GET /api/todos fact'],
+  },
+  'map-get-constant': {
+    lib: 'JavaScript', form: 'Map.get with a constant of another file',
+    files: { 'def.ts': ["export const KEY = 'todos';", 'export const cache = new Map();'], 'read.ts': ["import { KEY, cache } from './def';", 'export const a = () => cache.get(KEY); // @http', 'export const b = (m) => m.get(KEY); // @http'] },
+    excluded: { 'read.ts:2 http': NOT_HTTP, 'read.ts:3 http': NOT_HTTP },
+  },
   'fetch-wrapped': {
     lib: 'fetch', form: "the repository's own function around fetch",
     files: { 'def.ts': ['export const apiFetch = (path, init) => fetch(path, init); // @http'], 'call.ts': ["import { apiFetch } from './def';", "export const load = () => apiFetch('/api/todos'); // @http"], 'server.js': server('/api/todos') },
@@ -325,6 +365,11 @@ export const FORMS = {
       'server.js': server('/api/todos'),
     },
     links: ['call.ts:5 -> server.js:3 http GET /api/todos inferred'],
+  },
+  'angular-field-changed': {
+    lib: 'HttpClient', form: 'a class field set again after it is made',
+    files: { 'call.ts': ['export class Todos {', "  private url = '/api/todos';", '  constructor(private http: HttpClient) { this.url = other(); }', "  load() { return this.http.get<Todo[]>(this.url + '/all'); } // @http", '}'] },
+    unresolved: ['call.ts:4 http dynamic-key'],
   },
   'angular-http-resource': {
     lib: 'HttpClient', form: 'httpResource, given a URL or a request',

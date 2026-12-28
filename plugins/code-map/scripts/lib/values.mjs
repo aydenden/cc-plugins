@@ -4,7 +4,10 @@
  * declared (names.mjs).
  */
 
-/** @typedef {import('./exprs.mjs').Expr} Expr */
+/**
+ * @typedef {import('./exprs.mjs').Expr} Expr
+ * @typedef {string|null|{env: string}} Piece text, a value not known, or a variable of the environment
+ */
 
 const DEPTH = 24; // a chain of names and calls longer than this is a circle
 const STEPS = 500; // for one key: functions calling each other may branch without end
@@ -33,9 +36,10 @@ function combined(lists) {
 /**
  * @param {Map<string, Record<string, Expr>>} valuesOf file → what its names stand for
  * @param {(file: string, ref: string) => {file: string, name: string}|{outside: true}|null} declared
- * @returns {{keyOf: (file: string, expr: Expr|null) => {keys: Array<Array<string|null|Array<string|null>>>, several?: true}|{why: string}}}
- *   keyOf: every key an expression of a file may be, cell by cell; `several` when it is one of them, or
- *   of these and others that could not be read
+ * @returns {{keyOf: Reader, urlOf: Reader}} keyOf: every key an expression of a file may be, cell by cell; urlOf: the
+ *   same for a URL, one cell that may start at a base of the environment. `several` when it is one of
+ *   them, or of these and others that could not be read
+ * @typedef {(file: string, expr: Expr|null) => {keys: Array<Array<Piece|Piece[]>>, several?: true}|{why: string}} Reader
  */
 export function keyReader(valuesOf, declared) {
   let steps = 0;
@@ -50,6 +54,7 @@ export function keyReader(valuesOf, declared) {
     const go = (x) => read(file, x, args, depth + 1);
     if (!e) return [null];
     if ('text' in e) return [e];
+    if ('env' in e) return [{ parts: [e] }];
     if ('param' in e) {
       if (!args) return [null];
       if (e.rest) return combined(args.slice(e.param).map((a) => a())).map((cells) => ({ cells }));
@@ -72,7 +77,7 @@ export function keyReader(valuesOf, declared) {
 
   function together(parts) {
     if (parts.every((p) => typeof p === 'string')) return { text: parts.join('') };
-    return parts.some((p) => typeof p === 'string') ? { parts } : null;
+    return parts.some(Boolean) ? { parts } : null;
   }
 
   function member(v, at, depth) {
@@ -101,20 +106,31 @@ export function keyReader(valuesOf, declared) {
     return [null];
   }
 
+  /** The keys `spell` makes of the values an expression may have; one it makes null of was not read. */
+  const reader = (spell) => (file, expr) => {
+    steps = 0;
+    let found;
+    try { found = read(file, expr, null, 0); } catch (e) { if (e instanceof TooFar) return UNKNOWN; throw e; }
+    const keys = found.map(spell);
+    const known = new Map(keys.filter(Boolean).map((k) => [JSON.stringify(k), k]));
+    if (!known.size || known.size > MOST_KEYS) return UNKNOWN;
+    return { keys: [...known.values()], ...((known.size > 1 || !keys.every(Boolean)) && { several: true }) };
+  };
+  const urls = reader((v) => {
+    const url = cellOf(v);
+    return (typeof url === 'string' ? url : url?.[0]) ? [url] : null;
+  });
   return {
-    keyOf(file, expr) {
-      steps = 0;
-      let found;
-      try { found = read(file, expr, null, 0); } catch (e) { if (e instanceof TooFar) return UNKNOWN; throw e; }
-      const keys = new Map();
-      let unread = false;
-      for (const v of found) {
-        const key = v?.cells?.map(cellOf) ?? (v && 'text' in v ? [v.text] : []);
-        if (starts(key[0])) keys.set(JSON.stringify(key), key);
-        else unread = true;
-      }
-      if (!keys.size || keys.size > MOST_KEYS) return UNKNOWN;
-      return { keys: [...keys.values()], ...((keys.size > 1 || unread) && { several: true }) };
+    keyOf: reader((v) => {
+      const key = v?.cells?.map(cellOf) ?? (v && 'text' in v ? [v.text] : []);
+      return starts(key[0]) ? key : null;
+    }),
+    urlOf(file, expr) {
+      const { keys, ...more } = urls(file, expr);
+      if (!keys) return more;
+      // a default beside a variable of the environment says what the variable would
+      const written = keys.filter(([url]) => typeof url === 'string' || !url.some((p) => p?.env));
+      return { keys: written.length ? written : keys, ...more };
     },
   };
 }

@@ -16,6 +16,7 @@ import { compareSchemas } from './schemas.mjs';
  * @property {string} role which end of the join: a call or the route serving it, and so on (ROLES)
  * @property {Part[]} parts the key as written, in pieces
  * @property {import('./exprs.mjs').Expr} [key] what of the key is to be followed to other files; parts holds the rest
+ * @property {true} [maybe] a call that is none of its kind unless its key turns out to be a URL
  * @property {string} [method] HTTP method; `*` for any
  * @property {string} file
  * @property {number} line
@@ -191,7 +192,9 @@ export function link(points, { env = {}, unread = [] } = {}) {
     // each end with every way its key is spelled; an end that cannot be spelled joins nothing
     const endsOf = (role) => points.filter((p) => p.kind === kind && p.role === role).flatMap((p) => {
       const over = p.entity !== undefined && p.conf !== 'fact' && kind === 'table' ? named.get(p.entity) : null;
-      const { texts, why } = over ? { texts: [over.text] } : spell(p);
+      const { texts: spelled, why } = over ? { texts: [over.text] } : spell(p);
+      // a route has no query string, and may write `?` after a parameter
+      const texts = match === 'path' && role === source ? spelled?.map((t) => t.replace(/[?#][^]*$/, '')) : spelled;
       if (texts && local && texts.every((t) => local.has(t))) return [];
       const dynamic = match === 'name' && texts?.some((t) => t.includes(HOLE));
       const ends = texts?.map((t) => [t, match === 'name' ? null : segmentsOf(t)]).map(([t, segments]) => ({

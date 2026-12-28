@@ -7,7 +7,7 @@
  * turn the sites they match into points. Framework knowledge lives in the rows only.
  */
 
-import { exprOf, leads, scopeAt } from './exprs.mjs';
+import { exprOf, keptKey, leads, scopeAt } from './exprs.mjs';
 import { ROWS } from './point-packs.mjs';
 import { routeTokens } from './route-tokens.mjs';
 
@@ -796,11 +796,25 @@ function segmentParts(a) {
   });
 }
 
-/** The key as an expression, where a name or a call in it may be told by another place; null where it says all there is. */
-function followed(a, parts) {
-  if (parts.every((p) => 'lit' in p)) return null;
-  const e = exprOf(a.node, scopeAt(a.node));
-  return leads(e) ? e : null;
+/** A URL up to its query string, which is no part of its path. */
+function pathOnly(e) {
+  const at = e?.tmpl?.findIndex((x) => typeof x === 'string' && /[?#]/.test(x)) ?? -1;
+  return at < 0 ? e : { tmpl: [...e.tmpl.slice(0, at), e.tmpl[at].replace(/[?#][^]*$/, '')].filter((x) => x !== '') };
+}
+
+/** Whether an expression may be a URL: an object is none, nor is text without a slash. */
+function mayBeUrl(e) {
+  if (!e || e.obj || e.list || e.fn || e.new) return false;
+  const text = [e.text, ...(e.tmpl ?? [])].filter((x) => typeof x === 'string');
+  return !text.length || typeof e.tmpl?.[0] === 'object' || text.some((x) => x.includes('/'));
+}
+
+/** The key as an expression, where another place of the file or the repo may tell more of it; null where it says all there is. */
+function followed(a, parts, url = false) {
+  if (parts.length && parts.every((p) => 'lit' in p || 'env' in p)) return null;
+  const kept = keptKey(exprOf(a.node, scopeAt(a.node)));
+  const e = url ? pathOnly(kept) : kept;
+  return leads(e) || (e && !parts[0]?.lit && !parts[0]?.env) ? e : null;
 }
 
 /**
@@ -849,6 +863,7 @@ function pointOf(row, s, path) {
   if (keys.length) return keys.flatMap((k) => pointOf(row, { ...s, ...k, beside: () => [] }, path) ?? []);
   let parts = [];
   let key = null;
+  let maybe = false;
   if (row.role === 'escape') parts = [lit(s.name)];
   else if (t.unsaid) parts = [{ ref: 'expr', name: s.name }];
   const route = t.key === '$file' ? fileRoute(row, path) : null;
@@ -881,10 +896,14 @@ function pointOf(row, s, path) {
     key = a?.node && row.langs.includes('js') ? followed(a, parts) : null;
     if (key) parts = [];
   } else if (t.key !== undefined) {
-    const found = first(t.written ? writtenArg(from, t.key) : argOf(from, t.key))?.parts;
-    if (!found && !t.optional) return null;
-    if (found && t.literal && !found.some((p) => 'lit' in p)) return null;
-    parts = found ?? [];
+    const a = first(t.written ? writtenArg(from, t.key) : argOf(from, t.key));
+    const found = a?.parts;
+    if (a?.node && row.kind === 'http' && row.langs.includes('js') && !row.tokens && !t.tail) key = followed(a, found ?? [], true);
+    if (!mayBeUrl(key)) key = null;
+    if (!found && !key && !t.optional) return null;
+    maybe = Boolean(t.literal && !found?.some((p) => 'lit' in p));
+    if (maybe && !key && found) return null;
+    parts = key ? [] : found ?? [];
     // `tail`: a generator puts a runtime base before the path it writes out
     if (t.tail) parts = parts.slice(Math.max(0, parts.findIndex((p) => 'lit' in p)));
   }
@@ -912,7 +931,7 @@ function pointOf(row, s, path) {
   const schema = t.schema && first(argOf(s, t.schema))?.parts;
   const prefix = t.prefix && !(typeof t.prefix === 'string' && argOf(s, t.prefix)?.bool);
   return {
-    kind: row.kind, role: row.role, ...(method && { method }), parts, ...(key && { key }), line: s.line,
+    kind: row.kind, role: row.role, ...(method && { method }), parts, ...(key && { key }), ...(key && maybe && { maybe }), line: s.line,
     conf: row.conf ?? 'fact', rule: row.rule,
     ...Object.fromEntries(Object.entries(names).filter(([, v]) => v)),
     ...(schema && { schema }),
