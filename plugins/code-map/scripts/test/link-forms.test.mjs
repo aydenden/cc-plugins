@@ -1,0 +1,60 @@
+// Each way a library writes a key, from source to link, against what a reader of the source would say.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import { extractFacts } from '../lib/facts.mjs';
+import { openGrammars } from '../lib/grammars.mjs';
+import { buildGraph, makeContext } from '../lib/graph.mjs';
+import { FORM_GAPS, TICKETS } from './link-form-gaps.mjs';
+import { FORMS, markedSites, vanished, wrongIn } from './link-forms.mjs';
+
+const installed = fileURLToPath(new URL('../../node_modules', import.meta.url));
+const needsInstall = fs.existsSync(`${installed}/web-tree-sitter`) ? {} : { skip: 'run `npm ci --ignore-scripts` in plugins/code-map first' };
+
+async function run(row) {
+  const sources = Object.entries(row.files).map(([path, lines]) => ({ path, text: lines.join('\n') }));
+  const extracted = await extractFacts(sources, { grammars: await openGrammars(), forGraph: true });
+  return wrongIn(row, extracted.facts, buildGraph(extracted, makeContext(sources.map((s) => s.path))));
+}
+
+for (const [id, row] of Object.entries(FORMS)) {
+  test(`${row.lib}: ${row.form} [${id}]`, needsInstall, async () => {
+    const { why, ticket, ...known } = FORM_GAPS[id] ?? {};
+    assert.deepEqual(await run(row), known, why && `differs from its entry in link-form-gaps.mjs (${ticket ?? 'no ticket'}): when it is fixed, shorten or remove the entry`);
+  });
+}
+
+test('a gap names a row, what is wrong, why, and the ticket that fixes it, or null for none', () => {
+  for (const [id, gap] of Object.entries(FORM_GAPS)) {
+    assert.ok(FORMS[id], `${id} is no row`);
+    assert.ok(gap.why, `${id} has no reason`);
+    assert.ok(gap.ticket === null || Object.values(TICKETS).includes(gap.ticket), `${id} names no known ticket`);
+    assert.ok(gap.missing || gap.extra || gap.vanished, `${id} says nothing is wrong`);
+  }
+});
+
+test('every end a row expects, and every site it excludes, is marked in its sources', () => {
+  for (const [id, row] of Object.entries(FORMS)) {
+    const sites = [...new Set(markedSites(row.files))];
+    const expected = { links: row.links ?? [], unresolved: row.unresolved ?? [] };
+    assert.deepEqual(vanished([markedSites(row.files)], expected, row.excluded), [], `${id}: a marked site has no expected outcome`);
+    const named = [
+      ...expected.links.flatMap((l) => { const [, from, to, kind] = /^(\S+) -> (\S+) (\S+) /.exec(l); return [`${from} ${kind}`, `${to} ${kind}`]; }),
+      ...expected.unresolved.map((u) => u.slice(0, u.lastIndexOf(' '))),
+      ...Object.keys(row.excluded ?? {}),
+    ];
+    assert.deepEqual(named.filter((s) => !sites.includes(s)), [], `${id}: an expected outcome is at no marked site`);
+    assert.ok(Object.values(row.excluded ?? {}).every(Boolean), `${id}: an exclusion has no reason`);
+  }
+});
+
+test('a site ends in a link, as unresolved or excluded; anything else has vanished', () => {
+  const sites = markedSites({ 'a.ts': ['f(); // @http', 'g(); // @http @state', 'on(a, b); // @state x2', 'h();'] });
+  assert.deepEqual(sites, ['a.ts:1 http', 'a.ts:2 http', 'a.ts:2 state', 'a.ts:3 state', 'a.ts:3 state']);
+  const got = { links: ['a.ts:1 -> b.ts:1 http GET /x y fact', 'c.ts:1 -> a.ts:3 state action/a fact'], unresolved: ['a.ts:2 state dynamic-key'] };
+  assert.deepEqual(vanished([sites], got), ['a.ts:2 http', 'a.ts:3 state'], 'one of two actions on a line is not enough');
+  assert.deepEqual(vanished([sites], got, { 'a.ts:2 http': 'no client', 'a.ts:3 state': 'one is ours' }), []);
+  assert.deepEqual(vanished([sites, ['d.ts:1 event']], got), ['a.ts:2 http', 'a.ts:3 state', 'd.ts:1 event'], 'a point only the extractor saw counts too');
+});
