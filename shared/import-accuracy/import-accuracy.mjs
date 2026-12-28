@@ -19,6 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 
 import { checkout, filesOf, SetupError } from './clones.mjs';
+import { codeMapCode, codeOf, keep, oracleCode } from './kept.mjs';
 import { asPackages, baselineFor, differences, recordOf, scoreRepo, summaryOf, withReasons } from './score.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -31,12 +32,13 @@ const json = (name) => JSON.parse(fs.readFileSync(path.join(HERE, name), 'utf8')
 /** Who answers for a repo: which files, the truth about them, and what one drawn edge is compared as. */
 async function judgeOf(lang) {
   if (lang === 'go') {
-    try { execFileSync('go', ['version'], { stdio: 'ignore' }); } catch {
+    let version;
+    try { version = execFileSync('go', ['version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); } catch {
       throw new SetupError('go is missing: install it from https://go.dev/dl and put it on PATH');
     }
     const { goTruthOf } = await import('./go-oracle.mjs');
-    return { scored: GO, judge: async (...at) => {
-      const { truth, packages, unread } = await goTruthOf(...at);
+    return { scored: GO, oracle: [version, ...oracleCode('go-oracle.mjs')], judge: async (kept, ...at) => {
+      const { truth, packages, unread } = await kept(() => goTruthOf(...at));
       if (unread.length) throw new Error(`go list gave no imports for ${unread.join(', ')}`);
       return { truth, unitsOf: (drawn) => asPackages(drawn, packages) };
     } };
@@ -45,8 +47,8 @@ async function judgeOf(lang) {
     throw new SetupError('typescript is missing: run (cd shared/import-accuracy && npm ci --ignore-scripts)');
   }
   const { truthOf } = await import('./oracle.mjs');
-  return { scored: JS, judge: (...at) => {
-    const truth = truthOf(...at);
+  return { scored: JS, oracle: oracleCode('oracle.mjs'), judge: async (kept, ...at) => {
+    const truth = await kept(() => truthOf(...at));
     // both sides are held to JS/TS and component files: a stylesheet or JSON import is no edge here
     for (const { specs } of Object.values(truth)) {
       for (const [s, a] of Object.entries(specs)) if (a.target && !JS.test(a.target)) specs[s] = { external: true };
@@ -56,20 +58,27 @@ async function judgeOf(lang) {
 }
 
 async function measure(name, entry, fetch) {
-  const { scored, judge } = await judgeOf(entry.lang);
+  const { scored, oracle, judge } = await judgeOf(entry.lang);
   const [{ extractFacts }, { openGrammars }, { buildGraph, isManifest, makeContext, resolve }] = await Promise.all(
     ['facts', 'grammars', 'graph'].map((m) => import(new URL(`${m}.mjs`, LIB).href)));
   const grammars = await openGrammars();
   // without the parser code-map falls back to regexes, and the numbers would describe those
   if (!grammars) throw new SetupError('the parser of code-map is missing: run (cd plugins/code-map && npm ci --ignore-scripts)');
   const root = checkout(name, entry, { fetch, tool: 'import-accuracy.mjs' });
+  const { commit } = entry;
+  const code = { codeMap: codeMapCode(), tool: codeOf(new URL(import.meta.url)) };
+  const keptTruth = (sources, work) => keep(`imports-truth-${name}`, { commit, sources, oracle }, work);
+  return keep(`imports-${name}`, { commit, oracle, ...code }, () => score(root, { scored, judge, keptTruth }, { grammars, extractFacts, buildGraph, isManifest, makeContext, resolve }));
+}
+
+async function score(root, { scored, judge, keptTruth }, { grammars, extractFacts, buildGraph, isManifest, makeContext, resolve }) {
   const files = filesOf(root);
   const text = (f) => fs.readFileSync(path.join(root, f), 'utf8');
   const sources = files.filter((f) => scored.test(f) && fs.statSync(path.join(root, f)).size <= MAX_BYTES);
 
   const read = await extractFacts(sources.map((f) => ({ path: f, text: text(f) })), { grammars, forGraph: true });
   const ctx = makeContext(files, Object.fromEntries(files.filter(isManifest).map((f) => [f, text(f)])));
-  const { truth, unitsOf } = await judge(root, files, sources);
+  const { truth, unitsOf } = await judge((work) => keptTruth(sources, work), root, files, sources);
   const drawn = new Map();
   for (const { from, to, kind } of buildGraph(read, ctx).edges) {
     if (kind !== 'import' || !scored.test(to)) continue;

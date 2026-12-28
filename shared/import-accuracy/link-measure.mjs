@@ -9,8 +9,8 @@
  *   node shared/import-accuracy/link-measure.mjs [--repo NAME | --group guard|hand|held] [--update]
  *        [--details FILE] [--no-fetch]
  *
- * --details writes every link and open point. The time shown is that of one `extract` beside others and is
- * held to nothing. Exit codes: 0 same as the baseline · 1 different · 2 usage or setup error.
+ * --details writes every link and open point. The time shown is that of one `extract` beside others, when it
+ * last ran (kept.mjs), and is held to nothing. Exit codes: 0 same as the baseline · 1 different · 2 usage or setup error.
  */
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
@@ -20,6 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 
 import { checkout, SetupError } from './clones.mjs';
+import { codeMapCode, codeOf, keep } from './kept.mjs';
 import { changesOf, crossingsOf, totalsOf } from './link-score.mjs';
 
 const CLI = fileURLToPath(new URL('../../plugins/code-map/scripts/code-map.mjs', import.meta.url));
@@ -31,9 +32,14 @@ const isTest = (f) => /[._-](spec|test|stories|cy)\.[cm]?[jt]sx?$|(^|\/)(tests?|
 const json = (url) => JSON.parse(fs.readFileSync(url, 'utf8'));
 const run = promisify(execFile);
 
-/** One repo read by `extract` with a cache of its own, which is removed afterwards. */
-async function measure(name, repo, fetch) {
+/** One repo's totals and links, kept while neither code-map nor this tool changes. */
+function measure(name, repo, fetch) {
   const root = checkout(name, repo, { fetch, tool: `link-measure.mjs --repo ${name}` });
+  return keep(`links-${name}`, { commit: repo.commit, codeMap: codeMapCode(), tool: codeOf(new URL(import.meta.url)) }, () => extract(root));
+}
+
+/** One repo read by `extract` with a cache of its own, which is removed afterwards. */
+async function extract(root) {
   const cache = fs.mkdtempSync(path.join(os.tmpdir(), 'link-measure-'));
   try {
     const start = performance.now();

@@ -12,6 +12,7 @@ import { parseArgs } from 'node:util';
 
 import { checkoutOrExit, filesOf } from './clones.mjs';
 import { diRecordOf, scoreDi, statesOf } from './di-score.mjs';
+import { codeMapCode, keep, oracleCode } from './kept.mjs';
 import { baselineFor, differences, withReasons } from './score.mjs';
 
 const LIB = new URL('../../plugins/code-map/scripts/lib/', import.meta.url);
@@ -44,11 +45,14 @@ function reachIn(users) {
  *   edges: file → file → how the name gets there; unsure: edges left out of the score; points: as java-oracle.mjs springInjections
  */
 
-async function measure(name, repo, oracle, fetch, { grammars, extractFacts, buildGraph, isManifest, makeContext }) {
+function measure(name, repo, oracle, fetch, codeMap) {
   const root = checkoutOrExit(name, repo, { fetch, tool: `${repo.framework}-di.mjs` });
-  const files = filesOf(root);
-  const text = (f) => fs.readFileSync(path.join(root, f), 'utf8');
-  const sources = files.filter(oracle.reads);
+  const from = { commit: repo.commit, oracle: oracleCode(`${repo.framework}-di.mjs`), grammars: oracleCode('../../plugins/code-map/scripts/lib/grammars.mjs') };
+  return keep(`di-${name}`, { ...from, codeMap: codeMapCode() }, () => score(root, oracle, (work) => keep(`di-truth-${name}`, from, work), codeMap));
+}
+
+/** What an oracle says of a repo, by the files that do not parse. */
+async function truthOf(root, oracle, { files, text, sources, grammars }) {
   const read = oracle.grammar ? [] : null;
   const broken = [];
   if (read) for (const f of sources) {
@@ -57,8 +61,15 @@ async function measure(name, repo, oracle, fetch, { grammars, extractFacts, buil
     read.push(oracle.read(f, tree.rootNode));
     tree.delete();
   }
-  const { edges: truth, unsure = new Map(), points, extra, broken: unread = [] } = oracle.answer(read, files, text, { root, sources });
-  broken.push(...unread);
+  const { broken: unread = [], ...said } = oracle.answer(read, files, text, { root, sources });
+  return { ...said, broken: [...broken, ...unread] };
+}
+
+async function score(root, oracle, kept, { grammars, extractFacts, buildGraph, isManifest, makeContext }) {
+  const files = filesOf(root);
+  const text = (f) => fs.readFileSync(path.join(root, f), 'utf8');
+  const sources = files.filter(oracle.reads);
+  const { edges: truth, unsure = new Map(), points, extra, broken } = await kept(() => truthOf(root, oracle, { files, text, sources, grammars }));
 
   const facts = await extractFacts(sources.map((f) => ({ path: f, text: text(f) })), { grammars, forGraph: true });
   const ctx = makeContext(files, Object.fromEntries(files.filter(isManifest).map((f) => [f, text(f)])));

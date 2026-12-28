@@ -13,6 +13,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { checkoutOrExit, filesOf } from './clones.mjs';
+import { codeMapCode, codeOf, keep } from './kept.mjs';
 import { against, FAKE_CALLS, FAKE_ROUTES, fakeCalls, fakeRoutes, requestsOf, scoreCalls, scoreRoutes } from './route-score.mjs';
 
 const LIB = new URL('../../plugins/code-map/scripts/lib/', import.meta.url);
@@ -22,7 +23,10 @@ const isTest = (f) => /(^|\/)[^/]*tests?[^/]*\/|\.(spec|test|e2e)\.[cm]?[jt]sx?$
 
 const setupError = (message) => { console.error(message); process.exit(2); };
 
-async function measure({ side, doc, files: pattern }, root, { grammars, extractFacts, buildGraph, isManifest, makeContext }) {
+const measure = (name, { side, doc, files }, commit, root, codeMap) => keep(`routes-${name.replaceAll(' ', '-')}`,
+  { commit, side, doc, files, codeMap: codeMapCode(), tool: codeOf(new URL(import.meta.url)) }, () => score({ side, doc, files }, root, codeMap));
+
+async function score({ side, doc, files: pattern }, root, { grammars, extractFacts, buildGraph, isManifest, makeContext }) {
   const text = (f) => fs.readFileSync(path.join(root, f), 'utf8');
   const wanted = new RegExp(pattern);
   const files = filesOf(root);
@@ -53,7 +57,7 @@ if (!grammars) setupError('the parser of code-map is missing: run (cd plugins/co
 const all = {};
 for (const name of args.target ? [args.target] : Object.keys(targets)) {
   const target = targets[name];
-  all[name] = await measure(target, checkoutOrExit(target.repo, repos[target.repo], { fetch: !args['no-fetch'], tool: 'route-measure.mjs' }), { grammars, extractFacts, ...graph });
+  all[name] = await measure(name, target, repos[target.repo].commit, checkoutOrExit(target.repo, repos[target.repo], { fetch: !args['no-fetch'], tool: 'route-measure.mjs' }), { grammars, extractFacts, ...graph });
 }
 if (args.details) fs.writeFileSync(args.details, JSON.stringify(all, null, 1));
 for (const [title, side] of [['requests of the document that reach a route', 'routes'], ['calls that reach a request of the document', 'calls']]) {

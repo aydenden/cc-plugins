@@ -16,6 +16,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { checkoutOrExit, filesOf } from './clones.mjs';
+import { codeMapCode, codeOf, keep, oracleCode } from './kept.mjs';
 import { against } from './route-score.mjs';
 import { scoreState } from './state-score.mjs';
 
@@ -28,11 +29,13 @@ const { stateProgram, stateSites } = await import('./state-oracle.mjs').catch((e
   return setupError('typescript is missing: run (cd shared/import-accuracy && npm ci --ignore-scripts)');
 });
 
-async function measure(root, { grammars, extractFacts, buildGraph, isManifest, makeContext }) {
+const measure = (name, { commit }, root, codeMap) => keep(`state-${name}`, { commit, codeMap: codeMapCode(), tool: codeOf(new URL(import.meta.url)), oracle: oracleCode('state-oracle.mjs') }, () => score(name, commit, root, codeMap));
+
+async function score(name, commit, root, { grammars, extractFacts, buildGraph, isManifest, makeContext }) {
   const files = filesOf(root);
   const text = (f) => fs.readFileSync(path.join(root, f), 'utf8');
   const sources = files.filter((f) => /\.[cm]?tsx?$/.test(f));
-  const sites = stateSites(stateProgram(root, files, sources));
+  const sites = await keep(`state-truth-${name}`, { commit, sources, oracle: oracleCode('state-oracle.mjs') }, () => stateSites(stateProgram(root, files, sources)));
   const facts = await extractFacts(sources.map((f) => ({ path: f, text: text(f) })), { grammars, forGraph: true });
   const { links = [], unresolved = [] } = buildGraph(facts, makeContext(files, Object.fromEntries(files.filter(isManifest).map((f) => [f, text(f)]))));
   return { sites, ...scoreState(sites, links, unresolved, isTest) };
@@ -50,7 +53,7 @@ const grammars = await openGrammars();
 if (!grammars) setupError('the parser of code-map is missing: run (cd plugins/code-map && npm ci --ignore-scripts)');
 
 const all = {};
-for (const n of args.repo ? [args.repo] : Object.keys(repos)) all[n] = await measure(checkoutOrExit(n, repos[n], { fetch: !args['no-fetch'], tool: 'state-measure.mjs' }), { grammars, extractFacts, ...graph });
+for (const n of args.repo ? [args.repo] : Object.keys(repos)) all[n] = await measure(n, repos[n], checkoutOrExit(n, repos[n], { fetch: !args['no-fetch'], tool: 'state-measure.mjs' }), { grammars, extractFacts, ...graph });
 if (args.details) fs.writeFileSync(args.details, JSON.stringify(all, null, 1));
 const tally = (xs) => Object.fromEntries([...Map.groupBy(xs, (x) => x.how)].map(([k, l]) => [k, l.length]));
 console.log('writes joined to the files reading the same declaration');

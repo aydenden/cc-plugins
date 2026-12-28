@@ -29,5 +29,9 @@ node shared/import-accuracy/route-measure.mjs                # 라우트를 저�
 합계를 일부러 바꿨으면 `link-measure.mjs --update` 로 `link-baseline.json` 을 다시 쓰고, `state-corpus.json` 과
 `route-corpus.json` 의 `expect` 를 고친다. 이유는 커밋에 적는다. 링크를 하나씩 보려면 `--details FILE` 을 준다.
 
+측정은 정답과 결과를 `~/.cache/code-map-accuracy-kept` 에 저장해 두고, 저장소 커밋·계산하는 코드·패키지·node 버전이 모두
+같을 때만 다시 쓴다(`shared/import-accuracy/kept.mjs`). 모두 새로 계산하려면 `KEPT_RESULTS=off` 를 준다. 새 측정이 입력을
+하나 더 읽게 되면 `keep` 의 `inputs` 에도 넣는다. 빠뜨리면 낡은 결과로 통과한다.
+
 저장소는 `link-corpus.json` 의 `group` 으로 나뉜다. `guard` 는 테스트가 지키고 `hand` 는 손으로 잰다. `held` 는 규칙이
 본 저장소에만 맞는지 보려고 남겨 둔 것이라, 규칙을 만드는 동안 그 코드를 열지 않는다.
