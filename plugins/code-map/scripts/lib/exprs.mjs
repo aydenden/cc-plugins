@@ -27,6 +27,8 @@ const SEEN_THROUGH = new Set(['parenthesized_expression', 'as_expression', 'sati
  */
 export const IN_BODY = [...FUNCTIONS, 'class_body', 'return_statement', 'variable_declarator', 'for_in_statement'];
 const READ_OF_BODY = new Set(IN_BODY);
+/** Statements that declare no value. */
+const NO_VALUE = new Set(['import_statement', 'comment', 'expression_statement', 'type_alias_declaration', 'interface_declaration', 'if_statement']);
 const PATTERNS = new Set(['object_pattern', 'array_pattern']);
 
 const ACTION_TYPE = 'type'; // the member an action says its type in
@@ -53,7 +55,7 @@ const real = (n) => n?.namedChildren.filter((c) => c.type !== 'comment') ?? [];
 const has = (n, word) => n.children.some((c) => c.type === word);
 
 /** The text of a string literal, or of a template with nothing put in; null for any other node. */
-export const stringOf = (n) => (n.type === 'string' || (n.type === 'template_string' && !kids(n, 'template_substitution').length) ? n.text.slice(1, -1) : null);
+export const stringOf = (n, type = n.type) => (type === 'string' || (type === 'template_string' && !kids(n, 'template_substitution').length) ? n.text.slice(1, -1) : null);
 /** The name of a member as written: `a`, `'a'`. */
 export const nameOf = (n) => stringOf(n) ?? n.text;
 export const isFunction = (n) => FUNCTIONS.has(n.type);
@@ -110,13 +112,14 @@ function objectOf(n, scope) {
   const obj = [];
   const spread = [];
   for (const p of real(n)) {
-    if (p.type === 'spread_element') spread.push(exprOf(p, scope));
-    else if (p.type === 'shorthand_property_identifier') obj.push([p.text, named(p.text, scope)]);
+    const type = p.type;
+    if (type === 'spread_element') spread.push(exprOf(p, scope));
+    else if (type === 'shorthand_property_identifier') obj.push([p.text, named(p.text, scope)]);
     else {
-      const key = p.childForFieldName(p.type === 'pair' ? 'key' : 'name');
+      const key = p.childForFieldName(type === 'pair' ? 'key' : 'name');
       if (!key || key.type === 'computed_property_name') continue;
-      const e = exprOf(p.type === 'pair' ? p.childForFieldName('value') : p, scope);
-      obj.push([nameOf(key), p.type === 'method_definition' && has(p, 'get') ? anyOf(e.fn) : e]);
+      const e = exprOf(type === 'pair' ? p.childForFieldName('value') : p, scope);
+      obj.push([nameOf(key), type === 'method_definition' && has(p, 'get') ? anyOf(e.fn) : e]);
     }
   }
   const known = spread.filter(Boolean);
@@ -140,11 +143,12 @@ export function exprOf(n, scope = new Map()) {
   if (!n) return null;
   const go = (x) => exprOf(x, scope);
   const field = (name) => n.childForFieldName(name);
-  if (SEEN_THROUGH.has(n.type)) return go(real(n)[0]);
-  if (FUNCTIONS.has(n.type)) return { fn: answersNothing(n) || (scope.has(NO_PROMISES) && has(n, 'async')) ? [] : readFunction(n, scope).found };
-  const text = stringOf(n);
+  const type = n.type; // every read of it crosses into the parser
+  if (SEEN_THROUGH.has(type)) return go(real(n)[0]);
+  if (FUNCTIONS.has(type)) return { fn: answersNothing(n) || (scope.has(NO_PROMISES) && has(n, 'async')) ? [] : readFunction(n, scope).found };
+  const text = stringOf(n, type);
   if (text !== null) return text.length > LONGEST_TEXT ? null : { text };
-  switch (n.type) {
+  switch (type) {
     case 'identifier': case 'shorthand_property_identifier': return named(n.text, scope);
     case 'member_expression': {
       const at = field('property').text;
@@ -169,7 +173,7 @@ export function exprOf(n, scope = new Map()) {
       default: return null;
     }
     case 'new_expression': case 'call_expression': {
-      const made = n.type === 'new_expression';
+      const made = type === 'new_expression';
       const callee = go(field(made ? 'constructor' : 'function'));
       const args = real(field('arguments')).map(go);
       while (args.length && !args.at(-1)) args.pop();
@@ -434,7 +438,7 @@ export function valuesOf(root, { every = false } = {}) {
     const kept = every ? e : sized(keyed(e));
     if (kept && !(after !== undefined && changes(name, text, after, holdsMore(kept), constant))) values.push([name, kept]);
   };
-  const renders = (name, n) => !every && n && FUNCTIONS.has(n.type) && RENDERS.test(name);
+  const renders = (name) => !every && RENDERS.test(name);
 
   function readMembers(type, body) {
     for (const m of body?.namedChildren ?? []) {
@@ -452,18 +456,20 @@ export function valuesOf(root, { every = false } = {}) {
   }
 
   function readTop(n) {
-    if (n.type === 'export_statement') {
+    const type = n.type;
+    if (NO_VALUE.has(type)) return;
+    if (type === 'export_statement') {
       const d = n.childForFieldName('declaration');
       if (d) readTop(d);
       if (!has(n, 'default')) return;
       const name = d?.childForFieldName('name')?.text;
       keep('default', name ? { ref: name } : read(n.childForFieldName('value')));
-    } else if (n.type === 'lexical_declaration' || n.type === 'variable_declaration') {
+    } else if (type === 'lexical_declaration' || type === 'variable_declaration') {
       const constant = has(n, 'const');
       for (const d of kids(n, 'variable_declarator')) {
         const name = d.childForFieldName('name');
         const value = d.childForFieldName('value');
-        if (!value || renders(name.text, value)) continue;
+        if (!value || (renders(name.text) && FUNCTIONS.has(value.type))) continue;
         const from = read(value);
         if (!PATTERNS.has(name.type)) keep(name.text, from, d.endIndex, constant);
         else if (from) for (const [own, part] of bound(name, () => from)) keep(own, part(), d.endIndex, constant);
@@ -471,8 +477,8 @@ export function valuesOf(root, { every = false } = {}) {
     } else {
       const name = n.childForFieldName('name')?.text;
       if (!name) return;
-      if (CLASSES.has(n.type) || n.type === 'enum_declaration') readMembers(name, n.childForFieldName('body'));
-      else if (FUNCTIONS.has(n.type) && !renders(name, n)) keep(name, read(n));
+      if (CLASSES.has(type) || type === 'enum_declaration') readMembers(name, n.childForFieldName('body'));
+      else if (FUNCTIONS.has(type) && !renders(name)) keep(name, read(n));
     }
   }
   root.namedChildren.forEach(readTop);

@@ -128,7 +128,8 @@ function pieceOf(n, first, consts) {
  * concatenation; null when the expression is no key (a call, a number).
  */
 function partsOf(n, T, consts, first = true) {
-  if (T.strings.includes(n.type)) {
+  const type = n.type;
+  if (T.strings.includes(type)) {
     const out = [];
     let content = false;
     for (const c of n.namedChildren) {
@@ -146,14 +147,14 @@ function partsOf(n, T, consts, first = true) {
     if (!out.length && !content) out.push(lit(n.namedChildCount ? '' : n.text.replace(/^[@$]*"+|"+$/g, '')));
     return out;
   }
-  if (n.type === T.concat) {
+  if (type === T.concat) {
     if (n.child(1)?.type !== '+') return null;
     const left = partsOf(n.namedChildren[0], T, consts, first);
     const right = left && partsOf(n.namedChildren[n.namedChildCount - 1], T, consts, false);
     return right && [...left, ...right];
   }
-  if (n.type === 'parenthesized_expression') return n.namedChildren[0] ? partsOf(n.namedChildren[0], T, consts, first) : null;
-  if (T.names.includes(n.type)) return pieceOf(n, first, consts);
+  if (type === 'parenthesized_expression') return n.namedChildren[0] ? partsOf(n.namedChildren[0], T, consts, first) : null;
+  if (T.names.includes(type)) return pieceOf(n, first, consts);
   return null;
 }
 
@@ -165,8 +166,9 @@ function argOfNode(n, T, consts) {
 function readArg(n, T, consts) {
   const parts = partsOf(n, T, consts);
   if (parts) return { parts };
-  if (n.type === 'parenthesized_expression' && n.namedChildren[0]) return readArg(n.namedChildren[0], T, consts);
-  if (T.objects.includes(n.type)) {
+  const type = n.type;
+  if (type === 'parenthesized_expression' && n.namedChildren[0]) return readArg(n.namedChildren[0], T, consts);
+  if (T.objects.includes(type)) {
     const obj = {};
     for (const p of n.namedChildren) {
       // `{ baseQuery }`: the option is the name itself
@@ -178,17 +180,17 @@ function readArg(n, T, consts) {
     }
     return { obj };
   }
-  if (T.fns.includes(n.type)) {
+  if (T.fns.includes(type)) {
     const body = n.childForFieldName('body');
     const ret = body?.type === 'statement_block' || body?.type === 'block'
       ? body.namedChildren.find((c) => c.type === 'return_statement')?.namedChildren[0]
       : body;
     return { fn: true, ...(ret && { ret: argOfNode(ret, T, consts) }) };
   }
-  if (T.arrays.includes(n.type)) return { arr: n.namedChildren.map((c) => argOfNode(c, T, consts)) };
-  if (n.type === 'true') return { bool: true };
+  if (T.arrays.includes(type)) return { arr: n.namedChildren.map((c) => argOfNode(c, T, consts)) };
+  if (type === 'true') return { bool: true };
   // a call passed along, `dispatch(load())`: what it calls names it
-  if (T.calls.includes(n.type)) return { other: true, call: flat(n.childForFieldName('function')?.text ?? '') };
+  if (T.calls.includes(type)) return { other: true, call: flat(n.childForFieldName('function')?.text ?? '') };
   return { other: true };
 }
 
@@ -244,13 +246,14 @@ function enclosing(n, T) {
 /** A callee's own name and what it is called on. */
 function calleeOf(f, T) {
   if (!f) return null;
-  if (f.type === 'identifier' || f.type === 'simple_identifier') return { name: f.text, recv: '' };
-  if (f.type === 'generic_name') return { name: f.namedChildren[0].text, recv: '' };
-  if (f.type === 'navigation_expression') {
+  const type = f.type; // every read of it crosses into the parser
+  if (type === 'identifier' || type === 'simple_identifier') return { name: f.text, recv: '' };
+  if (type === 'generic_name') return { name: f.namedChildren[0].text, recv: '' };
+  if (type === 'navigation_expression') {
     const name = f.namedChildren.at(-1)?.namedChildren.find((c) => c.type === 'simple_identifier')?.text;
     return name ? { name, recv: flat(f.namedChildren[0].text) } : null;
   }
-  if (f.type !== T.access?.type) return null;
+  if (type !== T.access?.type) return null;
   const nameNode = f.childForFieldName(T.access.name);
   const name = nameNode?.type === 'generic_name' ? nameNode.namedChildren[0].text : nameNode?.text;
   return name ? { name, recv: flat(f.childForFieldName(T.access.obj)?.text ?? '') } : null;
@@ -529,7 +532,8 @@ function exportSites(root) {
       continue;
     }
     const d = e.childForFieldName('declaration');
-    if (d?.type === 'lexical_declaration' || d?.type === 'variable_declaration') {
+    const type = d?.type;
+    if (type === 'lexical_declaration' || type === 'variable_declaration') {
       for (const v of d.namedChildren) if (v.type === 'variable_declarator') add(v.childForFieldName('name')?.text, v);
     } else if (d) add(d.childForFieldName('name')?.text, d);
     for (const s of e.namedChildren.find((c) => c.type === 'export_clause')?.namedChildren ?? []) {
