@@ -20,8 +20,12 @@
 const FUNCTIONS = new Set(['arrow_function', 'function_expression', 'function_declaration', 'generator_function_declaration', 'method_definition']);
 const CLASSES = new Set(['class_declaration', 'abstract_class_declaration']);
 const SEEN_THROUGH = new Set(['parenthesized_expression', 'as_expression', 'satisfies_expression', 'non_null_expression', 'await_expression', 'spread_element', 'type_assertion', 'instantiation_expression']);
-// what is read of a body: its returns and the names it declares, but nothing of a function within
-const IN_BODY = [...FUNCTIONS, 'class_body', 'return_statement', 'variable_declarator', 'for_in_statement'];
+/**
+ * What is read of a body: its returns and the names it declares, but nothing of a function within. A walk
+ * shared with shareWalk() has to bring these.
+ */
+export const IN_BODY = [...FUNCTIONS, 'class_body', 'return_statement', 'variable_declarator', 'for_in_statement'];
+const READ_OF_BODY = new Set(IN_BODY);
 const PATTERNS = new Set(['object_pattern', 'array_pattern']);
 
 const ACTION_TYPE = 'type'; // the member an action says its type in
@@ -121,6 +125,8 @@ function objectOf(n, scope) {
 /** One of several; what was not read stands among them once, or the rest would pass for all there is. */
 const anyOf = (es) => { const any = answers(es); return any.length > 1 ? { any } : any[0] ?? null; };
 const answers = (es) => { const known = es.filter(Boolean); return known.length && known.length < es.length ? [...known, null] : known; };
+/** Whether a function says nowhere in its body that it returns. */
+const answersNothing = (fn) => { const body = fn.childForFieldName('body'); return body?.type === 'statement_block' && !/\breturn\b/.test(body.text); };
 const isNothing = (n) => !n || n.type === 'null' || n.type === 'undefined';
 const named = (name, scope) => (scope.has(name) ? scope.get(name)() : { ref: name });
 
@@ -134,7 +140,7 @@ export function exprOf(n, scope = new Map()) {
   const go = (x) => exprOf(x, scope);
   const field = (name) => n.childForFieldName(name);
   if (SEEN_THROUGH.has(n.type)) return go(real(n)[0]);
-  if (FUNCTIONS.has(n.type)) return { fn: scope.has(NO_PROMISES) && has(n, 'async') ? [] : readFunction(n, scope).found };
+  if (FUNCTIONS.has(n.type)) return { fn: answersNothing(n) || (scope.has(NO_PROMISES) && has(n, 'async')) ? [] : readFunction(n, scope).found };
   const text = stringOf(n);
   if (text !== null) return text.length > LONGEST_TEXT ? null : { text };
   switch (n.type) {
@@ -200,6 +206,29 @@ function bound(pattern, from) {
   }
 }
 
+const walks = new WeakMap();
+
+/**
+ * Have the functions of a tree read from a walk of it already made: one of its own for every function costs more.
+ * @param {import('web-tree-sitter').Node} root
+ * @param {{nodes: import('web-tree-sitter').Node[], types: string[]}} walk every node of the types in IN_BODY, in document order
+ */
+export function shareWalk(root, walk) { walks.set(root.tree, { walk }); }
+
+/** The nodes within a body of the types that are read of it. */
+function nodesIn(body) {
+  const shared = walks.get(body.tree);
+  if (!shared) return body.descendantsOfType(IN_BODY);
+  shared.nodes ??= shared.walk.nodes.filter((_, i) => READ_OF_BODY.has(shared.walk.types[i]));
+  const { nodes } = shared;
+  let from = 0;
+  for (let to = nodes.length; from < to;) { const mid = (from + to) >> 1; if (nodes[mid].startIndex < body.startIndex) from = mid + 1; else to = mid; }
+  const end = body.endIndex;
+  let to = from;
+  while (to < nodes.length && nodes[to].startIndex < end) to++;
+  return nodes.slice(from, to);
+}
+
 /**
  * What a function returns, and what the names in it hold. A name is read only when something returned
  * leads to it: most of a function has no part in what it returns.
@@ -236,7 +265,7 @@ export function readFunction(fn, around = new Map(), { running = false, given = 
   if (body.type !== 'statement_block') return { found: [exprOf(body, scope)].filter(Boolean), scope };
   const found = [];
   let inside = -1; // the end of the function within that is being passed over
-  for (const n of body.descendantsOfType(IN_BODY)) {
+  for (const n of nodesIn(body)) {
     if (n.startIndex < inside) continue;
     if (n.type === 'return_statement') { if (asked && !isNothing(real(n)[0])) found.push(exprOf(real(n)[0], scope)); }
     else if (n.type === 'variable_declarator') bind(n.childForFieldName('name'), () => exprOf(n.childForFieldName('value'), scope), n.endIndex - body.startIndex, n);

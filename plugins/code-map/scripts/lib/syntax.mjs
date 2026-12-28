@@ -259,6 +259,37 @@ function renamed(n) {
   return out;
 }
 
+const JS_IMPORT = /^import\s+(?:([\w$]+)\s*(?:,\s*(?=[*{])|(?=\s)))?(?:\*\s*as\s+([\w$]+)\s+|\{([^{}]*)\}\s*)?from\s*(["'])([^"'\\\n]*)\4\s*;?$/;
+const JS_IMPORTED = /^(?:type\s+)?([\w$]+)(?:\s+as\s+([\w$]+))?$/;
+/** Words that say something else in an import than a name does. */
+const NO_NAME = new Set(['type', 'typeof', 'default']);
+
+/**
+ * A JS import of the common forms, read from its text: a tree gives its names one crossing into the parser
+ * at a time, and a file has many.
+ * @param {string} text the statement
+ * @returns {{spec: string, binds: string[], renames: Array<[string, string]>, refs: string[]}|null} what boundNames(),
+ *   renamed() and leaves() read of it, in their order; null for any other form
+ */
+function plainImport(text) {
+  const [, whole, space, list, , spec] = JS_IMPORT.exec(text) ?? [];
+  if (spec === undefined || NO_NAME.has(whole)) return null;
+  const binds = [];
+  const renames = [];
+  const refs = [];
+  const add = (name, orig) => { binds.push(name); if (orig) renames.push([name, orig]); };
+  if (whole) { add(whole, 'default'); refs.push(whole); }
+  if (space) { add(space, '*'); refs.push(space); }
+  for (const item of list?.split(',') ?? []) {
+    if (!item.trim()) continue;
+    const [, name, alias] = JS_IMPORTED.exec(item.trim()) ?? [];
+    if (!name || NO_NAME.has(name) || NO_NAME.has(alias)) return null;
+    add(alias ?? name, alias && name);
+    refs.push(name, ...(alias ? [alias] : []));
+  }
+  return { spec, binds: binds.reverse(), renames, refs: refs.reverse() };
+}
+
 function scriptLang(script) {
   const tag = script.namedChildren.find((c) => c.type === 'start_tag');
   for (const a of tag?.namedChildren ?? []) {
@@ -373,7 +404,7 @@ export function readSyntax(root, pack = {}, walk = walkTree(root, pack)) {
   // where a type name can stand: every name but the spans `notHead` collects, swept at the end
   const heads = narrow ? { names: [], spans: [] } : null;
   const how = {
-    pack, raw, sep: pack.sep ?? '.', heads,
+    pack, raw, mayBe: starter(walk.text, pack), sep: pack.sep ?? '.', heads,
     // a quoted import in a language with a rule resolver names a file, not a module
     asPath: (s) => (pack.resolve && !raw ? `path:${s}` : s),
   };
@@ -539,11 +570,12 @@ function typesOf(language, narrow) {
  * @param {import('web-tree-sitter').Node} root
  * @param {{resolve?: object}} [pack] the language pack of the file, as readSyntax() is given it
  * @param {string[]} [extra] node types the other reader wants; the same array for every call of one reader
- * @param {{forGraph?: boolean}} [opts] forGraph: the walk feeds facts without `refs` (packs.mjs
+ * @param {{forGraph?: boolean, text?: string}} [opts] text: the source, by which nodes of no interest are told
+ *   without asking the parser; forGraph: the walk feeds facts without `refs` (packs.mjs
  *   readsRefs), so plain names, the most common nodes, are not walked unless `extra` asks for them
- * @returns {{nodes: import('web-tree-sitter').Node[], types: string[]}}
+ * @returns {{nodes: import('web-tree-sitter').Node[], types: string[], text?: string}}
  */
-export function walkTree(root, pack = {}, extra = [], { forGraph = false } = {}) {
+export function walkTree(root, pack = {}, extra = [], { forGraph = false, text } = {}) {
   const narrow = narrows(pack);
   const { wanted, unions } = typesOf(root.tree.language, narrow);
   // a language that narrows imports by type names reads every name, for the graph too
@@ -554,14 +586,34 @@ export function walkTree(root, pack = {}, extra = [], { forGraph = false } = {})
     lists.set(extra, extra.length || bare ? TypeList.of([...new Set([...base, ...extra])]) : wanted);
   }
   const nodes = root.descendantsOfType(lists.get(extra));
-  return { nodes, types: nodes.map((n) => n.type) };
+  return { nodes, types: nodes.map((n) => n.type), text };
+}
+
+const PROPS = Object.keys(COMPONENT_PROPS).flatMap((p) => [p, `'${p}`, `"${p}`]);
+/**
+ * Whether a call or a pair of JS may be one that says something of the file, by what it starts with: its name is
+ * the first thing in it, and most are turned away without a crossing into the parser.
+ * @returns {(n: import('web-tree-sitter').Node, t: string) => boolean} always true for another language
+ */
+function starter(text, pack) {
+  if (text === undefined || pack.lang !== 'js') return () => true;
+  const calls = Object.keys(pack.importCalls ?? {});
+  return (n, t) => (t === 'pair' ? PROPS : calls).some((name) => text.startsWith(name, n.startIndex));
 }
 
 /**
  * Read one node into `out`.
  * @returns {boolean} true when nothing inside the node is to be read: an import, or a `from __future__` line
  */
-function visit(n, t, k, top, out, { pack, raw, sep, asPath, heads }) {
+function visit(n, t, k, top, out, { pack, raw, sep, asPath, heads, mayBe }) {
+  const plain = t === 'import_statement' && pack.lang === 'js' && !raw ? plainImport(n.text) : null;
+  if (plain) {
+    out.imports.push(asPath(plain.spec));
+    for (const name of plain.binds) out.binds.push([name, plain.spec]);
+    out.renames.push(...plain.renames);
+    out.refs.push(...plain.refs);
+    return true;
+  }
   const source = k & K.EXPORT ? n.childForFieldName('source') : null;
   // JS names the module in a field of its own; the other strings of the statement are import attributes
   const named = source ?? (pack.lang === 'js' && k & K.IMPORT ? n.childForFieldName('source') : null);
@@ -591,7 +643,7 @@ function visit(n, t, k, top, out, { pack, raw, sep, asPath, heads }) {
     return true;
   }
 
-  if (k & K.CALL) {
+  if (k & K.CALL && mayBe(n, t)) {
     const name = callee(n);
     const kind = own(pack.importCalls ?? {}, name);
     if (kind === 'literal') {
@@ -634,7 +686,7 @@ function visit(n, t, k, top, out, { pack, raw, sep, asPath, heads }) {
     const code = n.namedChildren.find((c) => c.type === 'raw_text');
     if (code) out.embeds.push({ grammar: own(SCRIPT_LANGS, scriptLang(n)) ?? 'javascript', text: code.text, at: code.startIndex });
   }
-  if (t === 'pair') {
+  if (t === 'pair' && mayBe(n, t)) {
     // the key first: the decorator test walks up the tree, and few keys could be one of its props
     const key = n.childForFieldName('key')?.text;
     const role = key ? own(COMPONENT_PROPS, key) : null;

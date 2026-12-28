@@ -87,3 +87,16 @@ test('a re-export with an import attribute is lost: the grammar cannot parse it'
   const actual = await importsOf("export { default as s } from './a.js' with { type: 'json' };\n", file);
   assertGap(`imports:${file}`, { expected: ['./a.js'], actual });
 });
+
+test('an import says the same read from its text as from the tree, which one with a comment in it is read from', needsInstall, async () => {
+  const grammars = await openGrammars(installed);
+  const read = async (text) => {
+    const { facts: [{ imports, binds, renames, refs }] } = await extractFacts([{ path: 'src/a.ts', text: `${text}\n` }], { grammars });
+    return { imports, binds: Object.entries(binds), renames, refs };
+  };
+  for (const line of [
+    "import a from './a'", "import * as a from './a';", "import { a, b as c } from './a'", "import a, { b, c as d, } from \"./a\"", "import a, * as b from './a'",
+    "import {\n  a,\n  b as c,\n} from './a'", "import { type A, type B as C, d } from './a'", "import {} from './a'", "import './a'", "import type { A } from './a'",
+    "import type A from './a'", "import type from './a'", "import { type } from './a'", "import { type as a } from './a'", "import { default as a } from './a'", "import { 'a-b' as a } from './a'",
+  ]) assert.deepEqual(await read(line), await read(line.replace(/^import/, 'import /* c */')), line);
+});

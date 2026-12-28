@@ -8,7 +8,7 @@
 
 import { constantsOf } from './constants-csharp.mjs';
 import { withoutModel } from './ef-generated.mjs';
-import { valuesOf } from './exprs.mjs';
+import { shareWalk, valuesOf } from './exprs.mjs';
 import { injectionsOf } from './injections.mjs';
 import { injects } from './injections-nest.mjs';
 import { fileTagOf, grammarOf, langOf, narrowOf, packOf, readsRefs } from './packs.mjs';
@@ -117,7 +117,8 @@ export async function extractFacts(sources, { grammars = null, forGraph = false 
   async function readTree(grammar, text, pack, depth, path) {
     const tree = await grammars.parse(grammar, text);
     // both readers from one walk of the tree
-    const walk = walkTree(tree.rootNode, pack, pointTypes(grammar), { forGraph });
+    const walk = walkTree(tree.rootNode, pack, pointTypes(grammar), { forGraph, text });
+    if (FAMILIES[grammar] === 'js') shareWalk(tree.rootNode, walk);
     const read = readSyntax(tree.rootNode, pack, walk);
     read.points = pointsOf(tree.rootNode, grammar, path, walk);
     read.handed = FAMILIES[grammar] === 'js' ? handedOf(text, walk, new Map(read.binds), new Set(read.points.flatMap((p) => p.wraps?.fn ?? []))) : [];

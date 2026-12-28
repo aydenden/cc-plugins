@@ -7,7 +7,7 @@
  * turn the sites they match into points. Framework knowledge lives in the rows only.
  */
 
-import { exprOf, keptAction, keptKey, keptOptions, leads, scopeAt } from './exprs.mjs';
+import { IN_BODY, exprOf, keptAction, keptKey, keptOptions, leads, scopeAt } from './exprs.mjs';
 import { appPrefixOf, endpointGroupOf, endpointOf } from './fast-endpoints.mjs';
 import { CLIENT_CALL, HOLDERS, ROWS } from './point-packs.mjs';
 import { builderOf, extensionOf, groupOf, mountOf } from './route-groups.mjs';
@@ -629,9 +629,9 @@ function planOf(family) {
     readers.forEach(([kind, types, fn], rank) => {
       for (const t of types) (byType.get(t) ?? byType.set(t, []).get(t)).push({ rank, fn, kind });
     });
-    // the declarators naming constants, and the objects a key's home is read from
+    // the declarators naming constants, the objects a key's home is read from, and what is read of the functions of JS
     const keys = readers.some(([kind]) => kind === 'key');
-    const types = [...new Set([...byType.keys(), 'variable_declarator', ...(keys ? ['object'] : [])])];
+    const types = [...new Set([...byType.keys(), 'variable_declarator', ...(keys ? ['object'] : []), ...(family === 'js' ? IN_BODY : [])])];
     // rows taking a receiver another rule bound; such a rule made only of call rows binds nothing in
     // a file none of whose calls its callees name
     const fromRows = rows.filter((r) => r.match.from);
@@ -1135,10 +1135,17 @@ export function pointsOf(root, grammar, path, walk) {
     return how ? s.args.slice(0, how === 'front' ? -1 : undefined).map((a) => ({ ...s, args: [a] })) : [s];
   };
   const sites = sitesOf(root, plan, shared).flatMap(apart);
+  // the sites are gone through twice, and what a row makes of one is the same both times
+  const made = new Map(sites.map((s) => [s, new Map()]));
+  const pointsBy = (row, s) => {
+    const known = made.get(s);
+    if (!known.has(row)) known.set(row, [pointOf(row, s, path) ?? []].flat());
+    return known.get(row);
+  };
   const first = (s, boundBy, usable) => {
     for (const row of s.rows ?? rows) {
       if (row.also || !usable(row) || !matches(row, s, boundBy, path)) continue;
-      const ps = [pointOf(row, s, path) ?? []].flat();
+      const ps = pointsBy(row, s);
       if (ps.length) return { row, ps };
     }
     return null;
