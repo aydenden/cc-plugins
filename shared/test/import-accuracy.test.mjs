@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { listedDisk } from '../import-accuracy/oracle.mjs';
 import { UNJUDGED, asPackages, baselineFor, differences, recordOf, scoreRepo, withReasons } from '../import-accuracy/score.mjs';
 
 const read = (resolved) => ({ imports: Object.keys(resolved), resolved });
@@ -117,5 +120,19 @@ test('a usage error exits 2, apart from the 1 that means different', () => {
   const script = fileURLToPath(new URL('../import-accuracy/import-accuracy.mjs', import.meta.url));
   for (const args of [['--nope'], ['--repo', 'nope']]) {
     assert.equal(spawnSync(process.execPath, [script, ...args]).status, 2, args.join(' '));
+  }
+});
+
+test('the listed disk says of a path what the disk does', (t) => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'listed-disk-')));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, 'Sub/inner'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'Sub/a.ts'), '');
+  // a junction needs no privilege on Windows
+  fs.symlinkSync(path.join(dir, 'Sub'), path.join(dir, 'link'), 'junction');
+  const disk = listedDisk();
+  const isA = (p, what) => Boolean(fs.statSync(p, { throwIfNoEntry: false })?.[what]());
+  for (const p of ['Sub', 'Sub/', 'Sub/a.ts', 'Sub/inner', 'Sub/b.ts', 'Sub/a.ts/x', 'none/x.ts', 'link', 'link/a.ts', 'sub/A.ts', 'Sub/../Sub/a.ts'].map((x) => `${dir}/${x}`).concat(path.parse(dir).root)) {
+    for (const q of [p, p.replaceAll('\\', '/')]) assert.deepEqual([disk.fileExists(q), disk.directoryExists(q)], [isA(q, 'isFile'), isA(q, 'isDirectory')], q);
   }
 });

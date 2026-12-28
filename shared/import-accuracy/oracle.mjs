@@ -109,6 +109,34 @@ function specifiers(file, text) {
 }
 
 /**
+ * Whether a file or a folder is on disk, each folder listed once: the resolver asks for some ten names that
+ * are not there for each one that is. Nothing may be written while it is in use.
+ * @returns {{fileExists: (p: string) => boolean, directoryExists: (p: string) => boolean}}
+ */
+export function listedDisk() {
+  const folders = new Map();
+  const cased = ts.sys.useCaseSensitiveFileNames ? (name) => name : (name) => name.toLowerCase();
+  const list = (dir) => {
+    if (!folders.has(dir)) {
+      let entries;
+      try { entries = new Map(fs.readdirSync(dir, { withFileTypes: true }).map((e) => [cased(e.name), e])); } catch (e) {
+        entries = ['ENOENT', 'ENOTDIR'].includes(e.code) ? new Map() : null;
+      }
+      folders.set(dir, entries);
+    }
+    return folders.get(dir);
+  };
+  const ask = (is, disk) => (asked) => {
+    const p = path.resolve(asked);
+    const entries = list(path.dirname(p));
+    const entry = entries?.get(cased(path.basename(p)));
+    // a folder that may not be listed, a drive, and what a link leads to are asked for as they are
+    return !entries || p === path.dirname(p) || entry?.isSymbolicLink() ? disk(asked) : Boolean(entry && is(entry));
+  };
+  return { fileExists: ask((e) => e.isFile(), ts.sys.fileExists), directoryExists: ask((e) => e.isDirectory(), ts.sys.directoryExists) };
+}
+
+/**
  * What TypeScript's resolver says a specifier written in a file names.
  * @param {string} root absolute repo root
  * @param {string[]} files repo-relative tracked files
@@ -144,12 +172,13 @@ export function resolverOf(root, files) {
     const at = real(resolved);
     return COMPONENT.test(spec) && AS_MODULE.test(at) && ts.sys.fileExists(at.slice(0, -3)) ? at.slice(0, -3) : at;
   };
+  const disk = listedDisk();
   const scopes = new Set([...packages.keys()].map((n) => `${linked}${n.split('/')[0]}`));
   const host = {
     ...ts.sys,
-    fileExists: (p) => ts.sys.fileExists(real(p)),
+    fileExists: (p) => disk.fileExists(real(p)),
     readFile: (p) => ts.sys.readFile(real(p)),
-    directoryExists: (p) => slashed(p) === linked.slice(0, -1) || scopes.has(slashed(p)) || ts.sys.directoryExists(real(p)),
+    directoryExists: (p) => slashed(p) === linked.slice(0, -1) || scopes.has(slashed(p)) || disk.directoryExists(real(p)),
     realpath: (p) => real(p),
     getCurrentDirectory: () => root,
   };

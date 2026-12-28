@@ -25,7 +25,7 @@ const LIB = new URL('../../plugins/code-map/scripts/lib/', import.meta.url);
 const setupError = (message) => { console.error(message); process.exit(2); };
 const isTest = (f) => /[._-](spec|test|stories)\.[cm]?tsx?$|(^|\/)(tests?|testing|__tests__|__mocks__|e2e)\/|(^|\/)testing\.ts$/.test(f);
 
-const { stateProgram, stateSites } = await import('./state-oracle.mjs').catch((e) => {
+const { stateSites } = await import('./state-oracle.mjs').catch((e) => {
   if (e.code !== 'ERR_MODULE_NOT_FOUND') throw e;
   return setupError('typescript is missing: run (cd shared/import-accuracy && npm ci --ignore-scripts)');
 });
@@ -36,7 +36,7 @@ async function score(name, commit, root, { grammars, extractFacts, buildGraph, i
   const files = filesOf(root);
   const text = (f) => fs.readFileSync(path.join(root, f), 'utf8');
   const sources = files.filter((f) => /\.[cm]?tsx?$/.test(f));
-  const sites = await keep(`state-truth-${name}`, { commit, sources, oracle: oracleCode('state-oracle.mjs') }, () => stateSites(stateProgram(root, files, sources)));
+  const sites = await keep(`state-truth-${name}`, { commit, sources, oracle: oracleCode('state-oracle.mjs') }, () => stateSites(root, files, sources));
   const facts = await keptFacts(name, sources.map((f) => ({ path: f, text: text(f) })), { grammars, extractFacts });
   const { links = [], unresolved = [] } = buildGraph(facts, makeContext(files, Object.fromEntries(files.filter(isManifest).map((f) => [f, text(f)]))));
   return { sites, ...scoreState(sites, links, unresolved, isTest) };

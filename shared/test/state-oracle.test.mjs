@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, test } from 'node:test';
 
-import { stateProgram, stateSites } from '../import-accuracy/state-oracle.mjs';
+import { stateSites } from '../import-accuracy/state-oracle.mjs';
 import { scoreState } from '../import-accuracy/state-score.mjs';
 
 const RQ = "import { useQuery, queryOptions, infiniteQueryOptions } from '@tanstack/react-query';\n";
@@ -19,7 +19,7 @@ function sitesOf(t, sources) {
     fs.writeFileSync(path.join(root, f), text);
   }
   const files = Object.keys(sources);
-  return stateSites(stateProgram(root, files, files.filter((f) => /\.tsx?$/.test(f))));
+  return stateSites(root, files, files.filter((f) => /\.tsx?$/.test(f)));
 }
 /** The pairs the oracle wants, as `write file:line → read file`. */
 const wanted = (sites) => scoreState(sites, [], [], () => false).wanted.map((p) => `${p.from}:${p.line} → ${p.to}`).sort();
@@ -62,6 +62,24 @@ describe('actions', () => {
   test('`on` of another library reads no action', (t) => {
     assert.deepEqual(sitesOf(t, { 'a.ts': "import { on } from './dom'; on('click', () => 0); const x: any = 0; x.on('end', null);", 'dom.ts': 'export const on = (...a: any[]) => a;' }), []);
   });
+});
+
+describe('modules', () => {
+  const two = {
+    'tsconfig.json': JSON.stringify({ compilerOptions: { moduleResolution: 'bundler', module: 'esnext', paths: { '#defs': ['./one.ts'] } }, files: ['a.ts'] }),
+    'tsconfig.web.json': JSON.stringify({ compilerOptions: { moduleResolution: 'bundler', module: 'esnext', paths: { '#defs': ['./two.ts'] } }, files: ['b.ts'] }),
+    'one.ts': `${NGRX}export const load = createAction('[W] One');`, 'two.ts': `${NGRX}export const load = createAction('[W] Two');`,
+    'r.ts': `${NGRX}import { load } from './one';\nexport const e = (a) => a.pipe(ofType(load));`,
+    'a.ts': "import { load } from '#defs';\nexport const w = (s) => s.dispatch(load());",
+  };
+
+  test('a name two files of one folder mean differently is an error where a key depends on it, and none elsewhere', (t) => {
+    assert.throws(() => sitesOf(t, { ...two, 'b.ts': "import { load } from '#defs';\nexport const w = (s) => s.dispatch(load());" }), /b\.ts.*#defs/);
+    assert.throws(() => sitesOf(t, { ...two, 'b.ts': "export * from '#defs';" }), /b\.ts.*#defs/);
+    assert.deepEqual(wanted(sitesOf(t, { ...two, 'b.ts': "import { load } from '#defs';\nexport const w = () => load();" })), ['a.ts:2 → r.ts']);
+  });
+
+  test('a repo of no source has no site', (t) => assert.deepEqual(sitesOf(t, { 'package.json': '{}' }), []));
 });
 
 describe('query keys', () => {
