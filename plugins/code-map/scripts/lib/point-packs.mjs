@@ -25,8 +25,6 @@
  *     `$file` the URL the file's path spells, an `index` file naming its directory; any other
  *     `$`-text spells the key from the site's names `$name`, `$cls`, `$fn` (`$cls.$name`) and
  *     `$tail`, the receiver past its root with `/` between; a missing name drops the row.
- *     `$argtail` the name passed first past its root (`fulfilled` of `fetchUser.fulfilled`), empty
- *     when there is none
  *   - `segments` the key is an array, one segment per element; a name past the first, an object or
  *     anything else is a parameter
  *   - `selector` the key is the path the function passed returns, past its parameter and without a
@@ -56,13 +54,16 @@
  *   - `in` the name of a function option whose return value holds the key and method
  *   - `id`, `base`, `onto` `$as` the bound name, `$recv` the receiver, `$cls` the class, `$argN` a name
  *     passed, `$opt:<name>` a name passed as an option, `$outer:<regex>` the nearest call around this
- *     one with a matching callee — its receiver, or else its bound name; `$arghead` the root of the
- *     name passed first, or what the call passed first calls (`dispatch(load())`); a list takes the
- *     first found. A row needing `$argN`, `$arghead`, `$opt:` or `$outer:` does not apply where that
+ *     one with a matching callee — its receiver, or else its bound name; `$argname` the whole name
+ *     passed first (`A.load.fulfilled`), or what the call passed first calls (`dispatch(A.load())`): the
+ *     graph finds which part of it is the prefix, and the rest is the key's; a list takes the
+ *     first found. A row needing `$argN`, `$argname`, `$opt:` or `$outer:` does not apply where that
  *     name is missing. A write with an `id` is also the prefix of the points based on it
  *   - `schema` the argument, named argument or list of either naming the schema a table is in
  *   - `entity` a table mapping's class: `$cls`, `$typeArg0` a member type's first type argument
  *     (`DbSet<User>`), `$recvType` the type argument on the receiver (`Entity<Order>()`)
+ * - `apart` the call is read once for each argument, as if it were the only one: `all` of them, or `front`,
+ *   all but the last — the function they are handled by. Every row that could take the call says the same
  * - `anyCase` a route that takes a URL in any case
  * - `mounted` a prefix reached only through its mounts — a router
  * - `tokens` `aspnet`: route tokens and rooted templates, those of a class prefix left for routes.mjs; `sveltekit`: a rest parameter that also
@@ -101,7 +102,7 @@ const QUERY = { langs: JS, kind: 'state', scope: 'query' };
 const ACTION = { langs: JS, kind: 'state', scope: 'action' };
 const STORE = { langs: JS, kind: 'state', scope: 'store' };
 const DOCUMENT = { langs: JS, kind: 'state', scope: 'document', conf: 'inferred' };
-const ACTION_CASE = '^(on|ofType)$|\\.addCase$';
+const ACTION_CASE = '^on$|\\.addCase$';
 const DISPATCH = '(^|\\.)dispatch$';
 const EF_SOURCE = `^(?!.*${EF_GENERATED})`;
 const ESCAPE = { kind: 'table', role: 'escape', take: {} };
@@ -217,10 +218,12 @@ export const ROWS = [
   // --- FE state: Redux and NgRx action types, handled and sent by the creator's name ---
   { rule: 'redux-thunk', ...ACTION, role: 'write', match: { site: 'call', callee: '^createAsyncThunk$' }, take: { key: 0, literal: true, id: '$as', prefix: true } },
   { rule: 'action-creator', ...ACTION, role: 'prefix', match: { site: 'call', callee: '^createAction$' }, take: { key: 0, literal: true, id: '$as' } },
-  { rule: 'action-case-type', ...ACTION, role: 'read', match: { site: 'call', callee: ACTION_CASE }, take: { key: 0, literal: true } },
-  { rule: 'action-case', ...ACTION, role: 'read', match: { site: 'call', callee: ACTION_CASE }, take: { key: '$argtail', base: '$arghead' } },
+  { rule: 'action-case-type', ...ACTION, role: 'read', apart: 'front', match: { site: 'call', callee: ACTION_CASE }, take: { key: 0, literal: true } },
+  { rule: 'action-case', ...ACTION, role: 'read', apart: 'front', match: { site: 'call', callee: ACTION_CASE }, take: { base: '$argname' } },
+  { rule: 'action-filter-type', ...ACTION, role: 'read', apart: 'all', match: { site: 'call', callee: '^ofType$' }, take: { key: 0, literal: true } },
+  { rule: 'action-filter', ...ACTION, role: 'read', apart: 'all', match: { site: 'call', callee: '^ofType$' }, take: { base: '$argname' } },
   { rule: 'dispatch-type', ...ACTION, role: 'write', match: { site: 'call', callee: DISPATCH }, take: { key: 'type', literal: true } },
-  { rule: 'dispatch', ...ACTION, role: 'write', match: { site: 'call', callee: DISPATCH }, take: { key: '$argtail', base: '$arghead', prefix: true } },
+  { rule: 'dispatch', ...ACTION, role: 'write', match: { site: 'call', callee: DISPATCH }, take: { base: '$argname', prefix: true } },
 
   // --- FE state: store paths, owned by a slice or feature name and read by selectors ---
   { rule: 'store-slice', ...STORE, role: 'write', match: { site: 'call', callee: '^(createSlice|createFeature)$' }, take: { key: 'name', literal: true, prefix: true } },

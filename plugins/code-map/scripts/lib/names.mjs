@@ -18,17 +18,21 @@ export function declarationFinder(facts, filesOf) {
     if (!names.has(f)) names.set(f, new Set(f.defs.map((d) => d.name)));
     return names.get(f).has(name);
   };
-  const exported = (file, name, seen) => {
+  /** `names` is the exported name and the members after it; none when a whole module is meant, which no file declares. */
+  const exported = (file, names, seen) => {
     const f = byPath.get(file);
-    const id = `${file}\0${name}`;
-    if (!f || seen.has(id)) return null;
+    const [name, ...rest] = names;
+    const id = `${file}\0${names.join('.')}`;
+    if (!f || !name || seen.has(id)) return null;
     seen.add(id);
-    if (name === 'default' && f.di?.values?.default) return local(file, f.di.values.default.ref, seen);
+    const through = (spec, asked) => { for (const to of filesOf(f, spec)) { const at = exported(to, asked, seen); if (at) return at; } return null; };
+    const here = (ref) => local(file, [ref, ...rest].join('.'), seen);
+    if (name === 'default' && f.di?.values?.default) return here(f.di.values.default.ref);
     const passed = f.exports.filter((e) => e.name === name);
-    for (const e of passed.filter((x) => x.from && x.orig !== '*')) for (const to of filesOf(f, e.from)) { const at = exported(to, e.orig ?? name, seen); if (at) return at; }
+    for (const e of passed) if (e.from) { const at = through(e.from, e.orig === '*' ? rest : [e.orig ?? name, ...rest]); if (at) return at; }
     const own = passed.find((e) => !e.from);
-    if (own || declares(f, name)) return local(file, own?.orig ?? name, seen);
-    for (const e of f.exports) if (e.name === '*' && e.from) for (const to of filesOf(f, e.from)) { const at = exported(to, name, seen); if (at) return at; }
+    if (own || declares(f, name)) return here(own?.orig ?? name);
+    for (const e of f.exports) if (e.name === '*' && e.from) { const at = through(e.from, names); if (at) return at; }
     return null;
   };
   const local = (file, ref, seen = new Set()) => {
@@ -39,10 +43,9 @@ export function declarationFinder(facts, filesOf) {
     const files = filesOf(f, spec);
     if (!files.length) return spec.startsWith('.') ? null : { outside: true };
     const orig = f.renames?.[head] ?? head;
-    const name = orig === '*' ? rest.shift() : orig;
-    for (const to of name ? files : []) {
-      const at = exported(to, name, seen);
-      if (at) return 'outside' in at ? at : { file: at.file, name: [at.name, ...rest].join('.') };
+    for (const to of files) {
+      const at = exported(to, orig === '*' ? rest : [orig, ...rest], seen);
+      if (at) return at;
     }
     return null;
   };

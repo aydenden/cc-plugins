@@ -10,7 +10,6 @@
  */
 
 export const TICKETS = {
-  K2: 'K2 `* as`, 이름을 바꾼 import, on(a, b) 의 모든 액션',
   K4: 'K4 values.mjs, 키 상수·키 함수·팩토리 객체',
   K5: 'K5 URL 상수와 클래스 필드의 base',
   K6: 'K6 value-packs.mjs, 액션·thunk·slice·그룹',
@@ -77,13 +76,6 @@ export const FORM_GAPS = {
     why: 'the actions createSlice makes are unknown',
     ticket: TICKETS.K6,
   },
-  'rtk-thunk-namespace': {
-    missing: ['def.ts:2 -> read.ts:2 state action/todos/fetch/fulfilled fact', 'write.ts:2 -> read.ts:2 state action/todos/fetch/fulfilled fact'],
-    extra: ['read.ts:2 state base-unknown', 'write.ts:2 state base-unknown'],
-    vanished: ['def.ts:2 state'],
-    why: 'the first name of `A.fetchTodos` is taken for the action, and it is the module',
-    ticket: TICKETS.K2,
-  },
   'rtk-any-of': {
     missing: ['write.ts:2 -> read.ts:3 state action/todos/loaded fact', 'write.ts:3 -> read.ts:3 state action/todos/failed fact'],
     vanished: ['read.ts:3 state', 'write.ts:2 state', 'write.ts:3 state'],
@@ -118,24 +110,6 @@ export const FORM_GAPS = {
     extra: ['read.ts:2 http base-unknown', 'read.ts:4 -> server.js:3 http GET /users/:param inferred'],
     why: 'any `x.get(key)` whose key has a slash or whose receiver is imported passes for an HTTP call',
     ticket: TICKETS.F1,
-  },
-  'ngrx-namespace': {
-    missing: ['write.ts:3 -> read.ts:3 state action/[Todo] Load fact'],
-    extra: ['read.ts:3 state base-unknown', 'write.ts:3 state base-unknown'],
-    why: 'the first name of `A.load` is taken for the action, and it is the module',
-    ticket: TICKETS.K2,
-  },
-  'ngrx-renamed': {
-    missing: ['write.ts:3 -> read.ts:3 state action/[Todo] Load fact'],
-    extra: ['read.ts:3 state base-unknown', 'write.ts:3 state base-unknown'],
-    why: 'a renamed import is looked up by its local name',
-    ticket: TICKETS.K2,
-  },
-  'ngrx-on-several': {
-    missing: ['write.ts:3 -> read.ts:3 state action/[Todo] Reload fact'],
-    vanished: ['read.ts:3 state', 'write.ts:3 state'],
-    why: 'only the first action passed to `on` is read',
-    ticket: TICKETS.K2,
   },
   'ngrx-group': {
     missing: ['write.ts:3 -> read.ts:3 state action/[Todo] Load Todos fact'],

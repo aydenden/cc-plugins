@@ -40,6 +40,20 @@ test('modules that pass a name on are looked through, renamed on the way or not'
   assert.deepEqual(declared('use.ts', 'f'), { file: 'def.ts', name: 'load' });
 });
 
+test('a module passed on as one name is looked into', needsInstall, async () => {
+  const declared = await finder({
+    'def.ts': DEF,
+    'all.ts': "export * as ns from './def';",
+    'named.ts': "import * as Inner from './def';\nexport { Inner as Outer };",
+    'deep.ts': "export * as far from './all';",
+    'use.ts': "import { ns } from './all';\nimport { Outer as O } from './named';\nimport * as D from './deep';",
+  });
+  const load = { file: 'def.ts', name: 'load' };
+  for (const ref of ['ns.load', 'O.load', 'D.far.ns.load']) assert.deepEqual(declared('use.ts', ref), load, ref);
+  assert.deepEqual(declared('use.ts', 'O.load.fulfilled'), { file: 'def.ts', name: 'load.fulfilled' });
+  for (const ref of ['ns', 'O', 'D.far', 'ns.gone']) assert.equal(declared('use.ts', ref), null, ref);
+});
+
 test('a package is outside; a file that does not say, or a circle of files, gives null', needsInstall, async () => {
   const declared = await finder({
     'a.ts': "export * from './b';", 'b.ts': "export * from './a';",

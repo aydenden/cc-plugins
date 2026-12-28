@@ -58,3 +58,33 @@ test('a site ends in a link, as unresolved or excluded; anything else has vanish
   assert.deepEqual(vanished([sites], got, { 'a.ts:2 http': 'no client', 'a.ts:3 state': 'one is ours' }), []);
   assert.deepEqual(vanished([sites, ['d.ts:1 event']], got), ['a.ts:2 http', 'a.ts:3 state', 'd.ts:1 event'], 'a point only the extractor saw counts too');
 });
+
+/** The links and unresolved points of files given as path → lines, one line each. */
+async function joined(files) {
+  const { missing, extra = [] } = await run({ files, links: [], unresolved: [] });
+  assert.equal(missing, undefined);
+  return extra;
+}
+const DEFS = { 'def.ts': ["export const load = createAction('[T] Load');", "export const drop = createAction('[T] Drop');"], 'w.ts': ["import * as A from './def';", 'export const w = (s) => { s.dispatch(A.load()); s.dispatch(A.drop()); };'] };
+
+test('each action handed to `ofType` is read, a written type among them; the reducer after them in `on` is none, though it has a name', needsInstall, async () => {
+  assert.deepEqual(await joined({ ...DEFS, 'r.ts': ["import { load } from './def';", "export const e = (a) => a.pipe(ofType(load, '[T] Drop'));"] }),
+    ['w.ts:2 -> r.ts:2 state action/[T] Drop fact', 'w.ts:2 -> r.ts:2 state action/[T] Load fact']);
+  assert.deepEqual(await joined({ ...DEFS, 'r.ts': ["import { load, drop } from './def';", 'export const r = createReducer(0, on(load, drop));'] }),
+    ['w.ts:2 -> r.ts:2 state action/[T] Load fact']);
+});
+
+test('a name declared as something else is not joined to the only action of that name', needsInstall, async () => {
+  assert.deepEqual(await joined({ ...DEFS, 'thunks.ts': ['export const load = () => (dispatch) => {};'], 'r.ts': ["import { load } from './def';", 'export const r = createReducer(0, on(load, f));'],
+    'x.ts': ["import { load } from './thunks';", 'export const x = (s) => s.dispatch(load());'] }), ['w.ts:2 -> r.ts:2 state action/[T] Load fact', 'x.ts:2 state base-unknown']);
+});
+
+test('an HTTP client is found through a renamed import and a namespace, and a member of it is no client', needsInstall, async () => {
+  const server = ["import express from 'express';", 'const app = express();', "app.get('/api/users', f);"];
+  const client = ["import axios from 'axios';", "export const api = axios.create({ baseURL: '/api' });"];
+  const call = (line, use) => ({ 'server.ts': server, 'client.ts': client, 'call.ts': [line, `export const go = () => ${use}('/users');`] });
+  for (const [line, use] of [["import { api as http } from './client';", 'http.get'], ["import * as C from './client';", 'C.api.get']]) {
+    assert.deepEqual(await joined(call(line, use)), ['call.ts:2 -> server.ts:3 http GET /api/users fact'], use);
+  }
+  assert.deepEqual(await joined(call("import { api } from './client';", 'api.v2.get')), []);
+});

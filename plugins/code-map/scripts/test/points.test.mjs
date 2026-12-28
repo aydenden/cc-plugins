@@ -586,7 +586,7 @@ test('Redux and NgRx action types: a creator names its type, the cases, reducers
   ])), [
     'state write action/users/fetchById id=fetchUserById match=prefix @1',
     'state prefix action/todos/added id=added @2',
-    'state read fulfilled base=fetchUserById @3',
+    'state read base=fetchUserById.fulfilled @3',
     'state read action/todos/removed @4',
     'state write base=fetchUserById match=prefix @5',
     'state write base=added match=prefix @6',
@@ -670,4 +670,11 @@ test('Express: an app or router is a prefix, a handler route serves under it, `u
     'http mount /users base=app onto=users @5',
     'http serve * * base=app @7',
   ]);
+});
+
+test('an arrow function of one bare parameter is an argument like any other, not a named one', needsInstall, async () => {
+  assert.deepEqual(brief(await pointsOf('web/a.ts', [
+    'builder.addCase(load, state => state);',
+    'const items = useSelector(state => state.todos.items);',
+  ])), ['state read base=load @1', 'state read store/todos/items @2']);
 });

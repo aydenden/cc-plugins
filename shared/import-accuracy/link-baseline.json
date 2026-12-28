@@ -11,17 +11,18 @@
   "actual": {
     "links": {
       "event fact": 104,
-      "state fact": 16
+      "http fact": 1,
+      "state fact": 58
     },
     "unresolved": {
       "http base-unknown": 63,
       "http dynamic-key": 30,
       "http env-missing": 1,
-      "http no-literal": 7,
+      "http no-literal": 1,
       "state base-unknown": 606,
       "state dynamic-key": 60
     },
-    "factsBytes": 2751222
+    "factsBytes": 2757322
   },
   "social-app": {
     "links": {
@@ -51,18 +52,18 @@
       "http no-literal": 4,
       "state base-unknown": 2
     },
-    "factsBytes": 1844227
+    "factsBytes": 1844218
   },
   "tensorboard": {
     "links": {
-      "state fact": 30
+      "state fact": 205
     },
     "unresolved": {
       "http dynamic-key": 16,
       "http no-literal": 7,
-      "state base-unknown": 173
+      "state base-unknown": 2
     },
-    "factsBytes": 1813940
+    "factsBytes": 1814565
   },
   "ngrx-platform": {
     "links": {
@@ -71,16 +72,16 @@
     "unresolved": {
       "http base-unknown": 1,
       "http dynamic-key": 2,
-      "state base-unknown": 177
+      "state base-unknown": 184
     },
-    "factsBytes": 1297880
+    "factsBytes": 1300804
   },
   "Kavita": {
     "links": {},
     "unresolved": {
       "http dynamic-key": 425
     },
-    "factsBytes": 6236742
+    "factsBytes": 6146185
   },
   "fullstackhero": {
     "links": {
@@ -94,7 +95,7 @@
       "state base-unknown": 2,
       "state dynamic-key": 38
     },
-    "factsBytes": 4073648
+    "factsBytes": 4044626
   },
   "SimplCommerce": {
     "links": {
@@ -106,9 +107,9 @@
       "http base-unknown": 32,
       "http no-literal": 7,
       "rpc dynamic-key": 2,
-      "state base-unknown": 6
+      "state base-unknown": 20
     },
-    "factsBytes": 1917785
+    "factsBytes": 1910621
   },
   "jasontaylordev-CleanArchitecture": {
     "links": {},
@@ -127,30 +128,30 @@
       "http no-literal": 591,
       "state base-unknown": 3092
     },
-    "factsBytes": 11663998
+    "factsBytes": 11663962
   },
   "super-productivity": {
     "links": {
       "event fact": 60,
-      "state fact": 1065
+      "state fact": 1507
     },
     "unresolved": {
       "http dynamic-key": 113,
       "http no-literal": 10,
-      "state base-unknown": 613
+      "state base-unknown": 588
     },
-    "factsBytes": 7256363
+    "factsBytes": 7268718
   },
   "spartacus": {
     "links": {
-      "state fact": 1
+      "state fact": 7
     },
     "unresolved": {
       "http dynamic-key": 24,
       "http no-literal": 82,
-      "state base-unknown": 286
+      "state base-unknown": 306
     },
-    "factsBytes": 12107433
+    "factsBytes": 12110828
   },
   "Sonarr": {
     "links": {
@@ -174,7 +175,7 @@
       "http dynamic-key": 282,
       "http no-literal": 2
     },
-    "factsBytes": 6930208
+    "factsBytes": 6904702
   },
   "Practical.CleanArchitecture": {
     "links": {
@@ -182,18 +183,18 @@
       "http fact": 1,
       "http inferred": 2,
       "http inferred ?": 12,
-      "state fact": 1,
+      "state fact": 5,
       "table fact": 229,
       "table inferred": 56
     },
     "unresolved": {
       "event dynamic-key": 7,
-      "http base-unknown": 108,
-      "http dynamic-key": 225,
+      "http base-unknown": 89,
+      "http dynamic-key": 244,
       "http no-literal": 53,
-      "state base-unknown": 83
+      "state base-unknown": 82
     },
-    "factsBytes": 4924768
+    "factsBytes": 4921504
   },
   "novu": {
     "links": {
@@ -212,15 +213,15 @@
       "state base-unknown": 35,
       "state dynamic-key": 393
     },
-    "factsBytes": 15641212
+    "factsBytes": 15641203
   },
   "SigNoz": {
     "links": {
       "state fact": 39
     },
     "unresolved": {
-      "http base-unknown": 852,
-      "http dynamic-key": 14,
+      "http base-unknown": 851,
+      "http dynamic-key": 15,
       "http no-literal": 4,
       "state base-unknown": 34,
       "state dynamic-key": 264
@@ -234,19 +235,18 @@
     "unresolved": {
       "http dynamic-key": 92,
       "http no-literal": 25,
-      "state base-unknown": 78
+      "state base-unknown": 86
     },
-    "factsBytes": 6162786
+    "factsBytes": 6163544
   },
   "angular-spotify": {
     "links": {
-      "state fact": 35
+      "state fact": 38
     },
     "unresolved": {
-      "http dynamic-key": 26,
-      "state base-unknown": 3
+      "http dynamic-key": 26
     },
-    "factsBytes": 415270
+    "factsBytes": 415410
   },
   "bitwarden-server": {
     "links": {},
@@ -254,7 +254,7 @@
       "http base-unknown": 72,
       "http dynamic-key": 6
     },
-    "factsBytes": 17562194
+    "factsBytes": 17247690
   },
   "ErsatzTV": {
     "links": {
@@ -266,6 +266,6 @@
       "http dynamic-key": 1,
       "state base-unknown": 1
     },
-    "factsBytes": 6693731
+    "factsBytes": 6409212
   }
 }

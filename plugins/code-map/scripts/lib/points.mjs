@@ -184,8 +184,8 @@ function argsOf(list, T, consts) {
     const key = a.childForFieldName('name') ?? a.childForFieldName('key');
     const pair = ['keyword_argument', 'element_value_pair'].includes(a.type)
       || (key && a.namedChildCount > 1)
-      // C#: `Name = "x"` in an attribute, `name: x` in a call
-      || (a.namedChildCount === 2 && /^(simple_)?identifier$/.test(a.namedChildren[0].type) && /^\s*[=:]/.test(a.text.slice(a.namedChildren[0].endIndex - a.startIndex)));
+      // C#: `Name = "x"` in an attribute, `name: x` in a call; `x => …` is neither
+      || (a.namedChildCount === 2 && /^(simple_)?identifier$/.test(a.namedChildren[0].type) && /^\s*(=(?!>)|:)/.test(a.text.slice(a.namedChildren[0].endIndex - a.startIndex)));
     if (pair) {
       const k = key ?? a.namedChildren[0];
       const v = a.childForFieldName('value') ?? a.namedChildren[a.namedChildCount - 1];
@@ -678,8 +678,7 @@ function nameOf(s, how) {
     const t = /<([\w.]+)>/.exec(s.recv)?.[1];
     return t && lastName(t);
   }
-  // `fetchUser.fulfilled` → `fetchUser`; `load()` → `load`
-  if (how === '$arghead') return nameIn(s.args[0])?.split('.')[0] ?? (s.args[0]?.call || undefined);
+  if (how === '$argname') return nameIn(s.args[0]) ?? (s.args[0]?.call || undefined);
   const arg = /^\$arg(\d)$/.exec(how);
   if (arg) return nameIn(s.args[Number(arg[1])]);
   if (how.startsWith('$opt:')) return nameIn(argOf(s, how.slice(5)));
@@ -701,7 +700,7 @@ function writtenArg(s, key) {
 }
 
 // a name that is what the point is about: the row does not apply without it
-const needed = (how) => (Array.isArray(how) ? how.every(needed) : /^\$(arg\d|arghead|opt:|outer:)/.test(how ?? ''));
+const needed = (how) => (Array.isArray(how) ? how.every(needed) : /^\$(arg\d|argname|opt:|outer:)/.test(how ?? ''));
 
 function methodOf(s, how) {
   if (!how) return undefined;
@@ -847,10 +846,9 @@ function pointOf(row, s, path) {
   else if (typeof t.key === 'string' && t.key.startsWith('$')) {
     // a key spelled from the site's own names: `$name`, `$cls.$name`
     // `$tail` the receiver past its root: `trpc.user.get` → `user/get`
-    // `$argtail` the name passed first past its root, `fulfilled` of `fetchUser.fulfilled`, and may be empty
-    const names = { ...s, tail: s.recv.split('.').slice(1).join('/'), argtail: nameIn(s.args[0])?.split('.').slice(1).join('/') ?? '' };
+    const names = { ...s, tail: s.recv.split('.').slice(1).join('/') };
     let missing = false;
-    const text = t.key.replace(/\$(name|cls|fn|tail|argtail)/g, (_, k) => (k === 'argtail' ? names.argtail : names[k] || ((missing = true), '')));
+    const text = t.key.replace(/\$(name|cls|fn|tail)/g, (_, k) => names[k] || ((missing = true), ''));
     if (missing) return null;
     parts = text ? [lit(text)] : [];
   } else if (t.key !== undefined && t.selector) {
@@ -990,7 +988,11 @@ export function pointsOf(root, grammar, path, walk) {
     const nodes = root.descendantsOfType(plan.types);
     shared = { nodes, types: nodes.map((n) => n.type) };
   }
-  const sites = sitesOf(root, plan, shared);
+  const apart = (s) => {
+    const how = (s.rows ?? rows).find((r) => r.apart && matches(r, s, new Map(), path))?.apart;
+    return how ? s.args.slice(0, how === 'front' ? -1 : undefined).map((a) => ({ ...s, args: [a] })) : [s];
+  };
+  const sites = sitesOf(root, plan, shared).flatMap(apart);
   const first = (s, boundBy, usable) => {
     for (const row of s.rows ?? rows) {
       if (!usable(row) || !matches(row, s, boundBy, path)) continue;
