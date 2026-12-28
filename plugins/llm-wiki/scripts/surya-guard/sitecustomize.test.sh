@@ -9,6 +9,8 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 command -v python3 >/dev/null || { echo "FAIL python3 not on PATH"; exit 1; }
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
+# A Windows python splits PYTHONPATH on ";" and wants native paths.
+if command -v cygpath >/dev/null; then PYPATH="$(cygpath -m "$DIR");$(cygpath -m "$TMP")"; else PYPATH="$DIR:$TMP"; fi
 
 mkdir -p "$TMP/surya/inference/backends"
 touch "$TMP/surya/__init__.py" "$TMP/surya/inference/__init__.py" "$TMP/surya/inference/backends/__init__.py"
@@ -116,7 +118,7 @@ run() {
   cp "$TMP/$module" "$TMP/surya/inference/backends/openai_client.py"
   rm -f "$TMP/status"
   local out code
-  out="$(env "$@" SURYA_GUARD_STATUS="$TMP/status" PYTHONPATH="$DIR:$TMP" python3 "$TMP/harness.py" "$hcase" 2>&1)"; code=$?
+  out="$(env "$@" SURYA_GUARD_STATUS="$TMP/status" PYTHONPATH="$PYPATH" python3 "$TMP/harness.py" "$hcase" 2>&1)"; code=$?
   if [ "$hcase" != "-" ] && [ "$code" != 0 ]; then
     echo "FAIL $name — harness exit $code"; echo "$out" | sed 's/^/      /'; fail=$((fail+1)); return
   fi
