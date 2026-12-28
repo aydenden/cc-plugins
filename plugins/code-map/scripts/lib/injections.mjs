@@ -29,14 +29,13 @@ import { nestInjections } from './injections-nest.mjs';
  * @typedef {{makes: string[], returns?: string, as?: string, settings?: true, line: number}} DiGive a registration:
  *   the classes it writes out, and the type it declares to return; or `as`, the one type it registers for;
  *   `settings` for a class filled from settings
- * @typedef {import('./injections-nest.mjs').Expr} Expr
+ * @typedef {import('./exprs.mjs').Expr} Expr
  * @typedef {{line: number, token?: Expr, marks?: Expr[], type?: string, unread?: string, byType?: true, to?: string}} DiTokenWant
  *   a token asked for: written, or named by one of the decorators `marks` beside a declared `type`, or
  *   `unread` as its text; `byType` when only a type is written; `to` the class a factory passes it to
  * @typedef {{line: number, token: Expr, uses?: Expr[], makes?: Expr[], via?: Expr[]}} DiTokenGive a token
  *   registered: the classes named for it, the values holding one, and the tokens it stands for
- * @typedef {{types: DiType[], wants: Array<DiWant|DiTokenWant>, gives: Array<DiGive|DiTokenGive>, values?: Record<string, Expr>}} Injections
- *   values: constants, static fields and functions by name
+ * @typedef {{types: DiType[], wants: Array<DiWant|DiTokenWant>, gives: Array<DiGive|DiTokenGive>}} Injections
  */
 
 const DECLARATIONS = new Set(['class_declaration', 'interface_declaration', 'enum_declaration', 'record_declaration', 'annotation_type_declaration']);
@@ -157,5 +156,5 @@ export function injectionsOf(grammar, walk) {
   const pack = diPackOf(grammar);
   if (!pack) return null;
   const out = READERS[grammar](pack, walk);
-  return out.types.length || out.wants.length || out.gives.length || out.values ? out : null;
+  return out.types.length || out.wants.length || out.gives.length ? out : null;
 }

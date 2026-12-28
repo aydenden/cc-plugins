@@ -1,0 +1,325 @@
+/**
+ * Expressions of JavaScript and TypeScript kept as small data. What a file registers, asks for or keys
+ * its data by is often written elsewhere as a constant or a function; the graph follows those from file
+ * to file, long after the syntax they were read from is gone.
+ */
+
+/**
+ * @typedef {{text: string} | {ref: string} | {param: number, rest?: true} | {any: Expr[]} | {fn: Expr[]}
+ *   | {new: string, args?: Array<Expr|null>} | {call: string, args?: Array<Expr|null>}
+ *   | {list: Array<Expr|{spread: Expr}|null>} | {obj: Record<string, Expr|null>, with?: Expr[]}
+ *   | {tmpl: Array<string|Expr|null>} | {of: Expr, at: string|number}} Expr what an expression may stand
+ *   for: a string, a name with its members, a parameter of the function around it, any of several, a
+ *   function by what it returns, a class made, a call, an array, an object with those spread into it, a
+ *   string put together from parts, a member or an element of another. null where a part is not known
+ * @typedef {Map<string, () => Expr|null>} Scope the names of the functions around, by what they hold
+ */
+
+const FUNCTIONS = new Set(['arrow_function', 'function_expression', 'function_declaration', 'generator_function_declaration', 'method_definition']);
+const CLASSES = new Set(['class_declaration', 'abstract_class_declaration']);
+const SEEN_THROUGH = new Set(['parenthesized_expression', 'as_expression', 'satisfies_expression', 'non_null_expression', 'await_expression', 'spread_element', 'type_assertion', 'instantiation_expression']);
+// what is read of a body: its returns and the names it declares, but nothing of a function within
+const IN_BODY = [...FUNCTIONS, 'class_body', 'return_statement', 'variable_declarator', 'for_in_statement'];
+const PATTERNS = new Set(['object_pattern', 'array_pattern']);
+
+const LONGEST_TEXT = 120; // longer strings are data, and would swell the cached facts
+const LARGEST_VALUE = 8192; // as JSON; a table of this many entries is data as well
+const LARGEST_FUNCTION = 512; // as JSON; one that makes a key says little more than the key
+const MOST_ANSWERS = 4; // a function returning more than this leads to no key in particular
+const CHANGES = '(?:(?:[-+*/%&|^]|\\*\\*|<<|>>>?|&&|\\|\\||\\?\\?)?=(?![=>])|\\+\\+|--)';
+const MEMBERS = '(?:\\.[\\w$]+|\\[[^\\]]*\\])';
+const CHANGERS = '\\.(?:push|pop|shift|unshift|splice|sort|reverse|fill|copyWithin)\\(';
+// components and hooks: what they return is no key, and there are many of them
+const RENDERS = /^(use[A-Z]|[A-Z][a-z])/;
+// what the language itself is called for gives no key, but for an object it freezes
+const BUILT_IN = /^(require|(JSON|Math|Promise|Reflect|Array|Number|String|Boolean|Date|Object(?!\.freeze$))(\.\w+)?)$/;
+
+const kids = (n, type) => n?.namedChildren.filter((c) => c.type === type) ?? [];
+const real = (n) => n?.namedChildren.filter((c) => c.type !== 'comment') ?? [];
+const has = (n, word) => n.children.some((c) => c.type === word);
+
+/** The text of a string literal, or of a template with nothing put in; null for any other node. */
+export const stringOf = (n) => (n.type === 'string' || (n.type === 'template_string' && !kids(n, 'template_substitution').length) ? n.text.slice(1, -1) : null);
+/** The name of a member as written: `a`, `'a'`. */
+export const nameOf = (n) => stringOf(n) ?? n.text;
+export const isFunction = (n) => FUNCTIONS.has(n.type);
+
+/** `A.b.c` as written; null when what is before the last name is no plain name. */
+export function pathOf(n) {
+  if (n.type === 'identifier' || n.type === 'type_identifier') return n.text;
+  if (n.type !== 'member_expression' && n.type !== 'nested_type_identifier') return null;
+  const on = pathOf(n.childForFieldName('object') ?? n.childForFieldName('module'));
+  return on && `${on}.${(n.childForFieldName('property') ?? n.childForFieldName('name')).text}`;
+}
+
+const member = (e, at) => (!e ? null : 'ref' in e && typeof at === 'string' && /^[\w$]+$/.test(at) ? { ref: `${e.ref}.${at}` } : { of: e, at });
+
+/** Whether a name declared before `rest` is given another value there, or what it holds is changed. */
+function changes(name, rest, holds) {
+  const id = `(?<![\\w$.])${name.replaceAll('$', '\\$')}`;
+  return new RegExp(`${id}\\s*${CHANGES}`).test(rest) || (holds && new RegExp(`${id}(?:${MEMBERS}+\\s*${CHANGES}|${MEMBERS}*${CHANGERS})`).test(rest));
+}
+const holdsMore = (e) => Boolean(e && ('list' in e || 'obj' in e));
+
+/** The parts of a template or a sum, one inside another laid flat and neighbouring text joined. */
+function joined(parts) {
+  const out = [];
+  for (const p of parts.flatMap((x) => (x && typeof x === 'object' && 'tmpl' in x ? x.tmpl : [x && typeof x === 'object' && 'text' in x ? x.text : x]))) {
+    if (typeof p === 'string' && typeof out.at(-1) === 'string') out[out.length - 1] += p;
+    else if (p !== '') out.push(p);
+  }
+  if (out.every((p) => typeof p === 'string')) return { text: out.join('') };
+  return out.some(Boolean) ? { tmpl: out } : null;
+}
+
+function templateOf(n, scope) {
+  const parts = [];
+  const text = n.text;
+  let from = n.startIndex + 1;
+  for (const s of kids(n, 'template_substitution')) {
+    parts.push(text.slice(from - n.startIndex, s.startIndex - n.startIndex), exprOf(real(s)[0], scope));
+    from = s.endIndex;
+  }
+  return joined([...parts, text.slice(from - n.startIndex, -1)]);
+}
+
+function objectOf(n, scope) {
+  const obj = [];
+  const spread = [];
+  for (const p of real(n)) {
+    if (p.type === 'spread_element') spread.push(exprOf(p, scope));
+    else if (p.type === 'shorthand_property_identifier') obj.push([p.text, named(p.text, scope)]);
+    else {
+      const key = p.childForFieldName(p.type === 'pair' ? 'key' : 'name');
+      if (!key || key.type === 'computed_property_name') continue;
+      const e = exprOf(p.type === 'pair' ? p.childForFieldName('value') : p, scope);
+      obj.push([nameOf(key), p.type === 'method_definition' && has(p, 'get') ? anyOf(e.fn) : e]);
+    }
+  }
+  const known = spread.filter(Boolean);
+  return { obj: Object.fromEntries(obj), ...(known.length && { with: known }) };
+}
+
+const anyOf = (es) => { const any = es.filter(Boolean); return any.length > 1 ? { any } : any[0] ?? null; };
+const named = (name, scope) => (scope.has(name) ? scope.get(name)() : { ref: name });
+
+/**
+ * @param {import('web-tree-sitter').Node|null|undefined} n
+ * @param {Scope} [scope]
+ * @returns {Expr|null} null for what cannot be read, or stands for nothing of interest
+ */
+export function exprOf(n, scope = new Map()) {
+  if (!n) return null;
+  const go = (x) => exprOf(x, scope);
+  const field = (name) => n.childForFieldName(name);
+  if (SEEN_THROUGH.has(n.type)) return go(real(n)[0]);
+  if (FUNCTIONS.has(n.type)) return { fn: readFunction(n, scope).found };
+  const text = stringOf(n);
+  if (text !== null) return text.length > LONGEST_TEXT ? null : { text };
+  switch (n.type) {
+    case 'identifier': return named(n.text, scope);
+    case 'member_expression': return member(go(field('object')), field('property').text);
+    case 'subscript_expression': {
+      const at = field('index');
+      const key = at.type === 'number' ? Number(at.text) : stringOf(at);
+      return key === null ? null : member(go(field('object')), key);
+    }
+    case 'array': return { list: real(n).map((c) => { const e = go(c); return e && c.type === 'spread_element' ? { spread: e } : e; }) };
+    case 'object': return objectOf(n, scope);
+    case 'template_string': return templateOf(n, scope);
+    case 'ternary_expression': return anyOf([go(field('consequence')), go(field('alternative'))]);
+    case 'binary_expression': switch (field('operator')?.type) {
+      case '&&': return go(field('right'));
+      case '||': case '??': return anyOf([go(field('left')), go(field('right'))]);
+      case '+': return joined([go(field('left')), go(field('right'))]);
+      default: return null;
+    }
+    case 'new_expression': case 'call_expression': {
+      const made = n.type === 'new_expression';
+      const callee = go(field(made ? 'constructor' : 'function'));
+      const args = real(field('arguments')).map(go);
+      while (args.length && !args.at(-1)) args.pop();
+      return { [made ? 'new' : 'call']: callee?.ref ?? '', ...(args.length && { args }) };
+    }
+    default: return null;
+  }
+}
+
+/** Every name a pattern declares, with the part of `from` it takes. */
+function bound(pattern, from) {
+  if (!pattern) return [];
+  switch (pattern.type) {
+    case 'identifier': return [[pattern.text, from]];
+    case 'assignment_pattern': return bound(pattern.childForFieldName('left'), from);
+    case 'rest_pattern': return bound(real(pattern)[0], () => null);
+    case 'object_pattern': return real(pattern).flatMap((p) => {
+      const plain = p.type === 'object_assignment_pattern' ? p.childForFieldName('left') : p;
+      if (plain.type === 'shorthand_property_identifier_pattern') return [[plain.text, () => member(from(), plain.text)]];
+      if (p.type !== 'pair_pattern') return bound(p, () => null);
+      const key = p.childForFieldName('key');
+      return bound(p.childForFieldName('value'), key.type === 'computed_property_name' ? () => null : () => member(from(), nameOf(key)));
+    });
+    case 'array_pattern': {
+      let at = 0;
+      const out = [];
+      for (const c of pattern.children) {
+        const i = at;
+        if (c.type === ',') at++;
+        else if (c.isNamed && c.type !== 'comment') out.push(...bound(c, () => member(from(), i)));
+      }
+      return out;
+    }
+    default: return [];
+  }
+}
+
+/**
+ * What a function returns, and what the names in it hold. A name is read only when something returned
+ * leads to it: most of a function has no part in what it returns.
+ * @param {import('web-tree-sitter').Node} fn
+ * @param {Scope} [around] names of the functions around it, which are not known within
+ * @returns {{found: Expr[], scope: Scope}}
+ */
+export function readFunction(fn, around = new Map()) {
+  const scope = new Map([...around.keys()].map((name) => [name, () => null]));
+  const body = fn.childForFieldName('body');
+  const text = body?.text ?? '';
+  const bind = (pattern, from, start) => {
+    for (const [name, value] of bound(pattern, from)) {
+      let reading = false;
+      scope.set(name, () => {
+        if (reading) return null;
+        reading = true;
+        const e = value();
+        reading = false;
+        return e && changes(name, text.slice(start), holdsMore(e)) ? null : e;
+      });
+    }
+  };
+  const params = fn.childForFieldName('parameters') ? real(fn.childForFieldName('parameters')) : [fn.childForFieldName('parameter')].filter(Boolean);
+  params.forEach((p, i) => {
+    const pattern = p.childForFieldName('pattern') ?? p;
+    const rest = pattern.type === 'rest_pattern';
+    bind(rest ? real(pattern)[0] : pattern, () => ({ param: i, ...(rest && { rest }) }), 0);
+  });
+  if (!body) return { found: [], scope };
+  if (body.type !== 'statement_block') return { found: [exprOf(body, scope)].filter(Boolean), scope };
+  const found = [];
+  let inside = -1; // the end of the function within that is being passed over
+  for (const n of body.descendantsOfType(IN_BODY)) {
+    if (n.startIndex < inside) continue;
+    if (n.type === 'return_statement') { const e = exprOf(real(n)[0], scope); if (e) found.push(e); }
+    else if (n.type === 'variable_declarator') bind(n.childForFieldName('name'), () => exprOf(n.childForFieldName('value'), scope), n.endIndex - body.startIndex);
+    else if (n.type === 'for_in_statement') bind(n.childForFieldName('left'), () => null, 0);
+    else {
+      if (n.type === 'function_declaration' || n.type === 'generator_function_declaration') scope.set(n.childForFieldName('name').text, () => null);
+      inside = n.endIndex;
+    }
+  }
+  return { found, scope };
+}
+
+// --- Values of a file ---
+
+const isName = (e) => Boolean(e && ('text' in e || 'ref' in e || 'tmpl' in e));
+/** Whether an array is among what an expression gives, other than by a call. */
+const givesList = (e) => Boolean(e && (e.list || (e.any ?? e.fn ?? Object.values(e.obj ?? {})).some(givesList)));
+// a parameter, or a part of one, says no more of an object's member than its absence
+const starts = (e) => Boolean(e && !('param' in e || 'of' in e));
+
+/**
+ * An expression without the parts no key can come from; null when nothing is left.
+ * @param {{given?: boolean, names?: boolean}} [at] given: inside what a call is given; names: beside
+ *   something to be named by, where a library may make a key of a member's name alone
+ */
+function keyed(e, { given = false, names = false } = {}) {
+  if (!e) return null;
+  const go = (x) => keyed(x, { given });
+  if ('text' in e) return e.text.includes('\n') ? null : e;
+  if ('ref' in e || 'param' in e) return e;
+  if (e.any) return anyOf(e.any.map(go));
+  if (e.fn) {
+    if (given && !givesList(e)) return null;
+    const fn = e.fn.map((x) => {
+      const kept = keyed(x);
+      if (!kept?.obj) return kept?.of || kept?.new ? null : kept;
+      const obj = Object.entries(kept.obj).filter(([, v]) => starts(v));
+      const spread = kept.with?.filter(starts);
+      return obj.length || spread?.length ? { obj: Object.fromEntries(obj), ...(spread?.length && { with: spread }) } : null;
+    }).filter(Boolean);
+    return fn.length && fn.length <= MOST_ANSWERS && JSON.stringify(fn).length <= LARGEST_FUNCTION ? { fn } : null;
+  }
+  if ('new' in e) return e.new ? { new: e.new } : null;
+  if (e.of) { const of = go(e.of); return of && { of, at: e.at }; }
+  if (e.tmpl) return e.tmpl.some((p) => typeof p === 'string' && p.includes('\n')) ? null : { tmpl: e.tmpl.map((p) => (typeof p === 'string' ? p : go(p))) };
+  if (e.list) {
+    const list = e.list.map((x) => { if (!x?.spread) return go(x); const spread = go(x.spread); return spread && { spread }; });
+    // a key whose first cell is not known is none, and a list of objects or of rows is data
+    return list[0] && !list[0].obj && !list[0].list ? { list } : null;
+  }
+  if (e.obj) {
+    const obj = Object.entries(e.obj).map(([k, v]) => [k, keyed(v, { given, names: given && Object.values(e.obj).some(isName) })]).filter(([, v]) => v || names);
+    const spread = (e.with ?? []).map(go).filter(Boolean);
+    return obj.length || spread.length ? { obj: Object.fromEntries(obj), ...(spread.length && { with: spread }) } : null;
+  }
+  if (!e.call || BUILT_IN.test(e.call)) return null;
+  const args = (e.args ?? []).map((a) => keyed(a, { given: true, names: e.args.some(isName) }));
+  while (args.length && !args.at(-1)) args.pop();
+  if (e.args && !args.length) return null;
+  return { call: e.call, ...(args.length && { args }) };
+}
+
+/**
+ * What the constants, functions, enum members and static fields a file declares at its top stand for,
+ * by name; a member of a type under `Type.member`, and what is exported by default under `default`.
+ * @param {import('web-tree-sitter').Node} root
+ * @param {{every?: boolean}} [opts] every: also what no key can come from, for a file whose values are
+ *   injected
+ * @returns {Record<string, Expr>}
+ */
+export function valuesOf(root, { every = false } = {}) {
+  const values = [];
+  const text = root.text;
+  const keep = (name, e, after) => {
+    const kept = every ? e : keyed(e);
+    if (kept && (every || JSON.stringify(kept).length <= LARGEST_VALUE) && !(after !== undefined && changes(name, text.slice(after), holdsMore(kept)))) values.push([name, kept]);
+  };
+  const renders = (name, n) => !every && n && FUNCTIONS.has(n.type) && RENDERS.test(name);
+
+  function readMembers(type, body) {
+    for (const m of body?.namedChildren ?? []) {
+      if (m.type === 'enum_assignment') { const e = exprOf(m.childForFieldName('value')); if (e && 'text' in e) keep(`${type}.${nameOf(m.childForFieldName('name'))}`, e); }
+      else if ((m.type === 'public_field_definition' || m.type === 'field_definition' || m.type === 'method_definition') && has(m, 'static')) {
+        const name = m.childForFieldName('name') ?? m.childForFieldName('property');
+        const e = exprOf(m.type === 'method_definition' ? m : m.childForFieldName('value'));
+        keep(`${type}.${name.text}`, m.type === 'method_definition' && has(m, 'get') ? anyOf(e.fn) : e);
+      }
+    }
+  }
+
+  function readTop(n) {
+    if (n.type === 'export_statement') {
+      const d = n.childForFieldName('declaration');
+      if (d) readTop(d);
+      if (!has(n, 'default')) return;
+      const name = d?.childForFieldName('name')?.text;
+      keep('default', name ? { ref: name } : exprOf(n.childForFieldName('value')));
+    } else if (n.type === 'lexical_declaration' || n.type === 'variable_declaration') {
+      for (const d of kids(n, 'variable_declarator')) {
+        const name = d.childForFieldName('name');
+        const value = d.childForFieldName('value');
+        if (!value || renders(name.text, value)) continue;
+        const from = exprOf(value);
+        if (!PATTERNS.has(name.type)) keep(name.text, from, d.endIndex);
+        else if (from) for (const [own, part] of bound(name, () => from)) keep(own, part(), d.endIndex);
+      }
+    } else {
+      const name = n.childForFieldName('name')?.text;
+      if (!name) return;
+      if (CLASSES.has(n.type) || n.type === 'enum_declaration') readMembers(name, n.childForFieldName('body'));
+      else if (FUNCTIONS.has(n.type) && !renders(name, n)) keep(name, exprOf(n));
+    }
+  }
+  root.namedChildren.forEach(readTop);
+  return Object.fromEntries(values);
+}

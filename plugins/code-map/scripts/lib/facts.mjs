@@ -7,9 +7,11 @@
  */
 
 import { withoutModel } from './ef-generated.mjs';
+import { valuesOf } from './exprs.mjs';
 import { injectionsOf } from './injections.mjs';
+import { injects } from './injections-nest.mjs';
 import { fileTagOf, grammarOf, langOf, narrowOf, packOf, readsRefs } from './packs.mjs';
-import { pointsOf, pointTypes } from './points.mjs';
+import { FAMILIES, pointsOf, pointTypes } from './points.mjs';
 import { specsOf as regexSpecs } from './regex-imports.mjs';
 import { idleInjectionPatterns, injectedCode, patternRoot, readSyntax, walkTree } from './syntax.mjs';
 
@@ -76,6 +78,8 @@ function injectionMatches(query, root) {
  *   absent when the file has none or regex read it
  * @property {import('./injections.mjs').Injections} [di] what it asks to be handed and registers; only for
  *   a grammar di-packs.mjs has a row for
+ * @property {Record<string, import('./exprs.mjs').Expr>} [values] what the names a JavaScript or TypeScript
+ *   file declares stand for, where a key or a token may come from it (exprs.mjs)
  */
 
 /**
@@ -113,6 +117,7 @@ export async function extractFacts(sources, { grammars = null, forGraph = false 
     read.points = pointsOf(tree.rootNode, grammar, path, walk);
     const di = injectionsOf(grammar, { ...walk, root: tree.rootNode, text });
     read.di = di ? [di] : [];
+    read.values = FAMILIES[grammar] === 'js' ? Object.entries(valuesOf(tree.rootNode, { every: injects(text) })) : [];
     let embeds = [];
     if (depth < MAX_EMBED_DEPTH) {
       const injections = await grammars.injections?.(grammar);
@@ -160,6 +165,7 @@ export async function extractFacts(sources, { grammars = null, forGraph = false 
       exports: read.exports,
       ...(read.points?.length && { points: read.points }),
       ...(read.di?.length && { di: read.di[0] }),
+      ...(read.values?.length && { values: Object.fromEntries(read.values) }),
     });
   }
   return { facts, extractors: extractorsOf(facts) };

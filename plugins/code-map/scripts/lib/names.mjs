@@ -27,7 +27,7 @@ export function declarationFinder(facts, filesOf) {
     seen.add(id);
     const through = (spec, asked) => { for (const to of filesOf(f, spec)) { const at = exported(to, asked, seen); if (at) return at; } return null; };
     const here = (ref) => local(file, [ref, ...rest].join('.'), seen);
-    if (name === 'default' && f.di?.values?.default) return here(f.di.values.default.ref);
+    if (name === 'default' && f.values?.default?.ref) return here(f.values.default.ref);
     const passed = f.exports.filter((e) => e.name === name);
     for (const e of passed) if (e.from) { const at = through(e.from, e.orig === '*' ? rest : [e.orig ?? name, ...rest]); if (at) return at; }
     const own = passed.find((e) => !e.from);

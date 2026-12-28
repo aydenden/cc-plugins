@@ -41,7 +41,7 @@ function typesOf(units) {
  * Join what is asked for with what is registered. A class read from a registration is a fact; only
  * where there is none do the classes extending the type stand in, as inferred. Classes in several
  * files are candidates, each marked ambiguous.
- * @param {Array<{file: string, space?: string} & import('./injections.mjs').Injections>} units
+ * @param {Array<{file: string, space?: string, values?: import('./facts.mjs').Fact['values']} & import('./injections.mjs').Injections>} units
  *   space: the namespace of the file, which tells partial types of one name apart
  * @param {(file: string, ref: string) => {file: string, name: string, files?: string[]}|null} find what
  *   a type name written in a file means, less the count of its type parameters; null outside the repo.

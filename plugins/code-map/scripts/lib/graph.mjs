@@ -1118,7 +1118,7 @@ function integrationOf(facts, filesOf, env, typeOf, declared, { packaged, togeth
   const inTests = (file) => Boolean(diPackOf(grammarOf(file))?.tests?.test(file));
   const isJs = new Map(facts.map((f) => [f.path, f.lang === 'js']));
   const declaredType = (file, ref) => { const at = declared(file, ref); return at && !('outside' in at) ? at : null; };
-  const di = pairInjections(facts.filter((f) => f.di).map((f) => ({ file: f.path, space: (f.modules ?? []).join(','), ...f.di })), (file, ref) => (isJs.get(file) ? declaredType : typeOf)(file, ref), {
+  const di = pairInjections(facts.filter((f) => f.di || f.values).map((f) => ({ file: f.path, space: (f.modules ?? []).join(','), types: [], wants: [], gives: [], ...f.di, values: f.values })), (file, ref) => (isJs.get(file) ? declaredType : typeOf)(file, ref), {
     declared, packaged, together, unread: diUnread, reaches: (from, to) => inTests(from) || !inTests(to),
   });
   return {

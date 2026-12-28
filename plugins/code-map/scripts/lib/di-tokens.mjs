@@ -1,5 +1,5 @@
 /**
- * Nest tokens and providers, followed from the expressions of injections-nest.mjs to what they stand
+ * Nest tokens and providers, followed from the expressions of exprs.mjs to what they stand
  * for. Pure. Two tokens are one when they lead to one declaration, or to one string however written:
  * in place, by a constant, an enum member or a static field.
  */
@@ -7,14 +7,31 @@
 const DEPTH = 12; // a chain of constants and calls longer than this is a circle
 
 /**
- * @param {Array<{file: string, values?: Record<string, import('./injections-nest.mjs').Expr>}>} units
+ * An expression as injection reads it: an array names any of its members, and an object, a string put
+ * together or a part of another value names nothing.
+ * @returns {import('./exprs.mjs').Expr|null}
+ */
+function plain(e) {
+  if (!e || 'obj' in e || 'tmpl' in e || 'of' in e) return null;
+  return 'list' in e ? { any: e.list.map((x) => plain(x?.spread ?? x)).filter(Boolean) } : e;
+}
+
+/** What a file declares under a name, looking into the objects it is a member of. */
+function valueIn(values, name) {
+  if (Object.hasOwn(values, name)) return values[name];
+  const [head, ...rest] = name.split('.');
+  return rest.reduce((e, key) => (e?.obj && Object.hasOwn(e.obj, key) ? e.obj[key] : undefined), Object.hasOwn(values, head) ? values[head] : undefined);
+}
+
+/**
+ * @param {Array<{file: string, values?: Record<string, import('./exprs.mjs').Expr>}>} units
  * @param {(file: string, ref: string) => {file: string, name: string}|{outside: true}|null} find what a
  *   name written in a file is declared as, with the members after it; null when nothing says
  * @param {(at: {file: string, name: string}) => object|undefined} typeOf the declared type at a place
  */
 export function tokenReader(units, find, typeOf) {
   const valuesOf = new Map(units.map((u) => [u.file, u.values ?? {}]));
-  const valueAt = ({ file, name }) => { const v = valuesOf.get(file); return v && Object.hasOwn(v, name) ? v[name] : undefined; };
+  const valueAt = ({ file, name }) => { const v = valuesOf.get(file); return v && plain(valueIn(v, name)); };
   const isNest = (file, name) => { const at = find(file, name); return !at || 'outside' in at; };
   const text = (name) => ({ file: null, name, token: true, abstract: true });
 
@@ -23,7 +40,8 @@ export function tokenReader(units, find, typeOf) {
    * `unread` when it cannot be told; nothing at all for a token of a library.
    * @returns {Array<object|'unread'>}
    */
-  function tokens(file, e, depth = 0) {
+  function tokens(file, expr, depth = 0) {
+    const e = plain(expr);
     if (!e || depth > DEPTH) return ['unread'];
     const go = (x, at = file) => tokens(at, x, depth + 1);
     if ('text' in e) return [text(e.text)];
@@ -47,7 +65,8 @@ export function tokenReader(units, find, typeOf) {
   }
 
   /** The classes named by an expression: `cond ? A : B` names two. */
-  function named(file, e, depth = 0) {
+  function named(file, expr, depth = 0) {
+    const e = plain(expr);
     if (!e || depth > DEPTH) return [];
     if (e.any) return e.any.flatMap((x) => named(file, x, depth + 1));
     if (!e.ref) return [];
@@ -58,7 +77,8 @@ export function tokenReader(units, find, typeOf) {
   }
 
   /** The classes a value is made of: made itself, wrapped by what is made, or handed to a library to make. */
-  function made(file, e, depth = 0) {
+  function made(file, expr, depth = 0) {
+    const e = plain(expr);
     if (!e || depth > DEPTH) return [];
     const go = (x, at = file) => made(at, x, depth + 1);
     if (e.any) return e.any.flatMap((x) => go(x));
@@ -67,7 +87,7 @@ export function tokenReader(units, find, typeOf) {
       const at = e.call && find(file, e.call);
       const fn = at && !('outside' in at) ? valueAt(at)?.fn : null;
       if (fn) return fn.flatMap((x) => go(x, at.file));
-      return (e.args ?? []).flatMap((x) => ('ref' in x ? named(file, x) : go(x)));
+      return (e.args ?? []).flatMap((x) => (x && 'ref' in x ? named(file, x) : go(x)));
     }
     if (e.ref) { const at = find(file, e.ref); return at && !('outside' in at) && !typeOf(at) ? go(valueAt(at), at.file) : []; }
     return [];
@@ -79,7 +99,7 @@ export function tokenReader(units, find, typeOf) {
    */
   function marked(file, marks) {
     for (const m of marks) {
-      if (m.call === 'Inject' && isNest(file, 'Inject')) return m.args ? tokens(file, m.args[0]) : null;
+      if (m.call === 'Inject' && isNest(file, 'Inject')) return plain(m.args?.[0]) ? tokens(file, m.args[0]) : null;
       const at = m.call && find(file, m.call);
       if (!at || 'outside' in at) return [];
       const inner = (valueAt(at)?.fn ?? []).find((x) => x.call === 'Inject');
