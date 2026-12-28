@@ -1,0 +1,536 @@
+/**
+ * The ways a library writes a call, a route, a table or a state key, each as a small repository with
+ * the links it must yield. The expected values say what is right, not what the extractor does today:
+ * where the two differ, link-form-gaps.mjs holds the difference with its reason.
+ *
+ * A row:
+ * - `lib`, `form` what is written, and in which library
+ * - `files` path → source lines. `// @kind` at the end of a line marks a site of that kind a reader
+ *   sees there, `// @kind x2` two of them, whether or not the extractor sees it
+ * - `links` `from:line -> to:line kind key conf`
+ * - `unresolved` `file:line kind why`
+ * - `excluded` `file:line kind` → why the site rightly ends in neither
+ */
+
+// --- Shared sources ---
+
+const TANSTACK = "import { useQuery, useQueryClient } from '@tanstack/react-query';";
+const NGRX = "import { createReducer, on } from '@ngrx/store';";
+const SLICE = "import { createSlice } from '@reduxjs/toolkit';";
+const NO_SELECTOR = 'nothing in the example reads this slice of the store';
+const NOT_HTTP = 'not an HTTP client';
+const NOT_ACTION = 'what is dispatched is not an action';
+
+/** An Express server with one route, on line 3. */
+const server = (path, method = 'get') => ["import express from 'express';", 'const app = express();', `app.${method}('${path}', handler); // @http`];
+/** A query read on line 3 and a write on line 3, each with its key as written. */
+const query = (imports, read, write) => ({
+  'read.tsx': [TANSTACK, imports, `export const useTodo = (id) => useQuery({ queryKey: ${read}, queryFn }); // @state`],
+  'write.ts': [TANSTACK, imports, `export const save = (client, id) => client.invalidateQueries({ queryKey: ${write} }); // @state`],
+});
+/** A reducer handling an action and a component dispatching it, both on line 3. */
+const action = (imports, handled, sent) => ({
+  'read.ts': [NGRX, imports, `export const reducer = createReducer(init, on(${handled}, (s) => s)); // @state`],
+  'write.ts': ["import { Store } from '@ngrx/store';", imports, `export const run = (store) => store.dispatch(${sent}); // @state`],
+});
+const W_R = (key, conf = 'fact') => [`write.ts:3 -> read.ts:3 state action/${key} ${conf}`];
+const Q = (key, conf = 'fact') => [`write.ts:3 -> read.tsx:3 state query/${key} ${conf}`];
+
+export const FORMS = {
+  // --- React: TanStack Query ---
+  'tanstack-array': { lib: 'TanStack Query', form: 'the key written as an array', files: query('', "['todo', id]", "['todo']"), links: Q('todo/:param') },
+  'tanstack-constant': {
+    lib: 'TanStack Query', form: 'an imported constant',
+    files: { 'def.ts': ["export const TODO_KEY = ['todo', 'list'];"], ...query("import { TODO_KEY } from './def';", 'TODO_KEY', 'TODO_KEY') },
+    links: Q('todo/list'),
+  },
+  'tanstack-first-element': {
+    lib: 'TanStack Query', form: 'an imported constant as the first element',
+    files: { 'def.ts': ["export const TODO = 'todo';"], ...query("import { TODO } from './def';", '[TODO, id]', '[TODO]') },
+    links: Q('todo/:param'),
+  },
+  'tanstack-function': {
+    lib: 'TanStack Query', form: 'an imported key function',
+    files: { 'def.ts': ["export const todoKey = (id) => ['todo', 'detail', id];"], ...query("import { todoKey } from './def';", 'todoKey(id)', 'todoKey(id)') },
+    links: Q('todo/detail/:param'),
+  },
+  'tanstack-conditional': {
+    lib: 'TanStack Query', form: 'a key function returning one of two keys',
+    files: { 'def.ts': ["export const todoKey = (done) => (done ? ['todo', 'done'] : ['todo', 'open']);"], ...query("import { todoKey } from './def';", 'todoKey(id)', "['todo']") },
+    links: [...Q('todo/done', 'inferred'), ...Q('todo/open', 'inferred')],
+  },
+  'tanstack-factory': {
+    lib: 'TanStack Query', form: 'a key factory object whose entries spread each other',
+    files: {
+      'def.ts': ['export const todoKeys = {', "  all: ['todos'] as const,", "  lists: () => [...todoKeys.all, 'list'] as const,", '  list: (filter: string) => [...todoKeys.lists(), filter] as const,', '};'],
+      ...query("import { todoKeys } from './def';", 'todoKeys.list(id)', 'todoKeys.all'),
+    },
+    links: Q('todos/list/:param'),
+  },
+  'tanstack-options': {
+    lib: 'TanStack Query', form: 'queryOptions passed whole to the hook, its queryKey to the client',
+    files: {
+      'def.ts': ["import { queryOptions } from '@tanstack/react-query';", "export const todoOptions = (id) => queryOptions({ queryKey: ['todo', id], queryFn }); // @state"],
+      'read.tsx': [TANSTACK, "import { todoOptions } from './def';", 'export const useTodo = (id) => useQuery(todoOptions(id)); // @state'],
+      'write.ts': [TANSTACK, "import { todoOptions } from './def';", 'export const save = (client, id, todo) => client.setQueryData(todoOptions(id).queryKey, todo); // @state'],
+    },
+    links: ['write.ts:3 -> def.ts:2 state query/todo/:param fact', ...Q('todo/:param')],
+  },
+  'query-key-factory': {
+    lib: '@lukemorales/query-key-factory', form: 'createQueryKeys',
+    files: {
+      'def.ts': ["import { createQueryKeys } from '@lukemorales/query-key-factory';", "export const todos = createQueryKeys('todos', { detail: (id) => [id] });"],
+      ...query("import { todos } from './def';", 'todos.detail(id).queryKey', 'todos.detail(id).queryKey'),
+    },
+    links: Q('todos/detail/:param'),
+  },
+  'tanstack-changed-array': {
+    lib: 'TanStack Query', form: 'a key array changed after it is made',
+    files: {
+      'def.ts': ['export const todoKey = (id) => {', "  const parts = ['todo'];", '  if (id) parts.push(id);', '  return parts;', '};'],
+      ...query("import { todoKey } from './def';", 'todoKey(id)', 'todoKey(id)'),
+    },
+    unresolved: ['read.tsx:3 state dynamic-key', 'write.ts:3 state dynamic-key'],
+  },
+  'tanstack-unknown-first': {
+    lib: 'TanStack Query', form: 'a first element known only at run time',
+    files: {
+      'read.tsx': [TANSTACK, "export const useAny = (scope, id) => useQuery({ queryKey: [scope, id], queryFn }); // @state"],
+      'write.ts': [TANSTACK, "export const save = (client) => client.invalidateQueries({ queryKey: ['todo'] }); // @state"],
+    },
+    unresolved: ['read.tsx:2 state dynamic-key'],
+    excluded: { 'write.ts:2 state': 'no reader whose key is known sits under it' },
+  },
+
+  // --- React: Redux Toolkit ---
+  'rtk-slice-actions': {
+    lib: 'Redux Toolkit', form: 'actions taken out of slice.actions',
+    files: {
+      'def.ts': [SLICE, "const slice = createSlice({ name: 'todos', initialState, reducers: { added: (s) => s } }); // @state", 'export const { added } = slice.actions;'],
+      'read.ts': [SLICE, "import { added } from './def';", "export const log = createSlice({ name: 'log', initialState, reducers: {}, // @state", '  extraReducers: (b) => { b.addCase(added, (s) => s); }, // @state', '});'],
+      'write.ts': ["import { added } from './def';", 'export const run = (dispatch) => dispatch(added()); // @state'],
+    },
+    links: ['write.ts:2 -> read.ts:4 state action/todos/added fact'],
+    excluded: { 'def.ts:2 state': NO_SELECTOR, 'read.ts:3 state': NO_SELECTOR },
+  },
+  'rtk-thunk': {
+    lib: 'Redux Toolkit', form: 'createAsyncThunk and its fulfilled case, imported by name',
+    files: {
+      'def.ts': ["import { createAsyncThunk } from '@reduxjs/toolkit';", "export const fetchTodos = createAsyncThunk('todos/fetch', load); // @state"],
+      'read.ts': ["import { fetchTodos } from './def';", 'export const cases = (b) => b.addCase(fetchTodos.fulfilled, (s) => s); // @state'],
+      'write.ts': ["import { fetchTodos } from './def';", 'export const run = (dispatch) => dispatch(fetchTodos()); // @state'],
+    },
+    links: ['def.ts:2 -> read.ts:2 state action/todos/fetch/fulfilled fact', 'write.ts:2 -> read.ts:2 state action/todos/fetch/fulfilled fact'],
+  },
+  'rtk-thunk-namespace': {
+    lib: 'Redux Toolkit', form: 'A.thunk.fulfilled through import * as A',
+    files: {
+      'def.ts': ["import { createAsyncThunk } from '@reduxjs/toolkit';", "export const fetchTodos = createAsyncThunk('todos/fetch', load); // @state"],
+      'read.ts': ["import * as A from './def';", 'export const cases = (b) => b.addCase(A.fetchTodos.fulfilled, (s) => s); // @state'],
+      'write.ts': ["import * as A from './def';", 'export const run = (dispatch) => dispatch(A.fetchTodos()); // @state'],
+    },
+    links: ['def.ts:2 -> read.ts:2 state action/todos/fetch/fulfilled fact', 'write.ts:2 -> read.ts:2 state action/todos/fetch/fulfilled fact'],
+  },
+  'rtk-any-of': {
+    lib: 'Redux Toolkit', form: 'addMatcher(isAnyOf(a, b))',
+    files: {
+      'def.ts': ["import { createAction } from '@reduxjs/toolkit';", "export const loaded = createAction('todos/loaded');", "export const failed = createAction('todos/failed');"],
+      'read.ts': ["import { isAnyOf } from '@reduxjs/toolkit';", "import { loaded, failed } from './def';", 'export const cases = (b) => b.addMatcher(isAnyOf(loaded, failed), (s) => s); // @state x2'],
+      'write.ts': ["import { loaded, failed } from './def';", 'export const ok = (dispatch) => dispatch(loaded()); // @state', 'export const no = (dispatch) => dispatch(failed()); // @state'],
+    },
+    links: ['write.ts:2 -> read.ts:3 state action/todos/loaded fact', 'write.ts:3 -> read.ts:3 state action/todos/failed fact'],
+  },
+  'rtk-query': {
+    lib: 'RTK Query', form: 'endpoints under a base URL, and the tags they provide and invalidate',
+    files: {
+      'def.ts': ["import { createApi, fetchBaseQuery } from '@reduxjs/toolkit/query/react';", "export const api = createApi({ baseQuery: fetchBaseQuery({ baseUrl: '/api' }), endpoints: () => ({}) });"],
+      'read.ts': ["import { api } from './def';", 'export const reads = api.injectEndpoints({ endpoints: (b) => ({', "  todos: b.query({ query: () => '/todos', // @http", "    providesTags: ['Todo'] }), // @state", '}) });'],
+      'write.ts': ["import { api } from './def';", 'export const writes = api.injectEndpoints({ endpoints: (b) => ({', "  add: b.mutation({ query: (body) => ({ url: '/todos', method: 'POST', body }), // @http", "    invalidatesTags: ['Todo'] }), // @state", '}) });'],
+      'server.js': [...server('/api/todos'), "app.post('/api/todos', handler); // @http"],
+    },
+    links: ['read.ts:3 -> server.js:3 http GET /api/todos fact', 'write.ts:3 -> server.js:4 http POST /api/todos fact', 'write.ts:4 -> read.ts:4 state tag/Todo fact'],
+  },
+  'redux-function-thunk': {
+    lib: 'Redux', form: 'dispatch of a function thunk, which is no action',
+    files: {
+      'def.ts': ['export const fetchUser = (id) => async (dispatch) => {', "  dispatch({ type: 'user/loaded', id }); // @state", '};'],
+      'read.ts': ["export const cases = (b) => b.addCase('user/loaded', (s) => s); // @state"],
+      'write.ts': ["import { fetchUser } from './def';", 'export const run = (dispatch) => dispatch(fetchUser(1)); // @state'],
+    },
+    links: ['def.ts:2 -> read.ts:1 state action/user/loaded fact'],
+    excluded: { 'write.ts:2 state': NOT_ACTION },
+  },
+
+  // --- React: SWR ---
+  'swr-mutate': {
+    lib: 'SWR', form: 'mutate(key) of the key a hook reads',
+    files: {
+      'server.js': server('/api/todos'),
+      'read.tsx': ["import useSWR from 'swr';", "export const useTodos = () => useSWR('/api/todos', fetcher); // @http @state"],
+      'write.ts': ["import { mutate } from 'swr';", "export const refresh = () => mutate('/api/todos'); // @state"],
+    },
+    links: ['read.tsx:2 -> server.js:3 http GET /api/todos fact', 'write.ts:2 -> read.tsx:2 state swr/api/todos fact'],
+  },
+  'swr-no-prefix': {
+    lib: 'SWR', form: 'mutate(key) of a key that is only the start of the one read',
+    files: {
+      'server.js': server('/api/todos/:id'),
+      'read.tsx': ["import useSWR from 'swr';", "export const useTodo = () => useSWR('/api/todos/1', fetcher); // @http @state"],
+      'write.ts': ["import { mutate } from 'swr';", "export const refresh = () => mutate('/api/todos'); // @state"],
+    },
+    links: ['read.tsx:2 -> server.js:3 http GET /api/todos/:param fact'],
+    excluded: { 'read.tsx:2 state': 'no mutate names this whole key', 'write.ts:2 state': 'SWR matches a key whole, and no hook reads this one' },
+  },
+
+  // --- HTTP calls ---
+  'fetch-constant': {
+    lib: 'fetch', form: 'an imported URL constant',
+    files: { 'def.ts': ["export const TODOS_URL = '/api/todos';"], 'call.ts': ["import { TODOS_URL } from './def';", 'export const load = () => fetch(TODOS_URL); // @http'], 'server.js': server('/api/todos') },
+    links: ['call.ts:2 -> server.js:3 http GET /api/todos fact'],
+  },
+  'fetch-wrapped': {
+    lib: 'fetch', form: "the repository's own function around fetch",
+    files: { 'def.ts': ['export const apiFetch = (path, init) => fetch(path, init); // @http'], 'call.ts': ["import { apiFetch } from './def';", "export const load = () => apiFetch('/api/todos'); // @http"], 'server.js': server('/api/todos') },
+    links: ['call.ts:2 -> server.js:3 http GET /api/todos inferred'],
+    unresolved: ['def.ts:1 http dynamic-key'],
+  },
+  'map-get': {
+    lib: 'JavaScript', form: 'Map.get, imported and local',
+    files: {
+      'def.ts': ['export const cache = new Map();'],
+      'read.ts': ["import { cache } from './def';", "export const one = () => cache.get('users'); // @http", 'const seen = new Map();', 'export const two = (id) => seen.get(`users/${id}`); // @http'],
+      'server.js': server('/users/:id'),
+    },
+    excluded: { 'read.ts:2 http': NOT_HTTP, 'read.ts:4 http': NOT_HTTP, 'server.js:3 http': 'nothing in the example calls it' },
+  },
+
+  // --- Angular: NgRx ---
+  'ngrx-action': {
+    lib: 'NgRx', form: 'createAction imported by name',
+    files: { 'def.ts': ["import { createAction } from '@ngrx/store';", "export const load = createAction('[Todo] Load');"], ...action("import { load } from './def';", 'load', 'load()') },
+    links: W_R('[Todo] Load'),
+  },
+  'ngrx-namespace': {
+    lib: 'NgRx', form: 'A.load through import * as A',
+    files: { 'def.ts': ["import { createAction } from '@ngrx/store';", "export const load = createAction('[Todo] Load');"], ...action("import * as A from './def';", 'A.load', 'A.load()') },
+    links: W_R('[Todo] Load'),
+  },
+  'ngrx-renamed': {
+    lib: 'NgRx', form: 'import { load as l }',
+    files: { 'def.ts': ["import { createAction } from '@ngrx/store';", "export const load = createAction('[Todo] Load');"], ...action("import { load as l } from './def';", 'l', 'l()') },
+    links: W_R('[Todo] Load'),
+  },
+  'ngrx-on-several': {
+    lib: 'NgRx', form: 'on(a, b, reducer)',
+    files: {
+      'def.ts': ["import { createAction } from '@ngrx/store';", "export const load = createAction('[Todo] Load');", "export const reload = createAction('[Todo] Reload');"],
+      'read.ts': [NGRX, "import { load, reload } from './def';", 'export const reducer = createReducer(init, on(load, reload, (s) => s)); // @state x2'],
+      'write.ts': ["import { load, reload } from './def';", 'export const one = (store) => store.dispatch(load()); // @state', 'export const two = (store) => store.dispatch(reload()); // @state'],
+    },
+    links: ['write.ts:2 -> read.ts:3 state action/[Todo] Load fact', 'write.ts:3 -> read.ts:3 state action/[Todo] Reload fact'],
+  },
+  'ngrx-group': {
+    lib: 'NgRx', form: 'createActionGroup',
+    files: {
+      'def.ts': ["import { createActionGroup, emptyProps } from '@ngrx/store';", "export const TodoActions = createActionGroup({ source: 'Todo', events: { 'Load Todos': emptyProps() } });"],
+      ...action("import { TodoActions } from './def';", 'TodoActions.loadTodos', 'TodoActions.loadTodos()'),
+    },
+    links: W_R('[Todo] Load Todos'),
+  },
+  'ngrx-destructured': {
+    lib: 'NgRx', form: "actions destructured from the repository's own factory",
+    files: {
+      'factory.ts': ["import { createAction } from '@ngrx/store';", 'export const makeActions = (name: string) => [createAction(`${name} Start`), createAction(`${name} Done`)];'],
+      'def.ts': ["import { makeActions } from './factory';", "export const [start, done] = makeActions('[Todo] Load');"],
+      ...action("import { done } from './def';", 'done', 'done()'),
+    },
+    links: W_R('[Todo] Load Done'),
+  },
+  'ngrx-wrapped': {
+    lib: 'NgRx', form: 'a function around an action creator',
+    files: {
+      'def.ts': ["import { createAction } from '@ngrx/store';", "export const inner = createAction('[Todo] Load');", 'export const load = () => inner();'],
+      'read.ts': [NGRX, "import { inner } from './def';", 'export const reducer = createReducer(init, on(inner, (s) => s)); // @state'],
+      'write.ts': ["import { Store } from '@ngrx/store';", "import { load } from './def';", 'export const run = (store) => store.dispatch(load()); // @state'],
+    },
+    links: W_R('[Todo] Load', 'inferred'),
+  },
+  'ngrx-class': {
+    lib: 'NgRx', form: 'class actions: ofType(Actions.LOAD), dispatch(new Actions.Load())',
+    files: {
+      'def.ts': ["export const LOAD = '[Todo] Load';", 'export class Load { readonly type = LOAD; }'],
+      'read.ts': ["import { ofType } from '@ngrx/effects';", "import * as Actions from './def';", 'export const load$ = (actions$) => actions$.pipe(ofType(Actions.LOAD)); // @state'],
+      'write.ts': ["import { Store } from '@ngrx/store';", "import * as Actions from './def';", 'export const run = (store) => store.dispatch(new Actions.Load()); // @state'],
+    },
+    links: W_R('[Todo] Load'),
+  },
+  'ngrx-signals-events': {
+    lib: 'NgRx Signals', form: 'eventGroup, handled in withReducer and sent by a Dispatcher',
+    files: {
+      'def.ts': ["import { eventGroup, type } from '@ngrx/signals/events';", "export const todoEvents = eventGroup({ source: 'Todo Page', events: { opened: type<void>() } });"],
+      'read.ts': ["import { on, withReducer } from '@ngrx/signals/events';", "import { todoEvents } from './def';", 'export const feature = withReducer(on(todoEvents.opened, () => ({}))); // @state'],
+      'write.ts': ["import { Dispatcher } from '@ngrx/signals/events';", "import { todoEvents } from './def';", 'export const run = (dispatcher: Dispatcher) => dispatcher.dispatch(todoEvents.opened()); // @state'],
+    },
+    links: W_R('[Todo Page] opened'),
+  },
+  'dispatch-not-action': {
+    lib: 'DOM and editors', form: 'dispatch on an object that is no store',
+    files: {
+      'def.ts': ["import { createAction } from '@ngrx/store';", "export const load = createAction('[Todo] Load');"],
+      'read.ts': [NGRX, "import { load } from './def';", 'export const reducer = createReducer(init, on(load, (s) => s)); // @state'],
+      'write.ts': ['export const type = (view) => {', '  const change = view.state.tr;', '  view.dispatch(change); // @state', '};', "export const tell = (target) => target.dispatch(new Event('load')); // @state"],
+    },
+    excluded: { 'read.ts:3 state': 'nothing in the example sends it', 'write.ts:3 state': NOT_ACTION, 'write.ts:5 state': NOT_ACTION },
+  },
+
+  // --- Angular: HTTP ---
+  'angular-http': {
+    lib: 'HttpClient', form: 'a URL written in the call',
+    files: { 'call.ts': ['export class Todos {', '  constructor(private http: HttpClient) {}', "  load() { return this.http.get<Todo[]>('/api/todos'); } // @http", '}'], 'server.js': server('/api/todos') },
+    links: ['call.ts:3 -> server.js:3 http GET /api/todos inferred'],
+  },
+  'angular-field-url': {
+    lib: 'HttpClient', form: 'a URL kept in a class field',
+    files: { 'call.ts': ['export class Todos {', "  private readonly url = '/api/todos';", '  constructor(private http: HttpClient) {}', '  load() { return this.http.get<Todo[]>(this.url); } // @http', '}'], 'server.js': server('/api/todos') },
+    links: ['call.ts:4 -> server.js:3 http GET /api/todos inferred'],
+  },
+  'angular-environment-base': {
+    lib: 'HttpClient', form: 'baseUrl = environment.apiUrl with a path added',
+    files: {
+      'environment.ts': ["export const environment = { production: false, apiUrl: 'http://localhost:5000/api/' };"],
+      'call.ts': ["import { environment } from './environment';", 'export class Todos {', '  private readonly baseUrl = environment.apiUrl;', '  constructor(private http: HttpClient) {}', "  load() { return this.http.get<Todo[]>(this.baseUrl + 'todos'); } // @http", '}'],
+      'server.js': server('/api/todos'),
+    },
+    links: ['call.ts:5 -> server.js:3 http GET /api/todos inferred'],
+  },
+  'angular-http-resource': {
+    lib: 'HttpClient', form: 'httpResource, given a URL or a request',
+    files: {
+      'call.ts': ["import { httpResource } from '@angular/common/http';", "export const all = httpResource(() => '/api/todos'); // @http", "export const same = httpResource(() => ({ url: '/api/todos', method: 'GET' })); // @http"],
+      'server.js': server('/api/todos'),
+    },
+    links: ['call.ts:2 -> server.js:3 http GET /api/todos fact', 'call.ts:3 -> server.js:3 http GET /api/todos fact'],
+  },
+  'get-not-http': {
+    lib: 'Cypress, ngx-translate, Angular forms', form: 'get on an object that is no HTTP client',
+    files: {
+      'call.ts': [
+        "export const a = () => cy.get('.btn'); // @http", 'export const b = (id) => cy.get(`[data-id="${id}"]`); // @http', "export const c = () => cy.get('a[href=\"/todos\"]'); // @http",
+        "export const d = (translate) => translate.get('MENU.HOME'); // @http", 'export const e = (translate, key) => translate.get(`MENU.${key}`); // @http',
+        "export const f = (form) => form.get('email'); // @http", 'export const g = (form, i) => form.get(`rows.${i}`); // @http',
+      ],
+      'server.js': server('/:page'),
+    },
+    unresolved: ['server.js:3 http no-literal'],
+    excluded: Object.fromEntries([1, 2, 3, 4, 5, 6, 7].map((n) => [`call.ts:${n} http`, NOT_HTTP])),
+  },
+
+  // --- .NET: controllers ---
+  'aspnet-controller': {
+    lib: 'ASP.NET', form: "the controller's own [Route], and a rooted action that ignores it",
+    files: {
+      'call.ts': ["export const list = () => fetch('/api/Users/list'); // @http", "export const ping = () => fetch('/ping'); // @http"],
+      'UsersController.cs': ['[Route("api/[controller]")]', 'public class UsersController : ControllerBase {', '  [HttpGet("list")] public IActionResult List() => Ok(); // @http', '  [HttpGet("/ping")] public IActionResult Ping() => Ok(); // @http', '}'],
+    },
+    links: ['call.ts:1 -> UsersController.cs:3 http GET /api/Users/list fact', 'call.ts:2 -> UsersController.cs:4 http GET /ping fact'],
+  },
+  'aspnet-inherited-route': {
+    lib: 'ASP.NET', form: '[Route] inherited from a base controller',
+    files: {
+      'BaseApiController.cs': ['namespace App;', '[Route("api/[controller]")]', 'public class BaseApiController : ControllerBase { }'],
+      'UsersController.cs': ['namespace App;', 'public class UsersController : BaseApiController {', '  [HttpGet("list")] public IActionResult List() => Ok(); // @http', '  [HttpGet] public IActionResult All() => Ok(); // @http', '}'],
+      'call.ts': ["export const list = () => fetch('/api/Users/list'); // @http", "export const all = () => fetch('/api/Users'); // @http"],
+    },
+    links: ['call.ts:1 -> UsersController.cs:3 http GET /api/Users/list fact', 'call.ts:2 -> UsersController.cs:4 http GET /api/Users fact'],
+  },
+  'aspnet-own-route-wins': {
+    lib: 'ASP.NET', form: "a controller's own [Route] in place of its base's",
+    files: {
+      'BaseApiController.cs': ['namespace App;', '[Route("api/[controller]")]', 'public class BaseApiController : ControllerBase { }'],
+      'UsersController.cs': ['namespace App;', '[Route("people")]', 'public class UsersController : BaseApiController {', '  [HttpGet("list")] public IActionResult List() => Ok(); // @http', '}'],
+      'call.ts': ["export const right = () => fetch('/people/list'); // @http", "export const wrong = () => fetch('/api/Users/list'); // @http"],
+    },
+    links: ['call.ts:1 -> UsersController.cs:4 http GET /people/list fact'],
+    excluded: { 'call.ts:2 http': 'no controller serves this URL' },
+  },
+  'aspnet-outside-base': {
+    lib: 'ASP.NET', form: 'a base controller from a package',
+    files: {
+      'UsersController.cs': ['using Vendor.Web;', 'public class UsersController : VendorController {', '  [HttpGet("list")] public IActionResult List() => Ok(); // @http', '}'],
+      'call.ts': ["export const list = () => fetch('/list'); // @http"],
+    },
+    unresolved: ['UsersController.cs:3 http base-unknown'],
+    excluded: { 'call.ts:1 http': 'the only route has a prefix the repository does not say' },
+  },
+  'aspnet-split-attributes': {
+    lib: 'ASP.NET', form: '[HttpGet] and [Route] apart on one action',
+    files: {
+      'OrdersController.cs': ['[Route("api/orders")]', 'public class OrdersController : ControllerBase {', '  [HttpGet] // @http', '  [Route("recent")]', '  public IActionResult Recent() => Ok();', '}'],
+      'call.ts': ["export const recent = () => fetch('/api/orders/recent'); // @http", "export const all = () => fetch('/api/orders'); // @http"],
+    },
+    links: ['call.ts:1 -> OrdersController.cs:3 http GET /api/orders/recent fact'],
+    excluded: { 'call.ts:2 http': 'no action serves this URL' },
+  },
+  'aspnet-constant-prefix': {
+    lib: 'ASP.NET', form: "the prefix is another file's constant",
+    files: {
+      'Constants.cs': ['namespace App;', 'public static class Constants { public const string PrefixApi = "api"; }'],
+      'UsersController.cs': ['namespace App;', '[Route(Constants.PrefixApi)]', 'public class UsersController : ControllerBase {', '  [HttpGet("users")] public IActionResult List() => Ok(); // @http', '}'],
+      'call.ts': ["export const list = () => fetch('/api/users'); // @http"],
+    },
+    links: ['call.ts:1 -> UsersController.cs:4 http GET /api/users fact'],
+  },
+
+  // --- .NET: endpoints ---
+  'minimal-group': {
+    lib: 'ASP.NET Minimal API', form: 'routes on a group in one method',
+    files: {
+      'Program.cs': ['var users = app.MapGroup("api/users");', 'users.MapGet("{id}", (int id) => id); // @http'],
+      'call.ts': ['export const one = (id) => fetch(`/api/users/${id}`); // @http'],
+    },
+    links: ['call.ts:1 -> Program.cs:2 http GET /api/users/:param fact'],
+  },
+  'minimal-group-passed': {
+    lib: 'ASP.NET Minimal API', form: 'a group passed to an extension method',
+    files: {
+      'AuditsModule.cs': ['using App.Audits;', 'namespace App;', 'public static class AuditsModule {', '  public static void Map(IEndpointRouteBuilder app) {', '    var group = app.MapGroup("api/audits");', '    group.MapGetAuditsEndpoint();', '  }', '}'],
+      'GetAudits.cs': ['namespace App.Audits;', 'public static class GetAudits {', '  public static void MapGetAuditsEndpoint(this IEndpointRouteBuilder endpoints) {', '    endpoints.MapGet("recent", () => 1); // @http', '  }', '}'],
+      'call.ts': ["export const recent = () => fetch('/api/audits/recent'); // @http"],
+    },
+    links: ['call.ts:1 -> GetAudits.cs:4 http GET /api/audits/recent fact'],
+  },
+  'minimal-same-name': {
+    lib: 'ASP.NET Minimal API', form: 'two extension methods of one name, one of them in a namespace the caller uses',
+    files: {
+      'Module.cs': ['using App.Users;', 'namespace App;', 'public static class Module {', '  public static void Map(IEndpointRouteBuilder app) {', '    var group = app.MapGroup("api/users");', '    group.MapEndpoints();', '  }', '}'],
+      'Users.cs': ['namespace App.Users;', 'public static class UserEndpoints {', '  public static void MapEndpoints(this IEndpointRouteBuilder e) {', '    e.MapGet("list", () => 1); // @http', '  }', '}'],
+      'Orders.cs': ['namespace App.Orders;', 'public static class OrderEndpoints {', '  public static void MapEndpoints(this IEndpointRouteBuilder e) {', '    e.MapGet("open", () => 1); // @http', '  }', '}'],
+      'call.ts': ["export const list = () => fetch('/api/users/list'); // @http", "export const open = () => fetch('/api/users/open'); // @http"],
+    },
+    links: ['call.ts:1 -> Users.cs:4 http GET /api/users/list fact'],
+    unresolved: ['Orders.cs:4 http base-unknown'],
+    excluded: { 'call.ts:2 http': 'the method of that name the caller uses is the other one' },
+  },
+  'minimal-mixed-segment': {
+    lib: 'ASP.NET Minimal API', form: 'text and a variable in one segment: v{version:apiVersion}',
+    files: {
+      'Program.cs': ['var users = app.MapGroup("api/v{version:apiVersion}/users");', 'users.MapGet("list", () => 1); // @http'],
+      'call.ts': ["export const list = () => fetch('/api/v1/users/list'); // @http"],
+    },
+    links: ['call.ts:1 -> Program.cs:2 http GET /api/:param/users/list fact'],
+  },
+  'minimal-handler-first': {
+    lib: 'ASP.NET Minimal API', form: 'the handler before the pattern, or alone',
+    files: {
+      'Items.cs': ['public class Items {', '  public void Map(WebApplication app) {', '    var items = app.MapGroup("api/items");', '    items.MapPut(UpdateItem, "{id}/name"); // @http', '    items.MapPost(CreateItem); // @http', '  }', '}'],
+      'call.ts': ["export const rename = (id) => fetch(`/api/items/${id}/name`, { method: 'PUT' }); // @http", "export const create = () => fetch('/api/items', { method: 'POST' }); // @http"],
+    },
+    links: ['call.ts:1 -> Items.cs:4 http PUT /api/items/:param/name fact', 'call.ts:2 -> Items.cs:5 http POST /api/items fact'],
+  },
+  'fast-endpoints': {
+    lib: 'FastEndpoints', form: 'the verb and URL set in Configure',
+    files: {
+      'GetUser.cs': ['using FastEndpoints;', 'public class GetUser : Endpoint<UserRequest> {', '  public override void Configure() {', '    Get("/api/users/{id}"); // @http', '  }', '}'],
+      'call.ts': ['export const one = (id) => fetch(`/api/users/${id}`); // @http'],
+    },
+    links: ['call.ts:1 -> GetUser.cs:4 http GET /api/users/:param fact'],
+  },
+
+  // --- .NET: tables and hubs ---
+  'ef-tables': {
+    lib: 'EF Core', form: '[Table], DbSet and ToTable for one entity',
+    files: {
+      'AppDb.cs': ['public class AppDb : DbContext {', '  public DbSet<User> Users { get; set; } // @table', '}'],
+      'Config.cs': ['public class Config {', '  void Configure(ModelBuilder b) { b.Entity<User>().ToTable("app_users"); } // @table', '}'],
+      'User.cs': ['[Table("app_users")] // @table', 'public class User { }'],
+    },
+    links: ['AppDb.cs:2 -> Config.cs:2 table app_users fact', 'AppDb.cs:2 -> User.cs:1 table app_users fact', 'Config.cs:2 -> User.cs:1 table app_users fact'],
+  },
+  ...Object.fromEntries(['Migrations', 'Persistence'].map((dir) => [`ef-snapshot-${dir.toLowerCase()}`, {
+    lib: 'EF Core', form: `generated snapshots under ${dir}/`,
+    files: {
+      'AppDb.cs': ['public class AppDb : DbContext {', '  public DbSet<User> Users { get; set; } // @table', '}'],
+      [`${dir}/1_Init.Designer.cs`]: ['partial class Init {', '  void Build(ModelBuilder m) { m.Entity("App.User", b => { b.ToTable("Users"); }); } // @table', '}'],
+      [`${dir}/AppDbModelSnapshot.cs`]: ['partial class AppDbModelSnapshot {', '  void Build(ModelBuilder m) { m.Entity("App.User", b => { b.ToTable("Users"); }); } // @table', '}'],
+    },
+    excluded: {
+      'AppDb.cs:2 table': 'no other source file maps the table',
+      [`${dir}/1_Init.Designer.cs:2 table`]: 'generated history repeats every table',
+      [`${dir}/AppDbModelSnapshot.cs:2 table`]: 'generated history repeats every table',
+    },
+  }])),
+  signalr: {
+    lib: 'SignalR', form: 'a hub method invoked, a client event sent, and a method of the same name outside a hub',
+    files: {
+      'ChatHub.cs': ['public class ChatHub : Hub {', '  public async Task SendMessage(string text) { // @rpc', '    await Clients.All.SendAsync("received", text); // @event', '  }', '}'],
+      'ChatService.cs': ['public class ChatService {', '  public Task SendMessage(string text) => Task.CompletedTask; // @rpc', '}'],
+      'chat.ts': ["export const send = (connection, text) => connection.invoke('SendMessage', text); // @rpc", "export const listen = (connection) => connection.on('received', show); // @event"],
+    },
+    links: ['ChatHub.cs:3 -> chat.ts:2 event received fact', 'chat.ts:1 -> ChatHub.cs:2 rpc SendMessage inferred'],
+    excluded: { 'ChatService.cs:2 rpc': 'a client reaches hub methods only' },
+  },
+};
+
+// --- Judging ---
+
+// a definition names the points under it and an escape ends as a coverage gap: neither joins anything itself
+const NOT_AN_END = new Set(['prefix', 'mount', 'escape']);
+
+/** The sites marked in a row's sources, one entry per site: `file:line kind`. */
+export function markedSites(files) {
+  return Object.entries(files).flatMap(([file, lines]) => lines.flatMap((text, i) => {
+    const marks = /\/\/((?: @[a-z]+(?: x\d)?)+)$/.exec(text)?.[1] ?? '';
+    return [...marks.matchAll(/@([a-z]+)(?: x(\d))?/g)].flatMap(([, kind, n]) => Array(Number(n ?? 1)).fill(`${file}:${i + 1} ${kind}`));
+  }));
+}
+
+/** The sites the extractor itself saw, one entry per point that is an end of a link. */
+export function seenSites(facts) {
+  return facts.flatMap((f) => (f.points ?? []).filter((p) => !NOT_AN_END.has(p.role)).map((p) => `${f.path}:${p.line} ${p.kind}`));
+}
+
+/** A graph's links and unresolved points as a row writes them; injected classes are another table's. */
+export function outcomeOf(graph) {
+  return {
+    links: graph.links.filter((l) => l.kind !== 'di').map((l) => `${l.from}:${l.lines[0]} -> ${l.to}:${l.lines[1]} ${l.kind} ${l.key} ${l.conf}${l.ambiguous ? ' ambiguous' : ''}`),
+    unresolved: graph.unresolved.filter((u) => u.kind !== 'di').map((u) => `${u.file}:${u.line} ${u.kind} ${u.why}`),
+  };
+}
+
+const count = (list) => list.reduce((m, x) => m.set(x, (m.get(x) ?? 0) + 1), new Map());
+const without = (list, other) => {
+  const left = count(other);
+  return list.filter((x) => { const n = left.get(x) ?? 0; left.set(x, n - 1); return n <= 0; });
+};
+
+/**
+ * The sites that vanished: in no link, not unresolved and not excluded with a reason. A line with
+ * several sites of a kind needs an outcome for each — a key of its own in a link, or an unresolved entry.
+ * @param {string[][]} sites lists of sites, each complete by itself; a site counts as often as the fullest list has it
+ * @returns {string[]}
+ */
+export function vanished(sites, { links, unresolved }, excluded = {}) {
+  const ends = links.flatMap((l) => {
+    const [, from, to, kind, key] = /^(\S+) -> (\S+) (\S+) (.*) \w+$/.exec(l.replace(/ ambiguous$/, ''));
+    return [[`${from} ${kind}`, key], [`${to} ${kind}`, key]];
+  });
+  const outcomes = (site) => new Set(ends.filter(([s]) => s === site).map(([, key]) => key)).size + unresolved.filter((u) => u.startsWith(`${site} `)).length;
+  const need = new Map();
+  for (const list of sites) for (const [site, n] of count(list)) need.set(site, Math.max(n, need.get(site) ?? 0));
+  return [...need].filter(([site, n]) => !Object.hasOwn(excluded, site) && outcomes(site) < n).map(([site]) => site).sort();
+}
+
+/**
+ * What a row's run got wrong, in the shape of a link-form-gaps.mjs entry; `{}` when it is right.
+ * @returns {{missing?: string[], extra?: string[], vanished?: string[]}}
+ */
+export function wrongIn(row, facts, graph) {
+  const got = outcomeOf(graph);
+  const flat = ({ links = [], unresolved = [] }) => [...links, ...unresolved].sort();
+  const all = {
+    missing: without(flat(row), flat(got)),
+    extra: without(flat(got), flat(row)),
+    vanished: vanished([markedSites(row.files), seenSites(facts)], got, row.excluded),
+  };
+  return Object.fromEntries(Object.entries(all).filter(([, v]) => v.length));
+}
