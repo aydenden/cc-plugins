@@ -41,13 +41,13 @@ test('못 쟀거나 창 크기를 추정했으면 알리지 않는다', () => {
 test('도는 작업이 있으면 75% 전에는 끝나기를 기다리고, 그 뒤에는 적어 두고 넘기라고 한다', () => {
   const notice = (ratio, background = []) => ownerHandoffNotice({ epic: 'map-x', ratio, background, inWave: false });
   assert.match(notice(0.52), /52%[\s\S]*매듭[\s\S]*session-handoff[\s\S]*--bd map-x/);
-  assert.match(notice(0.52, ['toolu_a']), /끝나면/);
+  assert.match(notice(0.52, ['toolu_a']), /끝나면[\s\S]*서버처럼/);
   assert.doesNotMatch(notice(0.52, ['toolu_a']), /§5/);
   assert.match(notice(0.8, ['toolu_a']), /§5[\s\S]*--close-self/);
 });
 
 test('웨이브가 돌면 정산하지 말고 넘기라고 한다', () => {
-  assert.match(ownerHandoffNotice({ epic: 'map-x', ratio: 0.6, background: [], inWave: true }), /정산하지 않/);
+  assert.match(ownerHandoffNotice({ epic: 'map-x', ratio: 0.6, background: ['toolu_a'], inWave: true }), /정산하지 않[\s\S]*toolu_a[\s\S]*§5/);
 });
 
 // --- 훅 ---
@@ -91,12 +91,18 @@ test('🚨 주인이 아닌 세션과 서브에이전트에는 알리지 않는�
   assert.equal(hook(800_000, { agent_id: 'a1' }), '');
 });
 
-test('넘겼거나 사람이 끈 세션, 답을 기다리는 세션에는 알리지 않는다', (t) => {
+test('넘겼거나 사람이 끈 세션에는 알리지 않는다', (t) => {
   const { hook, setMarker } = owned(t);
-  for (const extra of [{ handedOffAt: 'x' }, { paused: { since: 'x' } }, { awaiting: { since: 'x', reason: 'y' } }]) {
+  for (const extra of [{ handedOffAt: 'x' }, { paused: { since: 'x' } }]) {
     setMarker(extra);
     assert.equal(hook(800_000), '');
   }
+});
+
+test('🚨 답을 기다린다고 적었어도 일을 이어 가면 알린다 — 웨이브 알림에 깨어난 세션은 표지를 둔 채 일한다', (t) => {
+  const { hook, setMarker } = owned(t);
+  setMarker({ awaiting: { since: 'x', reason: 'y' } });
+  assert.match(hook(520_000), /기다리는 질문[\s\S]*§4/);
 });
 
 test('🚨 토큰은 트랜스크립트에서, 창은 남은 측정에서 읽는다 — 남은 토큰은 턴이 끝나야 바뀐다', (t) => {

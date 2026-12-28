@@ -472,13 +472,20 @@ export const BACKGROUND_MAX_AGE_MS = 60 * 60 * 1000;
 /** 안내한 뒤 이만큼의 도구 호출은 기다리는 중으로 본다. 넘으면 일을 이어 간 것이라 다시 판정한다. */
 export const BACKGROUND_QUIET_TOOLS = 5;
 
-const COMPLETION_ID = /<tool-use-id>(toolu_[A-Za-z0-9_]+)<\/tool-use-id>/g;
+/** 호출 id 는 `toolu_…` 이고 Code Mode 에서는 `repl_…` 이다. */
+const COMPLETION_ID = /<tool-use-id>([\w-]+)<\/tool-use-id>/g;
+
+/** 서브에이전트가 결과를 돌려준 메시지. 기록의 줄은 JSON 이라 따옴표 앞에 역슬래시가 붙는다. */
+const HAND_BACK = /<agent-message from=\\?"([^"\\]+)\\?">/g;
 
 /**
  * 트랜스크립트에서 아직 완료 알림이 없는 백그라운드 도구 호출의 id.
  *
  * 🚨 완료 알림은 `user` 뿐 아니라 `attachment`·`queue-operation` 레코드로도 남는다. 그래서 레코드 종류를
  * 가리지 않고 줄 전체에서 찾는다.
+ *
+ * 🚨 서브에이전트는 `run_in_background` 없이도 백그라운드로 뜬다. 그 사실은 호출이 아니라 결과의 `toolUseResult.status` 에 남고,
+ * 끝난 것은 완료 알림이나 서브에이전트가 돌려준 메시지로 안다. 빼고 세면 도는 서브에이전트를 두고 넘기라고 하게 된다.
  *
  * @param {string | null} text 트랜스크립트(jsonl). 없으면 돌고 있는 것이 없다
  * @param {number} now 지금(ms)
@@ -488,16 +495,25 @@ export function pendingBackground(text, now) {
   if (typeof text !== 'string') return [];
   const started = new Map();
   const finished = new Set();
+  const callOf = new Map();
   for (const line of text.split('\n')) {
     for (const match of line.matchAll(COMPLETION_ID)) finished.add(match[1]);
-    if (!line.includes('run_in_background')) continue;
+    for (const match of line.matchAll(HAND_BACK)) finished.add(callOf.get(match[1]));
+    if (!line.includes('run_in_background') && !line.includes('async_launched')) continue;
     let json;
     try {
       json = JSON.parse(line);
     } catch {
       continue;
     }
-    if (json?.type !== 'assistant' || !Array.isArray(json.message?.content)) continue;
+    if (!Array.isArray(json?.message?.content)) continue;
+    if (json.toolUseResult?.status === 'async_launched') {
+      const id = json.message.content.find((part) => part?.type === 'tool_result')?.tool_use_id;
+      callOf.set(json.toolUseResult.agentId, id);
+      if (id && !started.has(id)) started.set(id, Date.parse(json.timestamp));
+      continue;
+    }
+    if (json.type !== 'assistant') continue;
     for (const part of json.message.content) {
       if (part?.type === 'tool_use' && part.input?.run_in_background === true) started.set(part.id, Date.parse(json.timestamp));
     }
@@ -519,11 +535,15 @@ function backgroundNoticeDue(notice, ids, toolUses, due) {
   return quiet ? null : { digest, tools: toolUses };
 }
 
+/** 문턱을 넘은 세션이 오래 걸리는 작업을 만났을 때. 기다리기만 하면 새 일도 인계도 없이 그 시간을 통째로 버린다(실측). */
+export const CARRY_RULE = `10분 넘게 남았으면 기다리지 말고 지금 \`send --keep-output <출력 파일>\` 로 살려서 넘긴다(\`--close-self\` 는 뺀다). 서버처럼 끝나지 않는 작업뿐이면 멈추고 지금 넘긴다.`;
+
 /** 백그라운드 작업이 도는 채로 넘길 때의 뒤처리. 도는 것이 없으면 빈 문자열. */
 export const backgroundHandoffRule = (ids) =>
   ids.length
-    ? ` 도는 백그라운드 작업 ${ids.length}건(${ids.join(', ')})은 기다리지 않는다 — 명령·목적·출력 파일을 인계 문서 §5 에 적고, ` +
-      `다시 돌릴 수 있는 것(테스트·빌드)은 멈춘 뒤 넘긴다. 끊으면 안 되는 것은 그대로 두고 \`--close-self\` 를 뺀다.`
+    ? ` 도는 백그라운드 작업 ${ids.length}건(${ids.join(', ')})은 이 세션에서 기다리지 않는다 — 명령·목적·출력 파일을 인계 문서 §5 에 적는다. ` +
+      `오래 걸리는 것(이미 10분 넘게 돌았거나 10분 넘게 남음)과 끊으면 안 되는 것은 살려 둔다: \`--close-self\` 대신 \`send --keep-output <출력 파일>\`(여럿이면 쉼표). 새 세션이 결과를 이어받는다. ` +
+      `금방 다시 돌릴 수 있는 것과 서버는 멈춘 뒤 넘긴다. 서브에이전트는 map-run 의 \`references/handoff.md\` 를 따른다.`
     : '';
 
 /**
@@ -629,12 +649,13 @@ export function decide({
       reason:
         `컨텍스트 ${pct} 다. ${marker.epic} 의 웨이브(${marker.wave.runId})에 워커 ${inFlight.length}건이 돌고 대기열에 ${queued.length}건이 남았다. ` +
         `새 워커를 띄우지 않고 **도는 웨이브를 정산하지 않고 그대로 ${HANDOFF_SKILL} 로 넘긴다**(\`--bd ${marker.epic}\`) — 워커와 대기열은 새 세션이 이어받는다. ` +
-        `이미 병합한 티켓이 안 닫혔으면 그것만 닫고 넘긴다. 🚨 마커는 지우지 않는다. 사용자에게 넘길지 묻지 않는다 — 그것이 규약이다.`,
+        `이미 병합한 티켓이 안 닫혔으면 그것만 닫고 넘긴다. 🚨 마커는 지우지 않는다. 사용자에게 넘길지 묻지 않는다 — 그것이 규약이다.` +
+        backgroundHandoffRule(background),
     };
   }
   const context = { measured, contextTokens, contextLimit };
+  const due = contextDue(context, handoffRatio);
   if (background.length && !contextDue(context, Math.max(handoffRatio, HANDOFF_FORCE_RATIO))) {
-    const due = contextDue(context, handoffRatio);
     const backgroundNotice = backgroundNoticeDue(marker.backgroundNotice, background, toolUses, due);
     if (!backgroundNotice) return { block: false, ratio };
     if (due) {
@@ -644,8 +665,8 @@ export function decide({
         backgroundNotice,
         reason:
           `컨텍스트 ${pct} 다. 백그라운드 작업 ${background.length}건이 돌고 있다(${background.join(', ')}). ` +
-          `**새 일을 벌이지 말고 그대로 멈춰 기다린다** — 끝나면 완료 알림이 이 세션을 깨운다. 그때 결과만 정리하고 ` +
-          `${HANDOFF_SKILL} 로 넘긴다(\`--bd ${marker.epic}\`). 서버처럼 끝나지 않는 작업뿐이면 기다리지 말고 지금 넘긴다. ` +
+          `**새 일을 벌이지 않는다.** 10분 안에 끝날 작업이면 그대로 멈춰 기다린다 — 끝나면 완료 알림이 이 세션을 깨운다. 그때 결과만 정리하고 ` +
+          `${HANDOFF_SKILL} 로 넘긴다(\`--bd ${marker.epic}\`). ${CARRY_RULE} ` +
           `사용자에게 넘길지 묻지 않는다 — 그것이 규약이다.`,
       };
     }
@@ -659,6 +680,19 @@ export function decide({
         `서버처럼 끝나지 않는 작업이면 기다리지 말고 다음 티켓을 민다.`,
     };
   }
+  const handoff = (left) => ({
+    block: true,
+    ratio,
+    reason:
+      `컨텍스트 ${pct} 다(${contextTokens.toLocaleString()} / ${contextLimit.toLocaleString()}). ${marker.epic} 의 ${left} ` +
+      `이 세션에서 더 밀지 않는다 — **${HANDOFF_SKILL} 로 넘긴다**(\`--bd ${marker.epic}\`). ` +
+      `🚨 마커는 지우지 않는다 — worktree 당 파일 하나라 지우면 새 세션이 가드 없이 출발한다. ` +
+      `보내는 세션은 지우지 않아도 멈출 수 있다(\`handoff.mjs send\` 가 인계를 적으면 더 밀지 않는다). ` +
+      `사용자에게 넘길지 묻지 않는다 — 그것이 규약이다.` +
+      backgroundHandoffRule(background),
+  });
+  // 넘길 때는 프론티어를 몰라도 된다 — 조회가 계속 실패하는 세션이 창 끝까지 가지 않게 한다.
+  if (!frontier && due) return handoff('프론티어는 bd 를 못 읽어 모르지만');
   // 모르면 세션을 되밀지 않는다 — 다시 읽어 보라는 말뿐이라 턴만 쓴다. 가드가 사라진 것과 구분되도록 `unread` 로
   // 사람에게 알리고(mod 의 토스트) 선언은 남긴다. 실패 사유는 bd 조회 로그에 있다.
   if (!frontier) return { block: false, unread: true, ratio };
@@ -696,21 +730,7 @@ export function decide({
   const left = closing
     ? `프론티어는 비었지만 맵을 닫는 일(완료 조건 검증)이 남았고`
     : `프론티어가 ${pushable.length}건 남았지만`;
-  const handoff = (why) => ({
-    block: true,
-    ratio,
-    reason:
-      `${why} ${marker.epic} 의 ${left} ` +
-      `이 세션에서 더 밀지 않는다 — **${HANDOFF_SKILL} 로 넘긴다**(\`--bd ${marker.epic}\`). ` +
-      `🚨 마커는 지우지 않는다 — worktree 당 파일 하나라 지우면 새 세션이 가드 없이 출발한다. ` +
-      `보내는 세션은 지우지 않아도 멈출 수 있다(\`handoff.mjs send\` 가 인계를 적으면 더 밀지 않는다). ` +
-      `사용자에게 넘길지 묻지 않는다 — 그것이 규약이다.` +
-      backgroundHandoffRule(background),
-  });
-
-  if (contextDue(context, handoffRatio)) {
-    return handoff(`컨텍스트 ${pct} 다(${contextTokens.toLocaleString()} / ${contextLimit.toLocaleString()}).`);
-  }
+  if (due) return handoff(left);
 
   if (closing) {
     return {
@@ -750,7 +770,7 @@ export function decide({
       reason:
         `${marker.epic} 에 지금 밀 수 있는 티켓이 ${pushable.length}건이다(${pushable.join(', ')}). ` +
         `**하나씩 밀기 전에 병렬로 나눌 수 있는지 먼저 본다.** 이미 잡은 티켓이 있으면 그것을 마친 뒤다. ` +
-        `map-run 의 \`references/wave.md\` 대로 선행 티켓과 예상 파일을 적고 \`wave.mjs start <티켓>... --width <동시 실행 수> --dry-run\` 으로 계획을 내 사용자의 승인을 받는다(헌장이 미리 승인했으면 바로 띄운다). ` +
+        `map-run 의 \`references/wave.md\` 대로 선행 티켓과 예상 파일을 적고 \`wave.mjs start <티켓>... --width <동시 실행 수> --dry-run\` 으로 계획을 내 사용자의 승인을 받는다 — 묻기 전에 \`frontier-guard.mjs wait "<요지>"\` 를 남긴다(헌장이 미리 승인했으면 바로 띄운다). ` +
         `파일이 겹치거나 나눌 만큼 크지 않으면 그 이유를 한 줄 남기고 다음 티켓을 \`${claimCommand('<id>', assigneeOf(marker.worktree))}\` 해 이어간다. 이 묶음으로는 다시 묻지 않는다.`,
     };
   }

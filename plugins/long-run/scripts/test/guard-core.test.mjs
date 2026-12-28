@@ -205,6 +205,30 @@ test('트랜스크립트가 없으면 돌고 있는 것이 없다 — 평소 판
   assert.deepEqual(pendingBackground(null, NOW_MS), []);
 });
 
+const agentCall = (id) => JSON.stringify({ type: 'assistant', timestamp: '2026-01-01T11:50:00Z', message: { content: [{ type: 'tool_use', id, name: 'Agent', input: { prompt: 'x' } }] } });
+const agentResult = (id, agentId, status = 'async_launched') =>
+  JSON.stringify({ type: 'user', timestamp: '2026-01-01T11:50:01Z', toolUseResult: { status, agentId }, message: { content: [{ type: 'tool_result', tool_use_id: id, content: 'x' }] } });
+const handBack = (agentId) => JSON.stringify({ type: 'user', message: { content: `Another Claude session sent a message:\n<agent-message from="${agentId}">\n[Subagent hand-back] 끝` } });
+
+test('🚨 백그라운드로 뜬 서브에이전트도 돌고 있는 것이다 — 인자에 표시가 없고 결과에만 남는다', () => {
+  const lines = [agentCall('toolu_a'), agentResult('toolu_a', 'a1'), agentCall('toolu_b'), agentResult('toolu_b', 'b2')];
+  assert.deepEqual(pendingBackground(lines.join('\n'), NOW_MS), ['toolu_a', 'toolu_b']);
+  assert.deepEqual(pendingBackground([...lines, handBack('a1')].join('\n'), NOW_MS), ['toolu_b']);
+  assert.deepEqual(pendingBackground([...lines, handBack('a1'), finished('toolu_b', 'queue-operation')].join('\n'), NOW_MS), []);
+});
+
+test('🚨 Code Mode 의 호출 id 는 toolu_ 로 시작하지 않는다 — 끝난 작업을 돌고 있다고 읽으면 안 된다', () => {
+  const id = 'repl_51408d22-d5f8-4121-bbd9-31f5579d3099';
+  assert.deepEqual(pendingBackground(started(id), NOW_MS), [id]);
+  assert.deepEqual(pendingBackground([started(id), finished(id, 'queue-operation')].join('\n'), NOW_MS), []);
+  assert.deepEqual(pendingBackground([agentCall(id), agentResult(id, 'a1'), finished(id, 'queue-operation')].join('\n'), NOW_MS), []);
+});
+
+test('끝까지 기다린 서브에이전트는 돌고 있는 것이 아니고, 60분이 넘은 것은 치지 않는다', () => {
+  assert.deepEqual(pendingBackground([agentCall('toolu_a'), agentResult('toolu_a', 'a1', 'completed')].join('\n'), NOW_MS), []);
+  assert.deepEqual(pendingBackground([agentCall('toolu_a'), agentResult('toolu_a', 'a1')].join('\n'), NOW_MS + 60 * 60 * 1000), []);
+});
+
 const running = { background: ['toolu_a'], toolUses: 20 };
 
 test('🚨 백그라운드 작업이 돌면 그 묶음을 한 번 알리며, 기다릴 작업과 안 끝나는 작업의 길을 함께 말한다', () => {
@@ -246,6 +270,7 @@ test('🚨 백그라운드 작업이 돌아도 컨텍스트를 본다 — 50% �
     assert.equal(block, true);
     assert.match(reason, /새 일을 벌이지/);
     assert.match(reason, /끝나면[\s\S]*session-handoff/);
+    assert.match(reason, /10분 넘게 남았으면[\s\S]*--keep-output/);
     assert.doesNotMatch(reason, /다음 티켓을 민다/);
   }
 });
@@ -265,6 +290,22 @@ test('같은 작업이 도는 채로 50% 를 넘으면 다시 알리고, 그 뒤
   const crossed = runningAt(520_000, { marker: told });
   assert.equal(crossed.block, true);
   assert.equal(runningAt(530_000, { marker: { ...marker, backgroundNotice: crossed.backgroundNotice } }).block, false);
+});
+
+test('🚨 bd 를 못 읽어도 문턱을 넘었으면 넘기라고 한다 — 조회가 계속 실패하는 세션이 끝까지 차면 안 된다', () => {
+  const verdict = decide({ ...base, frontier: null, contextTokens: 600_000 });
+  assert.equal(verdict.block, true);
+  assert.match(verdict.reason, /session-handoff 로 넘긴다/);
+  assert.equal(decide({ ...base, frontier: null, contextTokens: 600_000, measured: false }).block, false);
+});
+
+test('웨이브 도중에 넘길 때도 도는 백그라운드 작업의 뒤처리를 말한다', () => {
+  const waving = beginWave(marker, { runId: 'run_a', startedAt: 'x', tickets: [{ id: 'map-abcd.1', dispatchId: 'd1' }] });
+  assert.match(runningAt(600_000, { marker: waving }).reason, /toolu_a[\s\S]*§5/);
+});
+
+test('웨이브 승인을 물을 때 wait 를 남기라고 한다 — 없으면 다음 멈춤이 곧장 claim 하라고 되민다', () => {
+  assert.match(decide({ ...base, frontier: frontierOf(['map-abcd.1', 'map-abcd.2']) }).reason, /frontier-guard\.mjs wait/);
 });
 
 test('컨텍스트를 못 쟀으면 백그라운드 안내에 인계를 섞지 않는다', () => {

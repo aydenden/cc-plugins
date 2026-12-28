@@ -467,10 +467,11 @@ function tellOwner(input) {
   const ratio = ownerHandoffRatio(resolveContext({ reading, ...tail }), readJson(file)?.ratio);
   if (ratio === null) return;
   const marker = locateOwned(input.cwd || process.cwd(), input.session_id, input.transcript_path)?.marker;
-  if (!marker || marker.handedOffAt || marker.paused || marker.awaiting) return;
+  // 대기 표지는 멈춤을 놓아주는 것이지 일하는 세션을 조용히 두라는 것이 아니다 — 웨이브 알림에 깨어난 세션은 표지를 둔 채 일한다.
+  if (!marker || marker.handedOffAt || marker.paused) return;
   writeMarker(file, { epic: marker.epic, ratio, at: new Date().toISOString() });
   const background = pendingBackground(readText(input.transcript_path), Date.now());
-  tellAfterTool(ownerHandoffNotice({ epic: marker.epic, ratio, background, inWave: pendingWave(marker).length > 0 }));
+  tellAfterTool(ownerHandoffNotice({ epic: marker.epic, ratio, background, inWave: pendingWave(marker).length > 0, awaiting: Boolean(marker.awaiting) }));
 }
 
 const readStdin = async () => {
