@@ -18,7 +18,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 
-import { checkout, git, SetupError } from './clones.mjs';
+import { checkout, filesOf, SetupError } from './clones.mjs';
 import { asPackages, baselineFor, differences, recordOf, scoreRepo, summaryOf, withReasons } from './score.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -63,7 +63,7 @@ async function measure(name, entry, fetch) {
   // without the parser code-map falls back to regexes, and the numbers would describe those
   if (!grammars) throw new SetupError('the parser of code-map is missing: run (cd plugins/code-map && npm ci --ignore-scripts)');
   const root = checkout(name, entry, { fetch, tool: 'import-accuracy.mjs' });
-  const files = git(root, 'ls-files', '-z').split('\0').filter((f) => f && fs.lstatSync(path.join(root, f)).isFile());
+  const files = filesOf(root);
   const text = (f) => fs.readFileSync(path.join(root, f), 'utf8');
   const sources = files.filter((f) => scored.test(f) && fs.statSync(path.join(root, f)).size <= MAX_BYTES);
 

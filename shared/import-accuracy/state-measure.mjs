@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { checkoutOrExit, git } from './clones.mjs';
+import { checkoutOrExit, filesOf } from './clones.mjs';
 import { against } from './route-score.mjs';
 import { scoreState } from './state-score.mjs';
 
@@ -29,7 +29,7 @@ const { stateProgram, stateSites } = await import('./state-oracle.mjs').catch((e
 });
 
 async function measure(root, { grammars, extractFacts, buildGraph, isManifest, makeContext }) {
-  const files = git(root, 'ls-files', '-z').split('\0').filter((f) => f && fs.lstatSync(path.join(root, f)).isFile());
+  const files = filesOf(root);
   const text = (f) => fs.readFileSync(path.join(root, f), 'utf8');
   const sources = files.filter((f) => /\.[cm]?tsx?$/.test(f));
   const sites = stateSites(stateProgram(root, files, sources));

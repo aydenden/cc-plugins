@@ -17,6 +17,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 
+import { filesOf } from './clones.mjs';
 import { corpus, git, history, MAX_BYTES, openGraphs, renamesOf, treeOf } from './history.mjs';
 
 const RUNS = 3;
@@ -66,7 +67,7 @@ async function measure(name, commits, part) {
     let sameAsCheckout = null;
     const checkout = path.join(os.homedir(), '.cache', 'code-map-accuracy', name);
     if (fs.existsSync(checkout)) {
-      const files = git(checkout, 'ls-files', '-z').split('\0').filter((f) => f && fs.lstatSync(path.join(checkout, f)).isFile());
+      const files = filesOf(checkout);
       const text = (f) => fs.readFileSync(path.join(checkout, f), 'utf8');
       const read = await pooled(files.filter((f) => langOf(f) && fs.statSync(path.join(checkout, f)).size <= MAX_BYTES).map((f) => ({ path: f, text: text(f) })));
       const g = buildGraph(read, makeContext(files, Object.fromEntries(files.filter(isManifest).map((f) => [f, text(f)]))));

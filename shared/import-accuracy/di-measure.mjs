@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { checkoutOrExit, git } from './clones.mjs';
+import { checkoutOrExit, filesOf } from './clones.mjs';
 import { diRecordOf, scoreDi, statesOf } from './di-score.mjs';
 import { baselineFor, differences, withReasons } from './score.mjs';
 
@@ -46,7 +46,7 @@ function reachIn(users) {
 
 async function measure(name, repo, oracle, fetch, { grammars, extractFacts, buildGraph, isManifest, makeContext }) {
   const root = checkoutOrExit(name, repo, { fetch, tool: `${repo.framework}-di.mjs` });
-  const files = git(root, 'ls-files', '-z').split('\0').filter((f) => f && fs.lstatSync(path.join(root, f)).isFile());
+  const files = filesOf(root);
   const text = (f) => fs.readFileSync(path.join(root, f), 'utf8');
   const sources = files.filter(oracle.reads);
   const read = oracle.grammar ? [] : null;

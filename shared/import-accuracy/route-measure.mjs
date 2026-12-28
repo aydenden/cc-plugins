@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { checkoutOrExit, git } from './clones.mjs';
+import { checkoutOrExit, filesOf } from './clones.mjs';
 import { against, FAKE_CALLS, FAKE_ROUTES, fakeCalls, fakeRoutes, requestsOf, scoreCalls, scoreRoutes } from './route-score.mjs';
 
 const LIB = new URL('../../plugins/code-map/scripts/lib/', import.meta.url);
@@ -25,7 +25,7 @@ const setupError = (message) => { console.error(message); process.exit(2); };
 async function measure({ side, doc, files: pattern }, root, { grammars, extractFacts, buildGraph, isManifest, makeContext }) {
   const text = (f) => fs.readFileSync(path.join(root, f), 'utf8');
   const wanted = new RegExp(pattern);
-  const files = git(root, 'ls-files', '-z').split('\0').filter((f) => f && fs.lstatSync(path.join(root, f)).isFile());
+  const files = filesOf(root);
   const sources = files.filter((f) => wanted.test(f) && !isTest(f)).map((f) => ({ path: f, text: text(f) })).filter((s) => s.text.length <= MAX_CHARS);
   const requests = requestsOf(JSON.parse(text(doc).replace(/^\uFEFF/, '')));
   const fake = side === 'routes' ? { path: FAKE_CALLS, text: fakeCalls(requests) } : { path: FAKE_ROUTES, text: fakeRoutes(requests) };

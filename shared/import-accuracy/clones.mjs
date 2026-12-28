@@ -38,6 +38,15 @@ export function checkout(name, { url, commit }, { fetch, tool }) {
   return fs.realpathSync(dir);
 }
 
+/**
+ * The tracked files of a clone, without links and submodules. Told by the mode git holds: a system that
+ * cannot make links checks one out as a text file, and there the disk would call it a source.
+ * @param {string} root @returns {string[]} paths from the root
+ */
+export function filesOf(root) {
+  return git(root, 'ls-files', '-s', '-z').split('\0').filter((l) => l.startsWith('100')).map((l) => l.slice(l.indexOf('\t') + 1));
+}
+
 /** As checkout, for a script that ends there: a missing clone is printed and exits 2. */
 export function checkoutOrExit(...args) {
   try { return checkout(...args); } catch (e) {

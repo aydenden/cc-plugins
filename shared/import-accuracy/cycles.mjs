@@ -10,18 +10,18 @@
  * marked `type` (`import { type A }`); `runtime` drops all imports TypeScript erases when it emits a
  * file; `static` drops from that the ones only reached through `import()` or a nested `require()`.
  */
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 
 import ts from 'typescript';
 
+import { CLONES, filesOf } from './clones.mjs';
+
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const LIB = new URL('../../plugins/code-map/scripts/lib/', import.meta.url);
-const CACHE = process.env.IMPORT_ACCURACY_CACHE ?? path.join(os.homedir(), '.cache', 'code-map-accuracy');
 const JS = /\.[cm]?[jt]sx?$/;
 const MAX_BYTES = 1024 * 1024;
 const corpus = JSON.parse(fs.readFileSync(path.join(HERE, 'corpus.json'), 'utf8')).repos;
@@ -208,10 +208,9 @@ function describe(edges) {
 async function measure(name) {
   const [{ extractInParallel }, { buildGraph, isManifest, langOf, makeContext, resolve }] = await Promise.all(
     ['fact-pool', 'graph'].map((m) => import(new URL(`${m}.mjs`, LIB).href)));
-  const root = name === 'self' ? path.resolve(HERE, '../..') : path.join(CACHE, name);
+  const root = name === 'self' ? path.resolve(HERE, '../..') : path.join(CLONES, name);
   if (!fs.existsSync(path.join(root, '.git'))) throw new Error(`${name} is not fetched yet: run import-accuracy.mjs first`);
-  const files = execFileSync('git', ['-C', root, 'ls-files', '-z'], { encoding: 'utf8', maxBuffer: 1 << 28 })
-    .split('\0').filter((f) => f && fs.existsSync(path.join(root, f)) && fs.lstatSync(path.join(root, f)).isFile());
+  const files = filesOf(root).filter((f) => fs.existsSync(path.join(root, f)));
   const text = (f) => fs.readFileSync(path.join(root, f), 'utf8');
   const sources = files.filter((f) => langOf(f) && fs.statSync(path.join(root, f)).size <= MAX_BYTES);
   const read = await extractInParallel(sources.map((f) => ({ path: f, text: text(f) })), { forGraph: true });
