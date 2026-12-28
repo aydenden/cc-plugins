@@ -8,7 +8,7 @@
  */
 
 import { exprOf, keptAction, keptKey, keptOptions, leads, scopeAt } from './exprs.mjs';
-import { ROWS } from './point-packs.mjs';
+import { CLIENT_CALL, HOLDERS, ROWS } from './point-packs.mjs';
 import { routeTokens } from './route-tokens.mjs';
 
 /**
@@ -288,6 +288,7 @@ function callSite(c, T, consts, gate, around) {
     get as() { return (as ??= [boundName(c)])[0]; },
     get cls() { return (cls ??= [enclosing(c, T)])[0]; },
     outer: (want) => outerCalls(c, T, consts, around, want),
+    get held() { return Boolean(around.keepers.has(who.recv)); },
     get source() { return around.sourceOf((who.recv || who.name).split('.')[0]); },
   };
 }
@@ -519,18 +520,25 @@ function exportSites(root) {
   return sites;
 }
 
-/** String constants a file names its keys with: `const BASE = '/api'`. */
+/**
+ * String constants a file names its keys with, `const BASE = '/api'`, and the names it binds to what holds
+ * values by a key, `const seen = new Map()`.
+ */
 function constsOf(declarators, T) {
   const consts = new Map();
+  const keepers = new Set();
   for (const d of declarators) {
     const v = d.childForFieldName('value') ?? d.namedChildren[d.namedChildCount - 1];
     const name = d.childForFieldName('name') ?? d.namedChildren[0];
-    if (v && v !== name && name?.type === 'identifier' && T.strings.includes(v.type)) {
+    if (!v || v === name || name?.type !== 'identifier') continue;
+    const type = v.type;
+    if (type === 'new_expression' && HOLDERS.has(v.childForFieldName('constructor')?.text)) keepers.add(name.text);
+    else if (T.strings.includes(type)) {
       const parts = partsOf(v, T, new Map());
       if (parts?.every((p) => 'lit' in p || 'env' in p)) consts.set(name.text, parts);
     }
   }
-  return consts;
+  return { consts, keepers };
 }
 
 /**
@@ -638,8 +646,9 @@ export function pointTypes(grammar) {
  */
 function sitesOf(root, plan, { nodes, types }) {
   const { T, kinds, readers, byType, keys, callTypes } = plan;
-  const consts = constsOf(nodes.filter((_, i) => types[i] === 'variable_declarator'), T);
+  const { consts, keepers } = constsOf(nodes.filter((_, i) => types[i] === 'variable_declarator'), T);
   const around = aroundOf(kinds.has('call'), root);
+  around.keepers = keepers;
   // every call first: which callees the file names decides which rows can take any site
   for (let at = 0; at < nodes.length; at++) {
     if (!callTypes.has(types[at])) continue;
@@ -752,7 +761,7 @@ const re = (src) => {
 
 function matches(row, s, boundBy, path) {
   const m = row.match;
-  if (m.site !== s.site) return false;
+  if (m.site !== s.site || (row.rule === CLIENT_CALL && s.held)) return false;
   if (m.file && !re(m.file).test(path)) return false;
   if (m.callee && !re(m.callee).test(callee(s))) return false;
   if (m.from && !m.from.includes(boundBy.get(s.recv))) return false;

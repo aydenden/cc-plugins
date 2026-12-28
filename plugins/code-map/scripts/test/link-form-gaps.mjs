@@ -11,7 +11,6 @@
 
 export const TICKETS = {
   K10: 'K10 감싼 HTTP 호출',
-  F1: 'F1 HTTP 오탐, cy.get 과 params.get',
   N4: 'N4 다른 파일의 접두사 상수',
   N5: 'N5 라우트 그룹을 받는 확장 메서드',
 };
@@ -23,16 +22,6 @@ export const FORM_GAPS = {
     vanished: ['call.ts:2 http', 'server.js:3 http'],
     why: 'a function of the repository is not known to reach fetch, so calling it is no HTTP call',
     ticket: TICKETS.K10,
-  },
-  'map-get': {
-    extra: ['read.ts:2 http base-unknown', 'read.ts:4 -> server.js:3 http GET /users/:param inferred'],
-    why: 'any `x.get(key)` whose key has a slash or whose receiver is imported passes for an HTTP call',
-    ticket: TICKETS.F1,
-  },
-  'get-not-http': {
-    extra: ['call.ts:2 http no-literal', 'call.ts:5 http no-literal', 'call.ts:7 http no-literal'],
-    why: 'any `x.get(key)` with a substituted key passes for an HTTP call',
-    ticket: TICKETS.F1,
   },
   'aspnet-constant-prefix': {
     missing: ['call.ts:1 -> UsersController.cs:4 http GET /api/users fact'],

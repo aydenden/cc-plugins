@@ -13,8 +13,8 @@ import { pairInjections } from './di.mjs';
 import { DI_KIND, link } from './link.mjs';
 import { grammarOf, narrowed, narrowOf, packOf } from './packs.mjs';
 import { declarationFinder } from './names.mjs';
-import { keyReader } from './values.mjs';
-import { ACTION_SCOPE } from './point-packs.mjs';
+import { keyReader, valueFinder } from './values.mjs';
+import { ACTION_SCOPE, CLIENT_CALL, HOLDERS } from './point-packs.mjs';
 import { pointKinds, RECEIVER_ROUTES } from './points.mjs';
 import { controllerRoutes } from './routes.mjs';
 import { withSchemas } from './schemas.mjs';
@@ -1176,6 +1176,16 @@ function integrationOf(facts, filesOf, env, typeOf, declared, { packaged, togeth
   };
 }
 
+/**
+ * Whether the text of a key may be a URL: it has a slash, and nothing a selector or, before the slash, a
+ * sentence is written with. One followed in vain has no text left; it was held against this when it was read.
+ */
+const urlLike = (parts) => {
+  if (!parts.some((p) => 'lit' in p)) return true;
+  const text = parts.map((p) => p.lit ?? '').join('').replace(/[?#][^]*$/, '');
+  return /^[^\s/]*\//.test(text) && !/["'[\]<>]/.test(text);
+};
+
 /** A point for every key its expression may be, after what its parts already say. */
 function spelled({ key, maybe, ...p }, { keys, several, wrapped, none }) {
   if (none || (maybe && !keys)) return [];
@@ -1207,7 +1217,10 @@ function globalNames(facts, filesOf, routed, declared) {
     }
   }
   const at = (file, name) => `${file}#${name}`;
-  const { keyOf, actionOf, urlOf } = keyReader(new Map(facts.filter((f) => f.values).map((f) => [f.path, f.values])), declared);
+  const values = new Map(facts.filter((f) => f.values).map((f) => [f.path, f.values]));
+  const { keyOf, actionOf, urlOf } = keyReader(values, declared);
+  const valueOf = valueFinder(values);
+  const holds = (file, name) => { const to = declared(file, name); return Boolean(to && !('outside' in to)) && HOLDERS.has(valueOf(to)?.expr.new); };
   const readerOf = (p) => (p.kind !== 'state' ? urlOf : p.parts[0]?.lit === ACTION_SCOPE ? actionOf : keyOf);
   const inFile = (file, name) => (owners.get(name)?.has(file) ? at(file, name) : null);
   const usedBy = (f) => (name) => {
@@ -1234,6 +1247,7 @@ function globalNames(facts, filesOf, routed, declared) {
       const q = { ...p, file: f.path, ...(p.id && { id: at(f.path, p.id) }), ...(p.onto && { onto: nameOf(p.onto) }) };
       if (!p.base) return [q];
       const base = nameOf(p.base);
+      if (base === p.base && p.rule === CLIENT_CALL && (!urlLike(p.parts) || holds(f.path, p.base))) return [];
       // a URL is whole without a client handed in from outside; any other key needs its base
       if (base === p.base && p.kind === 'http' && f.binds?.[p.base] === undefined) {
         // with no client in sight, `x.get('key')` may be any map: only a URL-shaped string counts

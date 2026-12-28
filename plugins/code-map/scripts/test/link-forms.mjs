@@ -368,13 +368,13 @@ export const FORMS = {
     unresolved: ['def.ts:1 http dynamic-key'],
   },
   'map-get': {
-    lib: 'JavaScript', form: 'Map.get, imported and local',
+    lib: 'JavaScript', form: 'Map.get, imported and local, at the top of a file and in a function',
     files: {
       'def.ts': ['export const cache = new Map();'],
-      'read.ts': ["import { cache } from './def';", "export const one = () => cache.get('users'); // @http", 'const seen = new Map();', 'export const two = (id) => seen.get(`users/${id}`); // @http'],
+      'read.ts': ["import { cache } from './def';", "export const one = () => cache.get('users'); // @http", 'const seen = new Map();', 'export const two = (id) => seen.get(`users/${id}`); // @http', 'export const three = (id) => cache.get(`/users/${id}`); // @http', 'export function four(ids) {', '  const met = new Map();', '  return ids.filter((id) => met.get(`/users/${id}`)); // @http', '}'],
       'server.js': server('/users/:id'),
     },
-    excluded: { 'read.ts:2 http': NOT_HTTP, 'read.ts:4 http': NOT_HTTP, 'server.js:3 http': 'nothing in the example calls it' },
+    excluded: { ...Object.fromEntries([2, 4, 5, 8].map((n) => [`read.ts:${n} http`, NOT_HTTP])), 'server.js:3 http': 'nothing in the example calls it' },
   },
 
   // --- Angular: NgRx ---
@@ -533,6 +533,20 @@ export const FORMS = {
     },
     links: ['call.ts:11 -> server.js:5 http POST /api/todos fact', 'call.ts:5 -> server.js:3 http GET /api/todos fact', 'call.ts:6 -> server.js:4 http GET /api/todos/:param fact'],
     unresolved: ['call.ts:12 http dynamic-key'],
+  },
+  'get-key-not-url': {
+    lib: 'Redis, js-cookie, chat clients', form: 'a key that is no URL, on an object imported from elsewhere; and a client handed in or imported',
+    files: {
+      'store.ts': ["import { Redis } from '@upstash/redis';", 'export const redis = new Redis();'],
+      'call.ts': [
+        "import { redis } from './store';", "import Cookies from 'js-cookie';", "import { client } from 'made-up-client';", 'export const a = (id) => redis.get(`import:list:${id}`); // @http', "export const b = () => Cookies.get('token'); // @http",
+        'export const c = (thread, text) => thread.post(`echo: ${text} / done`); // @http', 'export const d = (http, id) => http.get(`/users/${id}`); // @http', "export const e = () => client.get('/users/me'); // @http", 'export const f = (http, base, id) => http.get(`${base}/users/${id}`); // @http', "export const g = (http, id) => http.get('/users/ ' + id); // @http",
+      ],
+      'server.js': server('/users/:id'),
+    },
+    links: ['call.ts:7 -> server.js:3 http GET /users/:param inferred', 'call.ts:10 -> server.js:3 http GET /users/:param inferred'],
+    unresolved: ['call.ts:8 http base-unknown', 'call.ts:9 http dynamic-key'],
+    excluded: { 'call.ts:4 http': NOT_HTTP, 'call.ts:5 http': NOT_HTTP, 'call.ts:6 http': NOT_HTTP },
   },
   'get-not-http': {
     lib: 'Cypress, ngx-translate, Angular forms', form: 'get on an object that is no HTTP client',

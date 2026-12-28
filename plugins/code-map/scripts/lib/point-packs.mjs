@@ -123,6 +123,11 @@ const DISPATCH_SURE = { callee: '^dispatch$|([sS]tore[\\w$)]*|[pP]rops|[aA][pP][
 const EF_SOURCE = `^(?!.*${EF_GENERATED})`;
 const ESCAPE = { kind: 'table', role: 'escape', take: {} };
 
+/** The rule of a verb called on any object. */
+export const CLIENT_CALL = 'client-call';
+/** Classes of the language that hold values by a key: a `get` on one asks no server. */
+export const HOLDERS = new Set(['Map', 'WeakMap', 'Set', 'WeakSet', 'Headers', 'FormData', 'URLSearchParams']);
+
 export const ROWS = [
   // --- Annotated routes: a class prefix, method routes under it ---
   { rule: 'nest-controller', langs: JS, kind: 'http', role: 'prefix', match: { site: 'ann', callee: '^Controller$', on: 'class' }, take: { key: [0, 'path'], optional: true, id: '$cls' } },
@@ -264,7 +269,8 @@ export const ROWS = [
   { rule: 'client-instance', langs: JS, kind: 'http', role: 'prefix', match: { site: 'call', callee: '^(axios|ofetch|\\$fetch)\\.create$' }, take: { key: 'baseURL', id: '$as' } },
   { rule: 'ky-instance', langs: JS, kind: 'http', role: 'prefix', match: { site: 'call', callee: '^ky\\.(create|extend)$' }, take: { key: ['prefixUrl', 'prefix', 'baseUrl'], id: '$as' } },
   { rule: 'client-direct', langs: JS, kind: 'http', role: 'call', match: { site: 'call', callee: `^(axios|ky|ofetch)\\.(${VERBS})$` }, take: { key: 0, method: '$name' } },
-  { rule: 'client-call', langs: JS, kind: 'http', role: 'call', match: { site: 'call', callee: `^[\\w$.]+\\.(${VERBS})$` }, take: { key: 0, method: '$name', base: '$recv', literal: true } },
+  // any object has a `get`: graph.mjs drops one whose receiver leads to no client and whose key is no URL
+  { rule: CLIENT_CALL, langs: JS, kind: 'http', role: 'call', match: { site: 'call', callee: `^[\\w$.]+\\.(${VERBS})$` }, take: { key: 0, method: '$name', base: '$recv', literal: true } },
 ];
 
 /** The rules of routes that take a URL in any case. */
