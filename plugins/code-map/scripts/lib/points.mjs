@@ -986,9 +986,7 @@ function pointOf(row, s, path) {
     if (!field) return null;
     parts = [lit(field)];
   }
-  // a class extending this one serves under its prefix too, by its own name: routes.mjs spells that
   const action = row.tokens === 'aspnet' && row.role === 'serve';
-  if (action) parts = routeTokens(parts, s);
   // a SvelteKit rest parameter matches zero segments too: the optional catch-all's spelling
   if (row.tokens === 'sveltekit') parts = parts.map((p) => ('lit' in p ? lit(p.lit.replace(/(^|\/)\[(\.\.\.[^\]]+)\](?=\/|$)/g, '$1[[$2]]')) : p));
   const method = t.method === '$file' ? route?.method ?? '*' : methodOf(from, t.method);
@@ -996,6 +994,8 @@ function pointOf(row, s, path) {
   if (['id', 'base', 'onto'].some((k) => t[k] && needed(t[k]) && !names[k]) || (row.role === 'mount' && !names.onto)) return null;
   // an ASP.NET action template starting at the root ignores the controller's route
   if (row.tokens === 'aspnet' && /^~?\//.test(parts[0]?.lit ?? '')) delete names.base;
+  // a class extending this one serves the action too, by its own name: routes.mjs spells that
+  if (action) parts = routeTokens(parts, names.base ? { fn: s.fn } : s);
   // a library's keys live in their own space; a key under a base takes the base's
   if (row.scope && !names.base) parts = [lit(row.scope), ...(parts.length ? [lit('/'), ...parts] : [])];
   // a function in that place configures the table

@@ -714,6 +714,37 @@ export const FORMS = {
     unresolved: ['LogBase.cs:3 http base-unknown'],
     excluded: { 'call.ts:1 http': 'no class serves the action at the root' },
   },
+  'aspnet-abstract-served': {
+    lib: 'ASP.NET', form: 'actions of an abstract controller, one route for each class that extends it, near or through a generic one',
+    files: {
+      'LogBase.cs': ['namespace App;', '[Route("base/[controller]")]', 'public abstract class LogBase : ControllerBase {', '  [HttpGet("files")] public IActionResult Files() => Ok(); // @http', '  [HttpGet("[controller]/info")] public IActionResult Info() => Ok(); // @http', '}'],
+      'TypedLogs.cs': ['namespace App;', 'public abstract class TypedLogs<T> : LogBase { }'],
+      'AppLogController.cs': ['namespace App;', '[Route("api/log/app")]', 'public class AppLogController : LogBase { }'],
+      'DbLogController.cs': ['namespace App;', 'public class DbLogController : TypedLogs<Row> { }'],
+      'call.ts': ["export const app = () => fetch('/api/log/app/files'); // @http", "export const db = () => fetch('/base/DbLog/files'); // @http", "export const info = () => fetch('/base/DbLog/DbLog/info'); // @http", "export const none = () => fetch('/base/LogBase/files'); // @http"],
+    },
+    links: ['call.ts:1 -> LogBase.cs:4 http GET /api/log/app/files fact', 'call.ts:2 -> LogBase.cs:4 http GET /base/DbLog/files fact', 'call.ts:3 -> LogBase.cs:5 http GET /base/DbLog/DbLog/info fact'],
+    excluded: { 'call.ts:4 http': 'nothing is an abstract class itself' },
+  },
+  'aspnet-extended-action': {
+    lib: 'ASP.NET', form: 'actions of a controller that is served itself and extended, one of them overridden at the same URL',
+    files: {
+      'ItemsController.cs': ['namespace App;', '[Route("api/[controller]")]', 'public class ItemsController : ControllerBase {', '  [HttpGet("list")] public virtual IActionResult List() => Ok(); // @http', '  [HttpGet("count")] public IActionResult Count() => Ok(); // @http', '}'],
+      'PartsController.cs': ['namespace App;', 'public class PartsController : ItemsController {', '  [HttpGet("list")] public override IActionResult List() => Ok(); // @http', '}'],
+      'call.ts': ["export const items = () => fetch('/api/Items/list'); // @http", "export const parts = () => fetch('/api/Parts/list'); // @http", "export const count = () => fetch('/api/Parts/count'); // @http"],
+    },
+    links: ['call.ts:1 -> ItemsController.cs:4 http GET /api/Items/list fact', 'call.ts:2 -> PartsController.cs:3 http GET /api/Parts/list fact', 'call.ts:3 -> ItemsController.cs:5 http GET /api/Parts/count fact'],
+  },
+  'aspnet-overridden-action': {
+    lib: 'ASP.NET', form: 'an abstract action every class extending it overrides under the same template',
+    files: {
+      'LogBase.cs': ['namespace App;', 'public abstract class LogBase : ControllerBase {', '  [HttpGet("files")] public abstract IActionResult Files(); // @http', '}'],
+      'AppLogController.cs': ['namespace App;', '[Route("api/log")]', 'public class AppLogController : LogBase {', '  [HttpGet("files")] public override IActionResult Files() => Ok(); // @http', '}'],
+      'call.ts': ["export const files = () => fetch('/api/log/files'); // @http"],
+    },
+    links: ['call.ts:1 -> AppLogController.cs:4 http GET /api/log/files fact'],
+    excluded: { 'LogBase.cs:3 http': 'the class serving it has its own' },
+  },
   'aspnet-own-attribute': {
     lib: 'ASP.NET', form: "a route attribute of the repository's own on the class, whose template its constructor makes",
     files: {

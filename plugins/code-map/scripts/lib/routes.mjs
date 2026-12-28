@@ -1,7 +1,8 @@
 /**
- * The whole routes of ASP.NET controller actions. A controller without a [Route] takes those of the
- * nearest class it extends that has any, and `[controller]` in them is the name of the class that serves,
- * so an action's URL is known only once every file was read. And the extension methods routes are registered
+ * The whole routes of ASP.NET controller actions. An action is served by its own class and by every class
+ * extending it, unless abstract. A controller without a [Route] takes those of the nearest class it extends
+ * that has any, and `[controller]` in them is the name of the class that serves, so an action's URLs are
+ * known only once every file was read. And the extension methods routes are registered
  * through. Pure: the caller finds the file a name means.
  */
 
@@ -12,20 +13,25 @@ const PREFIXES = new Set(['aspnet-controller', 'aspnet-own-route']);
 const ACTIONS = new Set(['aspnet-action', 'aspnet-route']);
 const keyOf = (file, name) => `${file}\0${name}`;
 const bare = (name) => name.replace(/`\d+$/, '');
+const lastOf = (ref) => bare(ref).split('.').pop();
+/** What an action overridden under the same template has in common with the one overriding it. */
+const signOf = (p) => JSON.stringify([p.fn, p.method, p.parts]);
 
 /**
  * Controllers by file and bare name, the parts of a partial class sharing one record: the routes
- * written on it and the classes it may extend, each by the file that names it.
+ * written on it, its actions and the classes it may extend, each by the file that names it.
  */
 function controllersOf(facts) {
   const classes = new Map();
   for (const f of facts) {
     const routes = Map.groupBy((f.points ?? []).filter((p) => PREFIXES.has(p.rule)), (p) => p.id);
+    const actions = Map.groupBy((f.points ?? []).filter((p) => ACTIONS.has(p.rule) && p.base), (p) => p.base);
     const space = (f.modules ?? []).join(',');
     for (const t of f.di?.types ?? []) {
       const id = t.partial ? `${space}\0${t.name}` : keyOf(f.path, t.name);
-      const at = classes.get(id) ?? { id, routes: [], ups: [], abstract: false };
+      const at = classes.get(id) ?? { id, name: bare(t.name), routes: [], actions: new Set(), ups: [], abstract: false };
       at.routes.push(...(routes.get(bare(t.name)) ?? []).map((p) => p.parts));
+      for (const p of actions.get(bare(t.name)) ?? []) at.actions.add(signOf(p));
       at.ups.push(...(t.supers ?? []).map((ref) => ({ file: f.path, ref })));
       at.abstract ||= Boolean(t.abstract);
       classes.set(id, at);
@@ -36,12 +42,13 @@ function controllersOf(facts) {
 }
 
 /**
- * What an action's point becomes: one per route of its controller, each with its whole URL.
+ * What an action's point becomes: one per route of each class that serves it, each with its whole URL.
  * @param {import('./facts.mjs').Fact[]} facts
  * @param {(file: string, ref: string) => {file: string, name: string, files?: string[]}|null} typeOf
  *   what a type name written in a file means, less the count of its type parameters; null outside the repo
  * @returns {(file: string, p: object) => object[]|null} null for a point of no controller; a controller's
- *   own prefix makes none, and an action whose prefix the repository does not say keeps a base nothing defines
+ *   own prefix makes none, and an action no class serves, or whose prefix the repository does not say, keeps a
+ *   base nothing defines
  */
 export function controllerRoutes(facts, typeOf) {
   const classes = controllersOf(facts);
@@ -67,7 +74,7 @@ export function controllerRoutes(facts, typeOf) {
     if (cls.routes.length) return cls.routes;
     seen.add(cls.id);
     for (const up of cls.ups) {
-      const name = bare(up.ref).split('.').pop();
+      const name = lastOf(up.ref);
       const base = classAt(up);
       if (base) {
         const found = seen.has(base.id) ? [] : routesOf(base, seen);
@@ -77,6 +84,16 @@ export function controllerRoutes(facts, typeOf) {
     return [];
   };
 
+  const extending = Map.groupBy([...new Set(classes.values())].flatMap((by) => by.ups.map((up) => ({ by, up }))), ({ up }) => lastOf(up.ref));
+  /** The classes serving what one declares, each with its routes and the actions declared on the way to it. */
+  const serversOf = (cls) => {
+    const ways = new Map([[cls, []]]);
+    for (const [at, way] of ways) for (const { by, up } of extending.get(at.name) ?? []) {
+      if (!ways.has(by) && classAt(up) === at) ways.set(by, [...way, by]);
+    }
+    return [...ways].filter(([c]) => !c.abstract).map(([c, way]) => ({ name: c.name, routes: routesOf(c), nearer: way.map((w) => w.actions) }));
+  };
+
   const kept = new Map();
   return (file, p) => {
     if (PREFIXES.has(p.rule)) return [];
@@ -84,15 +101,22 @@ export function controllerRoutes(facts, typeOf) {
     const { fn, base, ...q } = p;
     const point = { ...q, file };
     if (!base) return [point];
-    const unknown = [{ ...point, base }];
+    const unknown = { ...point, base };
     const cls = byBare.get(keyOf(file, base));
-    if (!cls) return unknown;
-    if (!kept.has(cls)) kept.set(cls, routesOf(cls));
-    const routes = kept.get(cls);
-    if (!routes) return unknown;
-    // served under the classes extending it, or by conventional routing
-    if (!routes.length) return cls.abstract || !p.parts.length ? unknown : [point];
-    return routes.map((r) => ({ ...point, parts: [...routeTokens(r, { cls: base, fn }), ...(p.parts.length ? [{ lit: '/' }, ...p.parts] : [])] }));
+    if (!cls) return [unknown];
+    if (!kept.has(cls)) kept.set(cls, serversOf(cls));
+    const sign = signOf(p);
+    const servers = kept.get(cls);
+    if (!servers.length) return [unknown];
+    const served = servers.filter((s) => !s.nearer.some((actions) => actions.has(sign))).flatMap(({ name, routes }) => {
+      const own = routeTokens(p.parts, { cls: name, fn });
+      // without a prefix or a template of its own it is served by conventional routing
+      if (!routes || (!routes.length && !own.length)) return [unknown];
+      if (!routes.length) return [{ ...point, parts: own }];
+      return routes.map((r) => ({ ...point, parts: [...routeTokens(r, { cls: name, fn }), ...(own.length ? [{ lit: '/' }, ...own] : [])] }));
+    });
+    // classes under one route without a token serve one URL
+    return [...new Map(served.map((q) => [JSON.stringify([q.base, q.parts]), q])).values()];
   };
 }
 
