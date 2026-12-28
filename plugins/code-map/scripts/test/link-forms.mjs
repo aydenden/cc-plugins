@@ -362,6 +362,62 @@ export const FORMS = {
     unresolved: ['UsersController.cs:3 http base-unknown'],
     excluded: { 'call.ts:1 http': 'the only route has a prefix the repository does not say' },
   },
+  'aspnet-inherited-far': {
+    lib: 'ASP.NET', form: '[Route]s of the nearest base that has any, through a generic one without',
+    files: {
+      'RootController.cs': ['namespace App;', '[Route("root")]', 'public abstract class RootController : ControllerBase { }'],
+      'ApiBase.cs': ['namespace App;', '[Route("api/[controller]")]', '[Route("v1/[controller]")]', 'public abstract class ApiBase : RootController { }'],
+      'CrudBase.cs': ['namespace App;', 'public abstract class CrudBase<T> : ApiBase { }'],
+      'OrdersController.cs': ['namespace App;', 'public class OrdersController : CrudBase<Order>, IOrders {', '  [HttpGet("{id}/lines")] public IActionResult Lines(int id) => Ok(); // @http', '}'],
+      'call.ts': ['export const b = (id) => fetch(`/api/Orders/${id}/lines`); // @http', 'export const c = (id) => fetch(`/v1/Orders/${id}/lines`); // @http', 'export const d = (id) => fetch(`/root/${id}/lines`); // @http'],
+    },
+    links: ['call.ts:1 -> OrdersController.cs:3 http GET /api/Orders/:param/lines fact', 'call.ts:2 -> OrdersController.cs:3 http GET /v1/Orders/:param/lines fact'],
+    excluded: { 'call.ts:3 http': 'a nearer base has routes of its own' },
+  },
+  'aspnet-class-action': {
+    lib: 'ASP.NET', form: '[action] in the route of the class',
+    files: {
+      'UsersController.cs': ['[Route("api/[controller]/[action]")]', 'public class UsersController : ControllerBase {', '  [HttpGet] public IActionResult ListAsync() => Ok(); // @http', '  [HttpGet("{id}")] public IActionResult One(int id) => Ok(); // @http', '}'],
+      'call.ts': ["export const list = () => fetch('/api/Users/List'); // @http", 'export const one = (id) => fetch(`/api/Users/One/${id}`); // @http'],
+    },
+    links: ['call.ts:1 -> UsersController.cs:3 http GET /api/Users/List fact', 'call.ts:2 -> UsersController.cs:4 http GET /api/Users/One/:param fact'],
+  },
+  'aspnet-partial-controller': {
+    lib: 'ASP.NET', form: 'the [Route] on another part of a partial controller',
+    files: {
+      'UsersController.cs': ['namespace App;', '[Route("api/users")]', 'public partial class UsersController : ControllerBase { }'],
+      'UsersController.List.cs': ['namespace App;', 'public partial class UsersController {', '  [HttpGet("list")] public IActionResult List() => Ok(); // @http', '}'],
+      'call.ts': ["export const list = () => fetch('/api/users/list'); // @http"],
+    },
+    links: ['call.ts:1 -> UsersController.List.cs:3 http GET /api/users/list fact'],
+  },
+  'aspnet-no-prefix': {
+    lib: 'ASP.NET', form: 'no [Route] up to the class of the framework: the action template is the whole URL, and without one the URL is conventional',
+    files: {
+      'CartController.cs': ['public class CartController : Controller {', '  [HttpGet("cart")] public IActionResult Index() => View(); // @http', '  [HttpPost] public IActionResult Add() => Ok(); // @http', '}'],
+      'call.ts': ["export const cart = () => fetch('/cart'); // @http"],
+    },
+    links: ['call.ts:1 -> CartController.cs:2 http GET /cart fact'],
+    unresolved: ['CartController.cs:3 http base-unknown'],
+  },
+  'aspnet-abstract-action': {
+    lib: 'ASP.NET', form: 'an action of an abstract controller, served under the routes of the classes extending it',
+    files: {
+      'LogBase.cs': ['namespace App;', 'public abstract class LogBase : ControllerBase {', '  [HttpGet("files")] public IActionResult Files() => Ok(); // @http', '}'],
+      'call.ts': ["export const files = () => fetch('/files'); // @http"],
+    },
+    unresolved: ['LogBase.cs:3 http base-unknown'],
+    excluded: { 'call.ts:1 http': 'no class serves the action at the root' },
+  },
+  'aspnet-own-attribute': {
+    lib: 'ASP.NET', form: "a route attribute of the repository's own on the class, whose template its constructor makes",
+    files: {
+      'TagController.cs': ['[V3ApiController]', 'public class TagController : Controller {', '  [HttpGet("schema")] public IActionResult Schema() => Ok(); // @http', '}'],
+      'call.ts': ["export const schema = () => fetch('/schema'); // @http"],
+    },
+    unresolved: ['TagController.cs:3 http dynamic-key'],
+    excluded: { 'call.ts:1 http': 'the attribute gives the only route a prefix' },
+  },
   'aspnet-split-attributes': {
     lib: 'ASP.NET', form: '[HttpGet] and [Route] apart on one action',
     files: {

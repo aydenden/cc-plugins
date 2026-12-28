@@ -15,6 +15,7 @@ import { pairInjections } from './di.mjs';
 import { DI_KIND, link } from './link.mjs';
 import { grammarOf, narrowOf, packOf } from './packs.mjs';
 import { pointKinds, RECEIVER_ROUTES } from './points.mjs';
+import { controllerRoutes } from './routes.mjs';
 import { resolveByRule } from './resolve.mjs';
 
 export { langOf } from './packs.mjs';
@@ -1206,7 +1207,7 @@ function declarationFinder(facts, filesOf) {
  *   `key` and its file in `of`; unasked lists the registered classes no file was found to ask for
  */
 function integrationOf(facts, filesOf, env, typeOf, declared, { packaged, together }) {
-  const points = globalNames(facts, filesOf);
+  const points = globalNames(facts, filesOf, controllerRoutes(facts, typeOf));
   const unread = facts.filter((f) => f.extractor === 'regex')
     .map((f) => ({ file: f.path, kinds: pointKinds(grammarOf(f.path)) }))
     .filter((u) => u.kinds.length);
@@ -1235,8 +1236,9 @@ function integrationOf(facts, filesOf, env, typeOf, declared, { packaged, togeth
  * Every point with its file, its names made repository-wide: a prefix a file defines is
  * `file#name`; a name it uses is its own file's prefix, else the one the import binding it reaches,
  * else — through a barrel the import stops at — the only prefix of that name anywhere.
+ * @param {ReturnType<typeof controllerRoutes>} routed the actions of a controller, whose prefix goes by classes
  */
-function globalNames(facts, filesOf) {
+function globalNames(facts, filesOf, routed) {
   const owners = new Map();
   for (const f of facts) {
     for (const p of f.points ?? []) {
@@ -1256,6 +1258,8 @@ function globalNames(facts, filesOf) {
       return owners.get(name)?.size === 1 ? at([...owners.get(name)][0], name) : name;
     };
     return (f.points ?? []).flatMap((p) => {
+      const whole = routed(f.path, p);
+      if (whole) return whole;
       const q = { ...p, file: f.path, ...(p.id && { id: at(f.path, p.id) }), ...(p.onto && { onto: nameOf(p.onto) }) };
       if (!p.base) return [q];
       const base = nameOf(p.base);

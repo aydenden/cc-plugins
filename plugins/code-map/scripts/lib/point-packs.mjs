@@ -40,6 +40,8 @@
  *     turns it off when `true` (`exact`), or `partial` — an `each` element naming fewer fields
  *   - `nest` regex on the names of the calls around this one whose first argument is a key it
  *     sits under (a nested route config)
+ *   - `unsaid` the site gives a key it does not write out, so what is based on it has none either: a
+ *     repository's own route attribute
  *   - `optional` a missing key is an empty one (`@Get()`); `literal` the key must have written
  *     text, not be a bare name — keeps `map.get(k)` out; `tail` the key starts at its first written
  *     text, dropping a base computed before it
@@ -61,7 +63,7 @@
  *   - `entity` a table mapping's class: `$cls`, `$typeArg0` a member type's first type argument
  *     (`DbSet<User>`), `$recvType` the type argument on the receiver (`Entity<Order>()`)
  * - `mounted` a prefix reached only through its mounts — a router
- * - `tokens` `aspnet`: route tokens and rooted templates; `sveltekit`: a rest parameter that also
+ * - `tokens` `aspnet`: route tokens and rooted templates, those of a class prefix left for routes.mjs; `sveltekit`: a rest parameter that also
  *   matches no segment; `snake`: Spring Boot's default table naming (`UserAccount` → `user_account`); `graphql`: an operation document keyed by its root type and first root field
  * - `conf` inferred when a convention, not the code, supplies the key
  * - `scope` the first segment of a state key, so one library's keys never meet another's; a point
@@ -86,6 +88,8 @@ const EXPRESS = ['express-app', 'express-router'];
 const FASTAPI = ['fastapi-app', 'fastapi-router'];
 const ROUTE_KEY = { key: [0, 'value', 'path'], optional: true };
 const ASPNET_VERB = '^Http(Get|Post|Put|Patch|Delete|Head|Options)$';
+/** The controller classes of ASP.NET itself, which have no route of their own. */
+export const CONTROLLER_BASE = /^(Controller|ControllerBase|ApiController|ODataController)$/;
 const TRPC_ROUTER = '^([\\w$]+\\.)?(router|createTRPCRouter)$';
 const GQL_ROOT = '^(Query|Mutation|Subscription)$';
 const QUERY = { langs: JS, kind: 'state', scope: 'query' };
@@ -101,6 +105,7 @@ export const ROWS = [
   { rule: 'nest-controller', langs: JS, kind: 'http', role: 'prefix', match: { site: 'ann', callee: '^Controller$', on: 'class' }, take: { key: [0, 'path'], optional: true, id: '$cls' } },
   { rule: 'nest-route', langs: JS, kind: 'http', role: 'serve', match: { site: 'ann', callee: '^(Get|Post|Put|Patch|Delete|Head|Options|All)$', on: 'member' }, take: { key: 0, optional: true, method: '$verb', base: '$cls' } },
   { rule: 'aspnet-controller', langs: CS, kind: 'http', role: 'prefix', tokens: 'aspnet', match: { site: 'ann', callee: '^Route$', on: 'class' }, take: { key: 0, id: '$cls' } },
+  { rule: 'aspnet-own-route', langs: CS, kind: 'http', role: 'prefix', tokens: 'aspnet', match: { site: 'ann', callee: '^(?!(Api|Non)?Controller$|Route$)\\w*(Route|RoutePrefix|Controller)$', on: 'class' }, take: { unsaid: true, id: '$cls' } },
   { rule: 'aspnet-action', langs: CS, kind: 'http', role: 'serve', tokens: 'aspnet', match: { site: 'ann', callee: ASPNET_VERB, on: 'member' }, take: { key: 0, optional: true, beside: '^Route$', method: '$verb', base: '$cls' } },
   { rule: 'aspnet-route', langs: CS, kind: 'http', role: 'serve', tokens: 'aspnet', match: { site: 'ann', callee: '^Route$', on: 'member' }, take: { key: 0, besideOf: ASPNET_VERB, method: '*', base: '$cls' } },
   { rule: 'spring-controller', langs: JVM, kind: 'http', role: 'prefix', match: { site: 'ann', callee: '^RequestMapping$', on: 'class' }, take: { ...ROUTE_KEY, id: '$cls' } },

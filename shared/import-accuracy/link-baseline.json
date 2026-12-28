@@ -80,7 +80,7 @@
     "unresolved": {
       "http dynamic-key": 425
     },
-    "factsBytes": 6222089
+    "factsBytes": 6236294
   },
   "fullstackhero": {
     "links": {
@@ -104,11 +104,12 @@
     },
     "unresolved": {
       "event dynamic-key": 16,
+      "http base-unknown": 32,
       "http no-literal": 7,
       "rpc dynamic-key": 2,
       "state base-unknown": 6
     },
-    "factsBytes": 1912996
+    "factsBytes": 1917785
   },
   "jasontaylordev-CleanArchitecture": {
     "links": {},
@@ -158,11 +159,12 @@
       "state fact": 1
     },
     "unresolved": {
-      "http dynamic-key": 2,
-      "http no-literal": 2,
+      "http base-unknown": 20,
+      "http dynamic-key": 172,
+      "http no-literal": 1,
       "state dynamic-key": 16
     },
-    "factsBytes": 7329738
+    "factsBytes": 7354898
   },
   "Squidex": {
     "links": {
@@ -170,10 +172,10 @@
     },
     "unresolved": {
       "http base-unknown": 2,
-      "http dynamic-key": 8,
+      "http dynamic-key": 282,
       "http no-literal": 2
     },
-    "factsBytes": 6923643
+    "factsBytes": 6929184
   },
   "Practical.CleanArchitecture": {
     "links": {
@@ -187,12 +189,12 @@
     },
     "unresolved": {
       "event dynamic-key": 7,
-      "http base-unknown": 22,
+      "http base-unknown": 108,
       "http dynamic-key": 225,
       "http no-literal": 53,
       "state base-unknown": 83
     },
-    "factsBytes": 4900114
+    "factsBytes": 4901576
   },
   "novu": {
     "links": {
@@ -250,10 +252,10 @@
   "bitwarden-server": {
     "links": {},
     "unresolved": {
-      "http base-unknown": 39,
+      "http base-unknown": 72,
       "http dynamic-key": 6
     },
-    "factsBytes": 17547175
+    "factsBytes": 17562082
   },
   "ErsatzTV": {
     "links": {
@@ -265,6 +267,6 @@
       "http dynamic-key": 1,
       "state base-unknown": 1
     },
-    "factsBytes": 6692161
+    "factsBytes": 6693731
   }
 }

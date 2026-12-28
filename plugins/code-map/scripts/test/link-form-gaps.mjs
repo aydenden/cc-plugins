@@ -19,7 +19,6 @@ export const TICKETS = {
   K9: 'K9 SWR mutate 와 NgRx Signals 이벤트',
   K10: 'K10 감싼 HTTP 호출',
   F1: 'F1 HTTP 오탐, cy.get 과 params.get',
-  N3: 'N3 물려받은 [Route] 와 [controller]',
   N4: 'N4 다른 파일의 접두사 상수',
   N5: 'N5 라우트 그룹을 받는 확장 메서드',
 };
@@ -198,18 +197,6 @@ export const FORM_GAPS = {
     extra: ['call.ts:2 http no-literal', 'call.ts:5 http no-literal', 'call.ts:7 http no-literal'],
     why: 'any `x.get(key)` with a substituted key passes for an HTTP call',
     ticket: TICKETS.F1,
-  },
-  'aspnet-inherited-route': {
-    missing: ['call.ts:1 -> UsersController.cs:3 http GET /api/Users/list fact', 'call.ts:2 -> UsersController.cs:4 http GET /api/Users fact'],
-    vanished: ['UsersController.cs:3 http', 'UsersController.cs:4 http', 'call.ts:1 http', 'call.ts:2 http'],
-    why: 'the prefix is looked for on the class itself only',
-    ticket: TICKETS.N3,
-  },
-  'aspnet-outside-base': {
-    missing: ['UsersController.cs:3 http base-unknown'],
-    vanished: ['UsersController.cs:3 http'],
-    why: 'a missing prefix is dropped instead of reported when the base class is not in the repository',
-    ticket: TICKETS.N3,
   },
   'aspnet-constant-prefix': {
     missing: ['call.ts:1 -> UsersController.cs:4 http GET /api/users fact'],

@@ -8,6 +8,7 @@
  */
 
 import { ROWS } from './point-packs.mjs';
+import { routeTokens } from './routes.mjs';
 
 /**
  * @typedef {{parts: import('./link.mjs').Part[]}|{obj: Record<string, Arg>}|{fn: true, ret?: Arg}|{arr: Arg[]}|{other: true}} Arg
@@ -725,16 +726,6 @@ function methodOf(s, how) {
 // of several values (`path = {"/a", "/b"}`), the first stands for the point
 const first = (a) => (a?.arr ? a.arr[0] : a);
 
-/**
- * ASP.NET route tokens: `[controller]` is the class name without its suffix, `[action]` the
- * method's without `Async`.
- */
-function aspnetTokens(parts, s) {
-  return parts.map((p) => ('lit' in p ? lit(p.lit
-    .replace(/\[controller\]/gi, (s.cls ?? '').replace(/Controller$/, ''))
-    .replace(/\[action\]/gi, (s.fn ?? '').replace(/Async$/, ''))) : p));
-}
-
 const compiled = new Map();
 const re = (src) => {
   if (!compiled.has(src)) compiled.set(src, new RegExp(src));
@@ -843,7 +834,9 @@ function pointOf(row, s, path) {
   if (t.besideOf && s.beside(re(t.besideOf)).some(bare)) return null;
   const keys = t.beside && bare(s) ? s.beside(re(t.beside)) : [];
   if (keys.length) return keys.flatMap((k) => pointOf(row, { ...s, ...k, beside: () => [] }, path) ?? []);
-  let parts = row.role === 'escape' ? [lit(s.name)] : [];
+  let parts = [];
+  if (row.role === 'escape') parts = [lit(s.name)];
+  else if (t.unsaid) parts = [{ ref: 'expr', name: s.name }];
   const route = t.key === '$file' ? fileRoute(row, path) : null;
   // `in`: the key and method are in what a function option returns
   const ret = t.in && argOf(s, t.in)?.ret;
@@ -888,7 +881,9 @@ function pointOf(row, s, path) {
     if (!field) return null;
     parts = [lit(field)];
   }
-  if (row.tokens === 'aspnet') parts = aspnetTokens(parts, s);
+  // a class extending this one serves under its prefix too, by its own name: routes.mjs spells that
+  const action = row.tokens === 'aspnet' && row.role === 'serve';
+  if (action) parts = routeTokens(parts, s);
   // a SvelteKit rest parameter matches zero segments too: the optional catch-all's spelling
   if (row.tokens === 'sveltekit') parts = parts.map((p) => ('lit' in p ? lit(p.lit.replace(/(^|\/)\[(\.\.\.[^\]]+)\](?=\/|$)/g, '$1[[$2]]')) : p));
   const method = t.method === '$file' ? route?.method ?? '*' : methodOf(from, t.method);
@@ -903,6 +898,7 @@ function pointOf(row, s, path) {
     kind: row.kind, role: row.role, ...(method && { method }), parts, line: s.line,
     conf: row.conf ?? 'fact', rule: row.rule,
     ...Object.fromEntries(Object.entries(names).filter(([, v]) => v)),
+    ...(action && names.base && s.fn && { fn: s.fn }),
     ...(row.mounted && { mounted: true }),
     ...(prefix && { match: 'prefix' }),
   };

@@ -20,6 +20,7 @@
  * @property {string} [id] the name by which the points under it and its mounts find it — a prefix's, or a write's that is one too
  * @property {string} [base] id of the prefix the point sits under
  * @property {string} [onto] a mount's: id of the prefix it mounts
+ * @property {string} [fn] the method of a controller action, for `[action]` in the route of its class
  * @property {true} [mounted] a prefix that is reached only through its mounts — a router
  * @property {'prefix'} [match] a state write that reaches every key under its own
  * @property {string} [entity] a table mapping's class, whose explicit table name overrides a convention

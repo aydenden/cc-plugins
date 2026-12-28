@@ -95,7 +95,7 @@ test('NestJS: a controller decorator is a prefix for the route decorators on its
   ]);
 });
 
-test('ASP.NET: the controller route prefixes its actions, tokens take the class and method names, a rooted template stands alone', needsInstall, async () => {
+test('ASP.NET: the controller route prefixes its actions, its tokens left for the class that serves them; those of an action take the class and method names, a rooted template stands alone', needsInstall, async () => {
   const ps = await pointsOf('Api/UsersController.cs', [
     '[Route("api/[controller]")]',
     'public class UsersController : ControllerBase {',
@@ -111,7 +111,7 @@ test('ASP.NET: the controller route prefixes its actions, tokens take the class 
     'app.MapControllerRoute("default", "{controller=Home}/{action=Index}");',
   ]);
   assert.deepEqual(brief(ps), [
-    'http prefix api/Users id=UsersController @1',
+    'http prefix api/[controller] id=UsersController @1',
     'http serve GET {id} base=UsersController @3',
     'http serve POST base=UsersController @4',
     'http serve GET /health @5',
