@@ -353,6 +353,15 @@ export const FORMS = {
     },
     links: ['read.ts:3 -> server.js:3 http GET /api/todos fact', 'write.ts:3 -> server.js:4 http POST /api/todos fact', 'write.ts:4 -> read.ts:4 state tag/Todo fact'],
   },
+  'rtk-query-slash': {
+    lib: 'RTK Query', form: 'a tag with a slash in it, and one that is the text before the slash with an id after it',
+    files: {
+      'read.ts': ['export const reads = (b) => ({', "  one: b.query({ providesTags: ['team/todo'] }), // @state", "  two: b.query({ providesTags: [{ type: 'team', id: 'todo' }] }), // @state", '});'],
+      'write.ts': ["export const writes = (b) => ({ add: b.mutation({ invalidatesTags: ['team/todo'] }) }); // @state"],
+    },
+    links: ['write.ts:1 -> read.ts:2 state tag/team/todo fact'],
+    excluded: { 'read.ts:3 state': 'its first cell is another' },
+  },
   'redux-function-thunk': {
     lib: 'Redux', form: 'dispatch of a function thunk, which is no action',
     files: {
