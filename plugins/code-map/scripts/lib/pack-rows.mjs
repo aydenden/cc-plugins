@@ -113,7 +113,11 @@ export function isMentioned(pack, text) {
 // --- Packs together ---
 
 /** The package of a specifier: `@a/b/c` → `@a/b`. */
-export const packageOf = (spec) => spec.split('/').slice(0, spec.startsWith('@') ? 2 : 1).join('/');
+export const packageOf = (spec) => {
+  const first = spec.indexOf('/');
+  const end = first >= 0 && spec.startsWith('@') ? spec.indexOf('/', first + 1) : first;
+  return end < 0 ? spec : spec.slice(0, end);
+};
 
 /**
  * What the packs that hold for a file say together.

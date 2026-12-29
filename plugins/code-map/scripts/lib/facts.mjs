@@ -13,7 +13,7 @@ import { injectionsOf } from './injections.mjs';
 import { injects } from './injections-nest.mjs';
 import { BUILT_IN_PACKS } from './library-packs.mjs';
 import { exportedOrigins, libraryCalls } from './origins.mjs';
-import { isMentioned, rulesFor } from './pack-rows.mjs';
+import { rulesFor } from './pack-rows.mjs';
 import { fileTagOf, grammarOf, langOf, narrowOf, packOf, readsRefs } from './packs.mjs';
 import { FAMILIES, partsAt, pointsOf, pointTypes } from './points.mjs';
 import { specsOf as regexSpecs } from './regex-imports.mjs';
@@ -68,7 +68,6 @@ function injectionMatches(query, root) {
  * @property {Array<{name: string, kind: string, partial?: true, arity?: number, members?: string[]}>} defs names
  *   the file declares; kind is type, function or var. A C# partial type adds its type parameter
  *   count and the members this part declares
- * @property {string[]} [packs] the packs (pack-schema.mjs) without which it could read otherwise, by name; only of facts read for the graph
  * @property {string[]} [refs] names the file's code mentions outside strings and comments, unique;
  *   absent from facts read for the graph where it does not read them
  * @property {string[]} [typeRefs] of the refs, those where a type can stand, unique; only for a
@@ -184,7 +183,6 @@ export async function extractFacts(sources, { grammars = null, forGraph = false,
     const read = viaTree
       ? await readTree(grammar, forGraph ? withoutModel(path, text) : text, { ...packOf(lang), narrow: narrowOf(path) !== null }, 0, path, rulesFor(packs, held))
       : { imports: regexSpecs(lang, text), modules: [], uses: [], tags: [], defs: [], refs: [], binds: [], exports: [] };
-    const mentioned = forGraph && viaTree && readsPacks(path) ? packs.filter((p) => (!held || held.includes(p.name)) && isMentioned(p, text)).map((p) => p.name) : [];
     const extractor = viaTree ? 'tree-sitter' : 'regex';
     const unique = (xs) => [...new Set(xs.filter(Boolean))];
     const times = (xs, x) => xs.filter((y) => y === x).length;
@@ -205,7 +203,6 @@ export async function extractFacts(sources, { grammars = null, forGraph = false,
       ...(read.renames?.length && { renames: Object.fromEntries(read.renames) }),
       ...(typeImports.length && { typeImports }),
       exports: read.exports,
-      ...(mentioned.length && { packs: mentioned }),
       ...(read.points?.length && { points: read.points }),
       ...(read.handed?.length && { handed: read.handed }),
       ...(read.calls?.length && { calls: read.calls }),

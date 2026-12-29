@@ -57,6 +57,9 @@ test('a worker reads by the packs it is given, and each file by those that hold 
   const { facts, workers } = await extractInParallel(own, { threads: 2, batch: 1, packs });
   assert.equal(workers, 2);
   assert.deepEqual(facts.map((f) => f.points?.map((p) => p.rule)), [['glorp/0'], undefined]);
+  // started before it is known which packs the repository takes
+  const ahead = await openPool(2).extract(own, { batch: 1, packs });
+  assert.deepEqual(ahead.facts, facts);
 });
 
 test('with nothing to parse no parser runtime is started', async () => {

@@ -11,7 +11,6 @@ import { createHash } from 'node:crypto';
 
 import { extractorsOf, readsPacks } from './facts.mjs';
 import { isMentioned } from './pack-rows.mjs';
-import { hashOfPack } from './pack-scope.mjs';
 
 /** A larger file is not read: it is generated or vendored, and holds up everything around it. */
 export const MAX_FILE_BYTES = 1024 * 1024;
@@ -51,31 +50,30 @@ export function unpackFact(path, stored) {
 
 /**
  * @typedef {Partial<Omit<import('./facts.mjs').Fact, 'path'>>} StoredFact
- * @typedef {{salt: string, packs: Record<string, string>, entries: Record<string, {oid: string, fact: StoredFact, without?: string[]}>}} FactCache
- *   packs: the hash of each pack the facts were read by; without: those that did not hold for a file
+ * @typedef {{salt: string, packs: Record<string, import('./pack-scope.mjs').Pack>, entries: Record<string, {oid: string, fact: StoredFact, without?: string[]}>}} FactCache
+ *   packs: those the facts were read by, by name, so that an edit can tell what they said something of; without: those that did not hold for a file
  * @typedef {{path: string, oid: string, packs?: string[]}} Keyed packs: the names of the packs that hold for a file; all when not given
  */
 
-/** The hash of each pack, by its name, as a cache keeps them. */
-export const packHashes = (packs) => Object.fromEntries(packs.map((p) => [p.name, hashOfPack(p)]));
+/** The packs by their names, as a cache keeps them. */
+export const packsByName = (packs) => Object.fromEntries(packs.map((p) => [p.name, p]));
 
 /**
  * Whether the facts of a file are what the packs of now would give.
- * @param {Record<string, string>} then hash of each pack the cache was written with
+ * @param {FactCache['packs']} then the packs the cache was written with
  */
 function packChanges(packs, then) {
-  const now = packHashes(packs);
-  const same = Object.keys(now).join() === Object.keys(then).join() && packs.every((p) => then[p.name] === now[p.name]);
-  return ({ path, packs: own }, { fact, without = [] }, textOf) => {
+  const isSame = new Set(packs.filter((p) => JSON.stringify(p) === JSON.stringify(then[p.name])).map((p) => p.name));
+  const same = packs.map((p) => p.name).join() === Object.keys(then).join() && isSame.size === packs.length;
+  return ({ path, packs: own }, { without = [] }, textOf) => {
     if ((same && !own && !without.length) || !readsPacks(path)) return true;
     const holds = (name) => !own || own.includes(name);
     const held = (name) => Object.hasOwn(then, name) && !without.includes(name);
-    const isKept = (name) => holds(name) && held(name) && then[name] === now[name];
-    if (fact.packs?.some((name) => !isKept(name))) return false;
-    const added = packs.filter((p) => holds(p.name) && !isKept(p.name));
-    if (!added.length) return true;
+    const isKept = (name) => holds(name) && held(name) && isSame.has(name);
+    const changed = [...Object.values(then).filter((p) => held(p.name)), ...packs.filter((p) => holds(p.name))].filter((p) => !isKept(p.name));
+    if (!changed.length) return true;
     const text = textOf?.(path);
-    return text !== undefined && !added.some((p) => isMentioned(p, text));
+    return text !== undefined && !changed.some((p) => isMentioned(p, text));
   };
 }
 
@@ -84,8 +82,8 @@ function packChanges(packs, then) {
  * @param {Keyed[]} files source files in extract order
  * @param {FactCache|null} cached
  * @param {string} salt the current extractor's
- * @param {{packs?: import('./pack-scope.mjs').Pack[], textOf?: (path: string) => string}} [opts] textOf: asked only for files a new or edited
- *   pack may say something of; without it they are parsed
+ * @param {{packs?: import('./pack-scope.mjs').Pack[], textOf?: (path: string) => string}} [opts] textOf: asked only for files a new, edited or
+ *   dropped pack may say something of; without it they are parsed
  * @returns {{reused: Map<string, import('./facts.mjs').Fact>, toParse: string[]}}
  */
 export function planFacts(files, cached, salt, { packs = [], textOf } = {}) {
@@ -121,5 +119,5 @@ export function mergeFacts(files, reused, parsed, salt, packs = []) {
     facts.push(fact);
     entries[path] = { oid, fact: packFact(fact), ...(own && { without: packs.map((p) => p.name).filter((n) => !own.includes(n)) }) };
   }
-  return { facts, extractors: extractorsOf(facts), cache: { salt, packs: packHashes(packs), entries } };
+  return { facts, extractors: extractorsOf(facts), cache: { salt, packs: packsByName(packs), entries } };
 }

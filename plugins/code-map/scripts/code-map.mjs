@@ -428,10 +428,10 @@ async function extractWithCache(root, files, known, cache, { salt, choice, pool 
  * no facts are cached — and there are enough of them to share.
  * @returns {ReturnType<typeof openPool>|null}
  */
-function earlyPool(files, cache, packs) {
+function earlyPool(files, cache) {
   if (fs.existsSync(path.join(cache.dir, 'facts.json'))) return null;
   const threads = threadsFor(files.filter((f) => langOf(f)).length);
-  return threads > 1 ? openPool(threads, { packs }) : null;
+  return threads > 1 ? openPool(threads) : null;
 }
 
 /** A file with the packs that hold for it, where those are not all. */
@@ -614,9 +614,9 @@ async function extract(repoDir, given) {
     const staged = git ? await (listing ?? stagedFiles(root)) : null;
     if (git) calls++;
     const { files, oids } = listFiles(root, stamp, staged);
+    const pool = earlyPool(files, cache);
     const manifests = manifestsOf(root, files);
     const choice = choosePacks({ builtIn: BUILT_IN_PACKS, local: ownPacks().packs, manifests });
-    const pool = earlyPool(files, cache, choice.packs);
     const { stats, work: done, ...facts } = await extractWithCache(root, files, oids, cache, { salt, choice, pool });
     factCache = stats;
     work = done;

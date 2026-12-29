@@ -31,10 +31,10 @@ const memberOf = (o, at) => o && { of: o, at };
 
 // --- What a file says ---
 
-/** Per tree: what it imports, and the names looked up already. */
+/** Per tree: what it imports, what the statements of a scope declare, and the names looked up already. */
 const files = new WeakMap();
 function fileOf(tree) {
-  if (!files.has(tree)) files.set(tree, { imports: null, known: new Map(), busy: new Set() });
+  if (!files.has(tree)) files.set(tree, { imports: null, declared: new Map(), known: new Map(), busy: new Set() });
   return files.get(tree);
 }
 
@@ -192,6 +192,31 @@ function boundIn(p, name, from) {
   }
 }
 
+/** Whether a declaration may declare a name, read from the parser once for all the names asked of its scope; null for what declares none. */
+function namesIn(d) {
+  const type = d.type;
+  if (type === 'lexical_declaration' || type === 'variable_declaration') {
+    const patterns = real(d).map((v) => v.childForFieldName('name')).filter(Boolean).map((p) => [p.type === 'identifier', p.text]);
+    return (name) => patterns.some(([isName, text]) => (isName ? text === name : text.includes(name)));
+  }
+  if (!FUNCTIONS.has(type) && !CLASSES.has(type) && type !== 'type_alias_declaration' && type !== 'interface_declaration') return null;
+  const own = d.childForFieldName('name')?.text;
+  return (name) => own === name;
+}
+
+/** The declarations among the statements of a scope, each with whether it may declare a name. */
+function declarationsIn(scope) {
+  const { declared } = fileOf(scope.tree);
+  if (!declared.has(scope.id)) {
+    declared.set(scope.id, scope.namedChildren.flatMap((s) => {
+      const d = s.type === 'export_statement' ? s.childForFieldName('declaration') : s;
+      const may = d && namesIn(d);
+      return may ? [{ d, may }] : [];
+    }));
+  }
+  return declared.get(scope.id);
+}
+
 /** What a declaration says of a name; undefined where it declares no such name. */
 function declaredBy(d, name) {
   const type = d.type;
@@ -219,16 +244,16 @@ function inScope(p, name) {
     const one = p.childForFieldName('parameter');
     if (one) return one.text === name ? null : undefined;
     for (const a of real(p.childForFieldName('parameters'))) {
-      const got = boundIn(a.childForFieldName('pattern') ?? a, name, typed(a.childForFieldName('type')));
-      if (got !== undefined) return got;
+      const p = a.childForFieldName('pattern') ?? a;
+      // what the types of the others are is not asked
+      if (boundIn(p, name, null) !== undefined) return boundIn(p, name, typed(a.childForFieldName('type')));
     }
     return undefined;
   }
   if (type === 'for_in_statement') return boundIn(p.childForFieldName('left'), name, null);
   if (type === 'catch_clause') return boundIn(p.childForFieldName('parameter'), name, null);
-  for (const s of p.namedChildren) {
-    const d = s.type === 'export_statement' ? s.childForFieldName('declaration') : s;
-    const got = d ? declaredBy(d, name) : undefined;
+  for (const { d, may } of declarationsIn(p)) {
+    const got = may(name) ? declaredBy(d, name) : undefined;
     // `let client; beforeEach(() => { client = new QueryClient(); })`
     if (got !== undefined) return got ?? assignedIn(p, name);
   }

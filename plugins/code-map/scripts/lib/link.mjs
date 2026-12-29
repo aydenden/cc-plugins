@@ -368,10 +368,8 @@ function meet(match, s, goals) {
   if (match === 'name') return goals.filter((g) => g.text === s.text).map((to) => ({ to, key: s.text }));
   if (match === 'keys') {
     const n = s.segments.length;
-    return goals.filter((g) => {
-      const head = s.p.match === 'prefix' ? g.segments.slice(0, n) : g.segments;
-      return head.length === n && head.every((x, i) => sameCell(x, s.segments[i]));
-    }).map((to) => ({ to, key: spelledKey(to.segments) }));
+    const under = s.p.match === 'prefix';
+    return goals.filter(({ segments }) => (under ? segments.length >= n : segments.length === n) && s.segments.every((x, i) => sameCell(segments[i], x))).map((to) => ({ to, key: spelledKey(to.segments) }));
   }
   const served = goals.filter((g) => s.method === '*' || g.method === '*' || s.method === g.method);
   const spelled = s.short ? routesOf(s.short, served.filter((g) => endsAs(g, s.short.at(-1)))) : [];
