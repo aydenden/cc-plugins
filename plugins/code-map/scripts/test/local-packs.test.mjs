@@ -77,6 +77,14 @@ test('what a function returns goes by the member taken out of it', needsInstall,
   assert.deepEqual(got.links, ['a.ts:3 -> read.ts:3 glorp/moss by glorp']);
 });
 
+test('a member of a default export is of the library under the name the pack gives that export', needsInstall, async () => {
+  const pack = { ...GLORP, points: [{ call: 'Glorp.get', role: 'read', compare: 'whole', key: 0 }, { method: 'set', on: 'Glorp', role: 'write', compare: 'whole', key: 0 }] };
+  const got = await run({
+    'own.ts': ["import Glorp from '@wumpus/glorp';", "Glorp.get('moss');", "export const keep = Glorp;"], 'named.ts': ["import G from '@wumpus/glorp';", "G.set('moss', 1);", "G.get('moss');"],
+  }, [pack]);
+  assert.deepEqual(got.links, ['named.ts:2 -> named.ts:3 glorp/moss by glorp', 'named.ts:2 -> own.ts:2 glorp/moss by glorp']);
+});
+
 const GNARL = {
   format: 1, name: 'gnarl', packages: { '@wumpus/gnarl': '*' }, local: true,
   points: [

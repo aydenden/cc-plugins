@@ -26,13 +26,15 @@ function calleeOf(row) {
 
 /**
  * The ways from what the packages export to what a row is about, as origins.mjs spells them, those of one subpath
- * with it before; and the names a default export may go by.
+ * with it before; and the names a default export may go by. What is reached through a name may be a member of a
+ * default export, which no file need call by the name the pack has for it.
  */
 function waysOf(row) {
   const calls = list(row.call).map(parsed);
   const spelled = ({ spec, path }) => (spec ? `${spec} ${path}` : path);
   const on = list(row.on).map(parsed).flatMap(({ spec, path }) => ['', '()', '#'].flatMap((as) => list(row.method).map((m) => spelled({ spec, path: `${path}${as}.${m}` }))));
-  return { ways: [...calls.map(spelled), ...on], defaults: calls.filter((c) => !c.spec && /^[\w$]+$/.test(c.path)).map((c) => c.path) };
+  const ofDefault = [...calls.map(({ spec, path }) => ({ spec, path: path.replace(/^[\w$]+(?=\.)/, 'default') })).filter(({ path }) => path.startsWith('default.')), ...list(row.on).map(parsed).filter(({ path }) => /^[\w$]+$/.test(path)).flatMap(({ spec }) => list(row.method).map((m) => ({ spec, path: `default.${m}` })))].map(spelled);
+  return { ways: [...calls.map(spelled), ...on, ...new Set(ofDefault)], defaults: calls.filter((c) => !c.spec && /^[\w$]+$/.test(c.path)).map((c) => c.path) };
 }
 
 /** The first word of the keys of a comparison that means the same store whatever the pack. */
@@ -123,6 +125,7 @@ export const packageOf = (spec) => spec.split('/').slice(0, spec.startsWith('@')
  *   known, what it is imported from
  * @property {Set<string>} makes the functions with such a row
  * @property {Set<string>} returning the functions whose rows are about what they return
+ * @property {(spec: string, member: string) => string|undefined} throughDefault how the rows call a member of the default export of a module
  */
 
 /** @returns {Rules} */
@@ -140,6 +143,10 @@ function rulesOf(packs) {
     rows, isLibrary, rowOf: new Map(rows.map((r) => [r.rule, r])),
     valueOf: (name, spec) => (spec === undefined ? byCall.get(name)?.[0] : from(`${spec}#${name}`, spec) ?? from(name, spec)),
     makes: new Set(byCall.keys()),
+    throughDefault: (spec, member) => {
+      const of = rows.find((r) => r.library.packages.includes(packageOf(spec)) && r.library.ways.includes(`default.${member}`));
+      return of?.library.ways.find((w) => /^[\w$]+\.[\w$]+$/.test(w) && !w.startsWith('default.') && w.endsWith(`.${member}`));
+    },
     returning: new Set(rows.flatMap((r) => r.library.ways).flatMap((w) => /^([\w$]+)\(\)$/.exec(w)?.[1] ?? [])),
   };
 }

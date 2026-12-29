@@ -664,15 +664,17 @@ export function pointTypes(grammar, rules = rulesFor(BUILT_IN_PACKS)) {
  * @param {import('./pack-rows.mjs').Rules} rules
  * @returns {((who: {name: string, recv: string}) => string|undefined)|null} null for a file with no such name
  */
-function knownNames({ binds, renames }, declarators, { isLibrary, returning: gives }) {
+function knownNames({ binds, renames }, declarators, { isLibrary, returning: gives, throughDefault }) {
   const known = new Map();
+  const defaults = new Map();
   const whole = new Set();
   const returning = new Map();
   for (const [name, spec] of binds) {
     if (!isLibrary(spec)) continue;
     const orig = renames.get(name) ?? name;
     if (orig === '*') whole.add(name);
-    else if (orig !== name && orig !== 'default') known.set(name, orig);
+    else if (orig === 'default') defaults.set(name, spec);
+    else if (orig !== name) known.set(name, orig);
     if (gives.has(orig)) returning.set(name, orig);
   }
   for (const d of returning.size ? declarators : []) {
@@ -681,8 +683,8 @@ function knownNames({ binds, renames }, declarators, { isLibrary, returning: giv
     const name = from && d.childForFieldName('name');
     if (name?.type === 'identifier') known.set(name.text, `${from}()`);
   }
-  if (!known.size && !whole.size) return null;
-  return ({ name, recv }) => (recv ? (whole.has(recv) ? name : undefined) : known.get(name));
+  if (!known.size && !whole.size && !defaults.size) return null;
+  return ({ name, recv }) => (!recv ? known.get(name) : whole.has(recv) ? name : defaults.has(recv) ? throughDefault(defaults.get(recv), name) : undefined);
 }
 
 /**
