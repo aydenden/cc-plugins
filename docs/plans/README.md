@@ -12,7 +12,7 @@
 | [`2026-12-28-code-map-key-resolution-design.md`](2026-12-28-code-map-key-resolution-design.md) | 구현 완료 → `plugins/code-map` 의 통합 링크 |
 | [`2026-12-28-code-map-link-test-plan.md`](2026-12-28-code-map-link-test-plan.md) | 구현 완료. 위 설계의 0단계 |
 | [`2026-12-28-code-map-dotnet-routes-design.md`](2026-12-28-code-map-dotnet-routes-design.md) | 구현 완료 → `plugins/code-map` 의 통합 링크 |
-| [`2026-12-29-code-map-library-packs-design.md`](2026-12-29-code-map-library-packs-design.md) | 설계 완료, 구현 전 |
+| [`2026-12-29-code-map-library-packs-design.md`](2026-12-29-code-map-library-packs-design.md) | 구현 완료 → `plugins/code-map` 의 `packs`. 선언이 키인 상태는 재고 나서 만들지 않았다 |
 
 ## 접은 설계
 
