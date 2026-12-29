@@ -1,5 +1,6 @@
 /**
- * The rows of a pack (pack-schema.mjs) as the rows points and values are read by (point-packs.mjs, values.mjs). Pure.
+ * The rows of a pack (pack-schema.mjs) as the rows points and values are read by (point-packs.mjs, values.mjs), and
+ * what the packs that hold for a file say together. Pure.
  */
 
 const list = (x) => (x === undefined ? [] : [x].flat());
@@ -15,10 +16,10 @@ function parsed(way) {
 const named = (names) => names.map((n) => escaped(n).replace('*', '[A-Z][\\w$]*')).join('|');
 
 /** How a call of a row may be written: a function by its name, or what one returns (`useDispatch()`, as points.mjs calls a
- * name that is given it); a method on anything or taken out of it. */
+ * name that is given it) or by the member taken out of that; a method on anything or taken out of it. */
 function calleeOf(row) {
   // an object of a type, or what a member returns, has whatever name the file gave it
-  const calls = list(row.call).map((c) => parsed(c).path).filter((p) => /^[\w$*.]+$|^[\w$]+\(\)$/.test(p));
+  const calls = [...new Set(list(row.call).map((c) => parsed(c).path.replace(/^[\w$]+\(\)\.(?=[\w$]+$)/, '')).filter((p) => /^[\w$*.]+$|^[\w$]+\(\)$/.test(p)))];
   const whole = [...calls, ...list(row.property), ...list(row.variable)];
   return [...(whole.length ? [`^(${named(whole)})$`] : []), ...(row.method ? [`(^|\\.)(${named(list(row.method))})$`] : [])];
 }
@@ -55,33 +56,104 @@ function takeOf(row) {
  * The rows of a pack's `points`. Rows next to each other that differ only in what they are about become one: a call
  * whose origin only another file tells is one point, whichever of them it turns out to be of.
  * @param {object} pack one errorsOf() finds nothing wrong with
- * @returns {object[]} rows as point-packs.mjs has them, with `compare`, `optionsKey` and `library`: the pack's `name`, its
- *   `packages`, the `ways` and `defaults` of the row, and `distinct`
+ * @returns {object[]} rows as point-packs.mjs has them, with `compare`, `optionsKey`, `at` the places of its rows in `points`,
+ *   and `library`: the pack's `name`, its `packages`, the `ways` and `defaults` of the row, `distinct`, and `local` for a
+ *   pack of this machine
  */
 export function pointRows(pack) {
   const groups = [];
-  for (const row of pack.points) {
+  for (const [at, row] of pack.points.entries()) {
     const { call, method, on, property, variable, ...same } = row;
     const site = property ? 'key' : variable ? 'var' : 'call';
     const id = JSON.stringify([site, Object.entries(same).sort(([a], [b]) => (a < b ? -1 : 1))]);
-    if (groups.at(-1)?.id === id) groups.at(-1).rows.push(row);
-    else groups.push({ id, site, rows: [row] });
+    if (groups.at(-1)?.id === id) { groups.at(-1).rows.push(row); groups.at(-1).at.push(at); } else groups.push({ id, site, rows: [row], at: [at] });
   }
-  return groups.map(({ site, rows }, i) => {
+  return groups.map(({ site, rows, at }, i) => {
     const [row] = rows;
     const callees = rows.flatMap(calleeOf);
     const reached = rows.map(waysOf);
     return {
-      rule: `${pack.name}/${i}`, langs: ['js'], kind: 'state', role: row.role,
+      rule: `${pack.name}/${i}`, at, langs: ['js'], kind: 'state', role: row.role,
       compare: row.compare, scope: SHARED_SCOPE[row.compare] ?? pack.name, ...((byConvention(row) || row.compare === 'declaration') && { conf: 'inferred' }),
       ...(row.perArgument && { apart: row.perArgument }),
       match: { site, callee: callees.length ? callees.join('|') : '^(?!)' }, take: takeOf(row),
       optionsKey: pack.optionsKey ?? list(row.key).find((k) => typeof k === 'string'),
-      library: { name: pack.name, packages: Object.keys(pack.packages), ways: reached.flatMap((r) => r.ways), defaults: reached.flatMap((r) => r.defaults), ...(row.distinct && { distinct: true }) },
+      library: { name: pack.name, packages: Object.keys(pack.packages), ways: reached.flatMap((r) => r.ways), defaults: reached.flatMap((r) => r.defaults), ...(row.distinct && { distinct: true }), ...(pack.local && { local: true }) },
     };
   });
 }
 const byConvention = (row) => row.variable !== undefined;
 
-/** The rows of a pack's `values`, each with the option its library keeps a key under. */
-export const valueRows = (pack) => (pack.values ?? []).map((row) => ({ ...row, ...(pack.optionsKey && { optionsKey: pack.optionsKey }) }));
+/** The rows of a pack's `values`, each with its packages, the option its library keeps a key under, and for `gives` the row it names. */
+function valueRows(pack) {
+  const rows = (pack.values ?? []).map((row) => ({ ...row, packages: Object.keys(pack.packages), ...(pack.optionsKey && { optionsKey: pack.optionsKey }) }));
+  const named = new Map(rows.map((r) => [r.call, r]));
+  for (const r of rows) if (r.gives) r.gives = named.get(r.gives);
+  return rows;
+}
+
+const mentions = new WeakMap();
+/**
+ * Whether a file may read otherwise for a pack: it has a name of its rules, or of its packages.
+ * @param {object} pack
+ * @param {string} text
+ */
+export function isMentioned(pack, text) {
+  if (!mentions.has(pack)) {
+    const ways = pack.points.flatMap((r) => [...list(r.call), ...list(r.on)].map((w) => parsed(w).path));
+    const names = [...ways.flatMap((w) => w.match(/[\w$*]+/g)), ...pack.points.flatMap((r) => [r.method, r.property, r.variable].flatMap(list))];
+    mentions.set(pack, new RegExp([...(names.length ? [`(?<![\\w$])(?:${named([...new Set(names)])})(?![\\w$])`] : []), ...Object.keys(pack.packages).map(escaped)].join('|')));
+  }
+  return mentions.get(pack).test(text);
+}
+
+// --- Packs together ---
+
+/** The package of a specifier: `@a/b/c` → `@a/b`. */
+export const packageOf = (spec) => spec.split('/').slice(0, spec.startsWith('@') ? 2 : 1).join('/');
+
+/**
+ * What the packs that hold for a file say together.
+ * @typedef {object} Rules
+ * @property {object[]} rows of points, those of the first pack first
+ * @property {Map<string, object>} rowOf rule → its row
+ * @property {(spec: string) => boolean} isLibrary whether a specifier is of a library of a pack, whose own source in a repository is no
+ *   code of the repository's
+ * @property {(name: string, from?: string) => object|undefined} valueOf the row of what a function makes, by its name and, where it is
+ *   known, what it is imported from
+ * @property {Set<string>} makes the functions with such a row
+ * @property {Set<string>} returning the functions whose rows are about what they return
+ */
+
+/** @returns {Rules} */
+function rulesOf(packs) {
+  const rows = packs.flatMap(pointRows);
+  const values = packs.flatMap(valueRows);
+  const packages = new Set(packs.flatMap((p) => Object.keys(p.packages)));
+  const byCall = Map.groupBy(values, (r) => r.call);
+  const isLibrary = (spec) => packages.has(packageOf(spec));
+  const from = (name, spec) => {
+    const found = byCall.get(name) ?? [];
+    return found.find((r) => r.packages.includes(packageOf(spec))) ?? (isLibrary(spec) ? undefined : found[0]);
+  };
+  return {
+    rows, isLibrary, rowOf: new Map(rows.map((r) => [r.rule, r])),
+    valueOf: (name, spec) => (spec === undefined ? byCall.get(name)?.[0] : from(`${spec}#${name}`, spec) ?? from(name, spec)),
+    makes: new Set(byCall.keys()),
+    returning: new Set(rows.flatMap((r) => r.library.ways).flatMap((w) => /^([\w$]+)\(\)$/.exec(w)?.[1] ?? [])),
+  };
+}
+
+const made = new WeakMap();
+/**
+ * The rules of packs, worked out once for each choice of them.
+ * @param {object[]} packs the same array each time
+ * @param {string[]} [names] of those that hold; all when not given
+ * @returns {Rules}
+ */
+export function rulesFor(packs, names) {
+  if (!made.has(packs)) made.set(packs, new Map());
+  const id = names?.join();
+  if (!made.get(packs).has(id)) made.get(packs).set(id, rulesOf(names ? packs.filter((p) => names.includes(p.name)) : packs));
+  return made.get(packs).get(id);
+}

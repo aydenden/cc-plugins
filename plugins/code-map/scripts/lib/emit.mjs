@@ -17,6 +17,7 @@ export const FORMATS = ['mermaid', 'text', 'json'];
  * @property {boolean} dirty whether the tree had edits on top of head
  * @property {string|null} builtAt when the graph read was extracted; null when the command read none
  * @property {string} at when the command ran
+ * @property {string[]} [packs] the packs of this machine that found some of the links, by name and hash
  */
 
 /**
@@ -47,7 +48,7 @@ export const FORMATS = ['mermaid', 'text', 'json'];
 export function provenanceLine(p) {
   const args = p.args.map((a) => (/\s/.test(a) ? JSON.stringify(a) : a));
   const head = p.head ? `${p.head.slice(0, 7)}${p.dirty ? '(dirty)' : ''}` : 'none';
-  return [`code-map@${p.version} ${[p.command, ...args].join(' ')}`, `HEAD ${head}`, `graph ${p.builtAt ?? 'none'}`, `at ${p.at}`].join(' | ');
+  return [`code-map@${p.version} ${[p.command, ...args].join(' ')}`, `HEAD ${head}`, `graph ${p.builtAt ?? 'none'}`, ...(p.packs ? [`packs ${p.packs.join(', ')}`] : []), `at ${p.at}`].join(' | ');
 }
 
 /** The directory every path shares, with its trailing slash; '' when they share none. */

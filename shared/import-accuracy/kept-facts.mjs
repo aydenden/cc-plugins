@@ -9,8 +9,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { extractorSalt, openRepoCache, writeAtomic } from '../../plugins/code-map/scripts/lib/cache.mjs';
-import { MAX_FILE_BYTES, packFact, unpackFact } from '../../plugins/code-map/scripts/lib/fact-cache.mjs';
+import { MAX_FILE_BYTES, packFact, packHashes, unpackFact } from '../../plugins/code-map/scripts/lib/fact-cache.mjs';
 import { extractorsOf } from '../../plugins/code-map/scripts/lib/facts.mjs';
+import { BUILT_IN_PACKS } from '../../plugins/code-map/scripts/lib/library-packs.mjs';
 import { grammarOf, langOf } from '../../plugins/code-map/scripts/lib/packs.mjs';
 import { folderOf, hashOf, readKept, writeKept } from './kept.mjs';
 
@@ -26,7 +27,7 @@ const TABLES = {
   'di-packs.mjs': { name: 'DI_PACKS', reads: (row, family, grammars) => row.grammars.some((g) => grammars.includes(g)) },
 };
 /** Modules called for the files of one language only (injections.mjs READERS, facts.mjs). */
-const READERS = { 'constants-csharp.mjs': 'cs', 'exprs.mjs': 'js', 'fast-endpoints.mjs': 'cs', 'injections-csharp.mjs': 'cs', 'injections-nest.mjs': 'js', 'library-packs.mjs': 'js', 'origins.mjs': 'js', 'pack-rows.mjs': 'js', 'pack-schema.mjs': 'js', 'route-groups.mjs': 'cs', 'urls.mjs': 'js' };
+const READERS = { 'constants-csharp.mjs': 'cs', 'exprs.mjs': 'js', 'fast-endpoints.mjs': 'cs', 'injections-csharp.mjs': 'cs', 'injections-nest.mjs': 'js', 'library-packs.mjs': 'js', 'origins.mjs': 'js', 'pack-rows.mjs': 'js', 'pack-schema.mjs': 'js', 'route-groups.mjs': 'cs', 'urls.mjs': 'js', 'versions.mjs': 'js' };
 /** The rules of state libraries, which only JavaScript is read by. */
 const PACKS = '../packs/';
 
@@ -218,7 +219,7 @@ export async function withKeptFacts(repo, root, cacheDir, extract, opts) {
   }
   const cached = path.join(openRepoCache(root, { env: { CODE_MAP_CACHE_DIR: cacheDir } }).dir, 'facts.json');
   // with no cached facts at all `extract` starts its workers early
-  if (Object.keys(entries).length) writeAtomic(cached, JSON.stringify({ salt: extractorSalt(), entries }));
+  if (Object.keys(entries).length) writeAtomic(cached, JSON.stringify({ salt: extractorSalt(), packs: packHashes(BUILT_IN_PACKS), entries }));
   const result = await extract();
   if (Object.keys(entries).length < texts.size) {
     const now = JSON.parse(fs.readFileSync(cached, 'utf8')).entries;

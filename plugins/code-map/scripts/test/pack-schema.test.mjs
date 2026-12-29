@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import test from 'node:test';
 
 import { verdictOf } from '../lib/origins.mjs';
-import { pointRows } from '../lib/pack-rows.mjs';
+import { BUILT_IN_PACKS } from '../lib/library-packs.mjs';
+import { pointRows, rulesFor } from '../lib/pack-rows.mjs';
 import { errorsOf } from '../lib/pack-schema.mjs';
 
 const READ = { call: 'useBurrow', role: 'read', compare: 'cells', key: 'tunnel' };
@@ -36,6 +37,7 @@ test('a field or a value the format does not have is refused, by the place it is
     [pack({ scope: 'x' }), /^pack: no field is called "scope"/],
     [pack({ name: 'Glorp Den' }), /^pack: "name" must be/],
     [pack({ packages: {} }), /^pack: "packages" must be/],
+    [pack({ packages: { glorp: 'latest' } }), /^pack: "packages" must be .*range of versions/],
     [{ format: 1, name: 'glorp', packages: { glorp: '*' } }, /^pack: "points" is missing$/],
     [withPoint({ options: true }), /^points\[0\]: no field is called "options"/],
     [withPoint({ role: 'reads' }), /^points\[0\]: "role" must be "read", "write", "both", "noted"$/],
@@ -73,7 +75,7 @@ test('a call is of a row by the way to it, of something else, or not known: what
     [mine('default'), 'yes', 'stash'], [mine('default'), 'no', 'other'], [mine('default().stash'), 'no', 'stash'],
     [mine('stash', 'made-up-editor'), 'no'], [mine('View#.stash', 'made-up-editor'), 'no'], [mine('client.stash', 'made-up-client'), 'unknown'],
     [mine('useContext().stash', 'react'), 'unknown'], [mine('useReducer().1', 'react'), 'no'], [mine('useMutation().stash', '@tanstack/react-query'), 'no'],
-  ]) assert.equal(verdictOf(of, got, called), want, `${JSON.stringify(got)} ${called ?? ''}`);
+  ]) assert.equal(verdictOf(of, got, called, rulesFor(BUILT_IN_PACKS)), want, `${JSON.stringify(got)} ${called ?? ''}`);
 });
 
 test('rows that differ only in what they are about are one, and a row between them keeps them apart', () => {

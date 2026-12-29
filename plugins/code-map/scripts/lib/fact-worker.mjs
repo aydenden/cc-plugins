@@ -14,10 +14,10 @@ const grammars = await openGrammars(workerData.nodeModules);
 parentPort.on('message', async (msg) => {
   // closing the port ends the worker by itself; terminate() from outside can abort Node on Windows
   if (msg === null) return parentPort.close();
-  const { id, sources: given, maxBytes, forGraph } = msg;
+  const { id, sources: given, maxBytes, forGraph, calls } = msg;
   try {
     const { sources, read } = loadSources(given, maxBytes ?? Infinity);
-    const { facts } = await extractFacts(sources, { grammars, forGraph });
+    const { facts } = await extractFacts(sources, { grammars, forGraph, packs: workerData.packs, calls });
     parentPort.postMessage({ id, facts, read });
   } catch (err) {
     parentPort.postMessage({ id, error: err.stack ?? String(err) });

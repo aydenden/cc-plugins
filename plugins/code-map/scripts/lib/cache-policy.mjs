@@ -39,6 +39,14 @@ export function cacheSettings(env, home) {
 }
 
 /**
+ * Where the packs of this machine lie: outside the cache, which is cut down to size.
+ * CODE_MAP_PACKS_DIR wins; otherwise under the Claude Code config folder.
+ * @param {Record<string, string|undefined>} env
+ * @param {string} home the user's home directory
+ */
+export const packsFolder = (env, home) => env.CODE_MAP_PACKS_DIR || path.join(env.CLAUDE_CONFIG_DIR || path.join(home, '.claude'), 'code-map', 'packs');
+
+/**
  * Choose repo entries to delete so the cache fits under the cap. Least recently used goes first;
  * the entry in use right now is never chosen, even when it alone is over the cap.
  * @param {Array<{key: string, bytes: number, lastUsed: number}>} entries

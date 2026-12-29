@@ -54,6 +54,8 @@
  *   key factory, which values.mjs puts together
  */
 
+import { rangeOf } from './versions.mjs';
+
 export const FORMAT = 1;
 
 // --- What a field may hold ---
@@ -77,7 +79,7 @@ const TEXTS = { is: listOf(isText), says: 'a list of texts' };
 const PACK = {
   format: { is: (v) => v === FORMAT, says: `${FORMAT}, the one this version of code-map reads` },
   name: { is: (v) => isText(v) && /^[a-z][a-z\d-]*$/.test(v), says: 'a name in small letters' },
-  packages: { is: (v) => recordOf(isText)(v) && Object.keys(v).length > 0, says: 'an object of package names, each with a range of versions' },
+  packages: { is: (v) => recordOf((r) => isText(r) && rangeOf(r) !== null)(v) && Object.keys(v).length > 0, says: 'an object of package names, each with a range of versions (">=4 <6", "*")' },
   optionsKey: TEXT,
   points: { is: listOf(isObject), says: 'a list of rows' },
   values: { is: listOf(isObject), says: 'a list of rows, or left out' },

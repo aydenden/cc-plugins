@@ -51,6 +51,14 @@ test('facts read for the graph across worker threads equal those read in one thr
   assert.deepEqual({ facts, extractors }, expected);
 });
 
+test('a worker reads by the packs it is given, and each file by those that hold for it', needsInstall, async () => {
+  const packs = [{ format: 1, name: 'glorp', packages: { '@wumpus/glorp': '*' }, points: [{ call: 'useGlorp', role: 'read', compare: 'whole', distinct: true, key: 0 }] }];
+  const own = [{ path: 'a.ts', text: "useGlorp('x');" }, { path: 'b.ts', text: "useGlorp('x');", packs: [] }];
+  const { facts, workers } = await extractInParallel(own, { threads: 2, batch: 1, packs });
+  assert.equal(workers, 2);
+  assert.deepEqual(facts.map((f) => f.points?.map((p) => p.rule)), [['glorp/0'], undefined]);
+});
+
 test('with nothing to parse no parser runtime is started', async () => {
   assert.deepEqual(await extractInParallel([], { nodeModules: 'nowhere' }), { facts: [], extractors: {}, parser: false, workers: 0, read: 0 });
 });

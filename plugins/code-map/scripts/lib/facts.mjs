@@ -11,7 +11,9 @@ import { withoutModel } from './ef-generated.mjs';
 import { shareWalk, valuesOf } from './exprs.mjs';
 import { injectionsOf } from './injections.mjs';
 import { injects } from './injections-nest.mjs';
-import { exportedOrigins } from './origins.mjs';
+import { BUILT_IN_PACKS } from './library-packs.mjs';
+import { exportedOrigins, libraryCalls } from './origins.mjs';
+import { isMentioned, rulesFor } from './pack-rows.mjs';
 import { fileTagOf, grammarOf, langOf, narrowOf, packOf, readsRefs } from './packs.mjs';
 import { FAMILIES, partsAt, pointsOf, pointTypes } from './points.mjs';
 import { specsOf as regexSpecs } from './regex-imports.mjs';
@@ -66,6 +68,7 @@ function injectionMatches(query, root) {
  * @property {Array<{name: string, kind: string, partial?: true, arity?: number, members?: string[]}>} defs names
  *   the file declares; kind is type, function or var. A C# partial type adds its type parameter
  *   count and the members this part declares
+ * @property {string[]} [packs] the packs (pack-schema.mjs) without which it could read otherwise, by name; only of facts read for the graph
  * @property {string[]} [refs] names the file's code mentions outside strings and comments, unique;
  *   absent from facts read for the graph where it does not read them
  * @property {string[]} [typeRefs] of the refs, those where a type can stand, unique; only for a
@@ -80,6 +83,7 @@ function injectionMatches(query, root) {
  *   a re-export carries the specifier it passes on (syntax.mjs SyntaxFacts). Empty when regex read it
  * @property {Array<Omit<import('./link.mjs').Point, 'file'>>} [points] integration points (points.mjs);
  *   absent when the file has none or regex read it
+ * @property {ReturnType<typeof libraryCalls>} [calls] the calls of the libraries of the packs, only where they were asked for
  * @property {import('./urls.mjs').Handed[]} [handed] calls that may hand a URL to a function of the repository (urls.mjs)
  * @property {import('./injections.mjs').Injections} [di] what it asks to be handed and registers; only for
  *   a grammar di-packs.mjs has a row for
@@ -104,9 +108,18 @@ export function extractorsOf(facts) {
   return extractors;
 }
 
+/**
+ * Whether a file may hold JavaScript, which is all that packs say something of.
+ * @param {string} path
+ */
+export function readsPacks(path) {
+  const family = FAMILIES[grammarOf(path)];
+  return family === undefined || family === 'js';
+}
+
 /** Count the lines of what was read of embedded code from the top of the file around it. */
-function moveDown({ points, handed, di }, lines) {
-  for (const at of [points, handed, ...di.flatMap((d) => Object.values(d).filter(Array.isArray))].flat()) {
+function moveDown({ points, handed, calls, di }, lines) {
+  for (const at of [points, handed, calls, ...di.flatMap((d) => Object.values(d).filter(Array.isArray))].flat()) {
     if (at?.line) at.line += lines;
     if (at?.ctor) at.ctor += lines;
   }
@@ -114,32 +127,34 @@ function moveDown({ points, handed, di }, lines) {
 
 /**
  * Extract facts from source files.
- * @param {Array<{path: string, text: string}>} sources files code-map does not read are skipped
- * @param {{grammars?: import('./grammars.mjs').Grammars|null, forGraph?: boolean}} [opts]
+ * @param {Array<{path: string, text: string, packs?: string[]}>} sources files code-map does not read are skipped; packs: the names of
+ *   the packs that hold for a file, all when not given
+ * @param {{grammars?: import('./grammars.mjs').Grammars|null, forGraph?: boolean, packs?: import('./pack-scope.mjs').Pack[], calls?: boolean}} [opts]
  *   forGraph: leave out `refs` where the graph does not read them (packs.mjs readsRefs) — the
  *   largest field of the cached facts — and the model EF Core repeats in the files it generates
- *   (ef-generated.mjs)
+ *   (ef-generated.mjs); calls: list the calls of the libraries of the packs too
  * @returns {Promise<{facts: Fact[], extractors: Record<string, Extractor|'mixed'>}>}
  */
-export async function extractFacts(sources, { grammars = null, forGraph = false } = {}) {
+export async function extractFacts(sources, { grammars = null, forGraph = false, packs = BUILT_IN_PACKS, calls = false } = {}) {
   const facts = [];
   const readable = (grammar) => Boolean(grammars && grammar && grammars.has(grammar));
 
   // embedded code is read with the host file's pack, since the host's resolver follows its imports
-  async function readTree(grammar, text, pack, depth, path) {
+  async function readTree(grammar, text, pack, depth, path, rules) {
     const tree = await grammars.parse(grammar, text);
     // both readers from one walk of the tree
-    const walk = walkTree(tree.rootNode, pack, pointTypes(grammar), { forGraph, text });
+    const walk = walkTree(tree.rootNode, pack, pointTypes(grammar, rules), { forGraph, text });
     if (FAMILIES[grammar] === 'js') shareWalk(tree.rootNode, walk);
     const read = readSyntax(tree.rootNode, pack, walk);
     const imports = FAMILIES[grammar] === 'js' ? { binds: new Map(read.binds), renames: new Map(read.renames) } : undefined;
-    read.points = pointsOf(tree.rootNode, grammar, path, walk, imports);
+    read.points = pointsOf(tree.rootNode, grammar, path, walk, imports, rules);
     read.handed = imports ? handedOf(text, walk, imports.binds, imports.renames, new Set(read.points.flatMap((p) => p.wraps?.fn ?? []))) : [];
     read.constants = FAMILIES[grammar] === 'cs' ? constantsOf(tree.rootNode, text, (n) => partsAt(n, grammar)) : [];
     const di = injectionsOf(grammar, { ...walk, root: tree.rootNode, text });
     read.di = di ? [di] : [];
     read.values = FAMILIES[grammar] === 'js' ? Object.entries(valuesOf(tree.rootNode, { every: injects(text) })) : [];
-    read.origins = FAMILIES[grammar] === 'js' ? Object.entries(exportedOrigins(tree.rootNode)) : [];
+    read.origins = FAMILIES[grammar] === 'js' ? Object.entries(exportedOrigins(tree.rootNode, rules)) : [];
+    read.calls = calls && FAMILIES[grammar] === 'js' ? libraryCalls(walk, rules) : [];
     let embeds = [];
     if (depth < MAX_EMBED_DEPTH) {
       const injections = await grammars.injections?.(grammar);
@@ -154,21 +169,22 @@ export async function extractFacts(sources, { grammars = null, forGraph = false 
     tree.delete();
     for (const e of embeds) {
       if (e.grammar === grammar || !EMBEDDED_CODE.has(e.grammar) || !readable(e.grammar)) continue;
-      const inner = await readTree(e.grammar, e.text, pack, depth + 1, path);
+      const inner = await readTree(e.grammar, e.text, pack, depth + 1, path, rules);
       moveDown(inner, text.slice(0, e.at).split('\n').length - 1);
       for (const key of Object.keys(read)) if (key !== 'embeds') read[key].push(...inner[key]);
     }
     return read;
   }
 
-  for (const { path, text } of sources) {
+  for (const { path, text, packs: held } of sources) {
     const lang = langOf(path);
     if (!lang) continue;
     const grammar = grammarOf(path);
     const viaTree = readable(grammar);
     const read = viaTree
-      ? await readTree(grammar, forGraph ? withoutModel(path, text) : text, { ...packOf(lang), narrow: narrowOf(path) !== null }, 0, path)
+      ? await readTree(grammar, forGraph ? withoutModel(path, text) : text, { ...packOf(lang), narrow: narrowOf(path) !== null }, 0, path, rulesFor(packs, held))
       : { imports: regexSpecs(lang, text), modules: [], uses: [], tags: [], defs: [], refs: [], binds: [], exports: [] };
+    const mentioned = forGraph && viaTree && readsPacks(path) ? packs.filter((p) => (!held || held.includes(p.name)) && isMentioned(p, text)).map((p) => p.name) : [];
     const extractor = viaTree ? 'tree-sitter' : 'regex';
     const unique = (xs) => [...new Set(xs.filter(Boolean))];
     const times = (xs, x) => xs.filter((y) => y === x).length;
@@ -189,8 +205,10 @@ export async function extractFacts(sources, { grammars = null, forGraph = false 
       ...(read.renames?.length && { renames: Object.fromEntries(read.renames) }),
       ...(typeImports.length && { typeImports }),
       exports: read.exports,
+      ...(mentioned.length && { packs: mentioned }),
       ...(read.points?.length && { points: read.points }),
       ...(read.handed?.length && { handed: read.handed }),
+      ...(read.calls?.length && { calls: read.calls }),
       ...(read.di?.length && { di: read.di[0] }),
       ...(read.constants?.length && { constants: Object.fromEntries(read.constants) }),
       ...(read.origins?.length && { origins: Object.fromEntries(read.origins) }),

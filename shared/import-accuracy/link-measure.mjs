@@ -47,7 +47,7 @@ async function extract(name, root) {
   try {
     const { stdout, seconds } = await withKeptFacts(name, root, cache, async () => {
       const start = performance.now();
-      const done = await run(process.execPath, [CLI, 'extract', '--repo', root], { env: { ...process.env, CODE_MAP_CACHE_DIR: cache }, maxBuffer: 1 << 28 });
+      const done = await run(process.execPath, [CLI, 'extract', '--repo', root], { env: { ...process.env, CODE_MAP_CACHE_DIR: cache, CODE_MAP_PACKS_DIR: path.join(cache, 'packs') }, maxBuffer: 1 << 28 });
       return { stdout: done.stdout, seconds: Math.round((performance.now() - start) / 100) / 10 };
     });
     const { work, factCache, cache: { dir } } = JSON.parse(stdout);

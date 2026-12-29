@@ -10,13 +10,14 @@ import path from 'node:path';
 
 import { diPackOf } from './di-packs.mjs';
 import { pairInjections } from './di.mjs';
-import { LIBRARY_ROWS } from './library-packs.mjs';
+import { BUILT_IN_PACKS } from './library-packs.mjs';
 import { DI_KIND, link } from './link.mjs';
+import { rulesFor } from './pack-rows.mjs';
 import { grammarOf, narrowed, narrowOf, packOf } from './packs.mjs';
 import { declarationFinder } from './names.mjs';
 import { withConstants } from './constants-csharp.mjs';
 import { keyReader } from './values.mjs';
-import { isLibrary, originFinder, OWN_MODULE, usesLibrary, verdictOf } from './origins.mjs';
+import { originFinder, OWN_MODULE, usesLibrary, verdictOf } from './origins.mjs';
 import { CLIENT_CALL, HTTP_CLIENTS, INNER, ON_BUILDER } from './point-packs.mjs';
 import { pointKinds, RECEIVER_ROUTES, sends } from './points.mjs';
 import { controllerRoutes, endpointRoutes, extensionFinder } from './routes.mjs';
@@ -926,11 +927,14 @@ function templateTargets(from, tag, index, imported) {
  * component tag to the file that defines it where no import already joins the two.
  * @param {{facts: import('./facts.mjs').Fact[], extractors: Record<string, string>}} extraction from extractFacts()
  * @param {ReturnType<typeof makeContext>} ctx
- * @param {{env?: Record<string, string>}} [opts] values for the environment variables integration keys name
+ * @param {{env?: Record<string, string>, packs?: import('./pack-scope.mjs').Pack[], detail?: boolean}} [opts] env: values for the environment variables
+ *   integration keys name; packs: those the facts were read by; detail: with `taken`, the calls taken for a state's, by which rows of
+ *   which pack, and `calls`, what the calls the facts list are of
  * @returns {{files: string[], edges: Array<{from: string, to: string, kind: 'import'|'template'|'partial', ambiguous?: true, via?: string[]}>, externals: Record<string, string[]>, langs: Record<string, number>, extractors: Record<string, string>}}
  *   `partial` joins parts of one C# partial type; `ambiguous` marks a C# type name two usings both bring in
  */
-export function buildGraph({ facts, extractors }, ctx, { env = {} } = {}) {
+export function buildGraph({ facts, extractors }, ctx, { env = {}, packs = BUILT_IN_PACKS, detail = false } = {}) {
+  const rules = rulesFor(packs);
   const edges = new Map();
   const externals = {};
   const langs = {};
@@ -1042,7 +1046,7 @@ export function buildGraph({ facts, extractors }, ctx, { env = {} } = {}) {
   const barrelTargets = Object.fromEntries([...barrels.files].map((b) => [b, barrels.everything(b)]));
   return {
     files: facts.map((f) => f.path), edges: [...edges.values()], externals, langs, extractors, barrels: barrelTargets,
-    projects: ctx.projects?.refs ?? {}, ...integrationOf(facts, filesOf, env, typeFinder(facts, types, filesOf, unimported, { modules, sees }), declarationFinder(facts, filesOf), { packaged: packagedNames(facts, filesOf), together, projectOf: (file) => ctx.projects?.projectOf(file) ?? null, origins: originsOf(facts, filesOf, ctx.packages), sameApp: appFinder(new Set([...ctx.packageFolders.keys(), ...ctx.applicationFolders]), targetsOf),
+    projects: ctx.projects?.refs ?? {}, ...integrationOf(facts, filesOf, env, typeFinder(facts, types, filesOf, unimported, { modules, sees }), declarationFinder(facts, filesOf), { packaged: packagedNames(facts, filesOf), together, projectOf: (file) => ctx.projects?.projectOf(file) ?? null, rules, detail, origins: originsOf(facts, filesOf, ctx.packages, rules), sameApp: appFinder(new Set([...ctx.packageFolders.keys(), ...ctx.applicationFolders]), targetsOf),
       sees, extensions: extensionFinder(facts, { sees, usedBy: (f) => [...f.imports, ...enclosing(f.modules), ...globalsOf(f.path).filter((g) => !g.as).map((g) => g.spec)] }) }),
   };
 }
@@ -1050,9 +1054,10 @@ export function buildGraph({ facts, extractors }, ctx, { env = {} } = {}) {
 // --- Integration links ---
 
 /** Where what is called comes from, across the files; a library's own source in the repository counts as the library. */
-function originsOf(facts, filesOf, packages) {
+function originsOf(facts, filesOf, packages, rules) {
+  const { isLibrary } = rules;
   const own = [...packages ?? []].filter(([name]) => isLibrary(name)).map(([name, { dir }]) => ({ name, dir: `${dir}/` }));
-  return originFinder(facts, declarationFinder(facts, (fact, spec) => (isLibrary(spec) ? [] : filesOf(fact, spec))), (file) => own.find((p) => file.startsWith(p.dir))?.name ?? null);
+  return originFinder(facts, declarationFinder(facts, (fact, spec) => (isLibrary(spec) ? [] : filesOf(fact, spec))), (file) => own.find((p) => file.startsWith(p.dir))?.name ?? null, rules);
 }
 
 /**
@@ -1166,20 +1171,25 @@ function packagedNames(facts, filesOf) {
 /**
  * The joins between files that no import makes — a call and the route serving it, a file and the
  * class it is handed, and so on — kept apart from `edges`, which every view reads as dependencies.
- * @returns {{links: Array<{from: string, to: string, kind: string, key: string, conf: string, lines: [number, number], ambiguous?: true}>,
+ * @returns {{links: Array<{from: string, to: string, kind: string, key: string, conf: string, lines: [number, number], ambiguous?: true, by?: string}>,
  *   coverage: Record<string, {complete: boolean, gaps: object[]}>, unresolved: Array<{file: string, line: number, kind: string, why: string, key?: string, of?: string}>,
  *   unasked: Array<{file: string, line: number, name: string}>}} an injected type not found has its name in
- *   `key` and its file in `of`; unsure counts the calls that may be of a library; unasked lists the registered classes no file was found to ask for
+ *   `key` and its file in `of`; by: the pack of this machine that found a link; unsure counts the calls that may be of a library; unasked lists the registered classes no file was found to ask for
  */
-function integrationOf(facts, filesOf, env, typeOf, declared, { packaged, together, projectOf, origins, sameApp, sees, extensions }) {
+function integrationOf(facts, filesOf, env, typeOf, declared, { rules, detail, packaged, together, projectOf, origins, sameApp, sees, extensions }) {
   const read = withConstants(facts, typeOf);
-  const { points: named, unsure } = globalNames(read, filesOf, [controllerRoutes(read, typeOf), endpointRoutes(read, typeOf, sees)], declared, extensions, origins);
+  const { points: named, unsure } = globalNames(read, filesOf, [controllerRoutes(read, typeOf), endpointRoutes(read, typeOf, sees)], declared, extensions, origins, rules);
   const points = withSchemas(named, projectOf);
   const unread = facts.filter((f) => f.extractor === 'regex')
     .map((f) => ({ file: f.path, kinds: pointKinds(grammarOf(f.path)) }))
     .filter((u) => u.kinds.length);
   const r = link(points, { env, unread, unsure, sameApp });
   const diUnread = facts.filter((f) => f.extractor === 'regex' && diPackOf(grammarOf(f.path))).map((f) => f.path);
+  /** The pack of this machine a link was found by. */
+  const byLocal = (l) => {
+    const by = l.kind === 'state' && [l.from, l.to].map((p) => rules.rowOf.get(p.rule).library).find((library) => library.local)?.name;
+    return by ? { by } : {};
+  };
   const inTests = (file) => Boolean(diPackOf(grammarOf(file))?.tests?.test(file));
   const isJs = new Map(facts.map((f) => [f.path, f.lang === 'js']));
   const declaredType = (file, ref) => { const at = declared(file, ref); return at && !('outside' in at) ? at : null; };
@@ -1188,7 +1198,7 @@ function integrationOf(facts, filesOf, env, typeOf, declared, { packaged, togeth
   });
   return {
     links: [...r.links, ...di.links].map((l) => ({
-      from: l.from.file, to: l.to.file, kind: l.kind, key: l.key, conf: l.conf, lines: [l.from.line, l.to.line], ...(l.ambiguous && { ambiguous: true }),
+      from: l.from.file, to: l.to.file, kind: l.kind, key: l.key, conf: l.conf, lines: [l.from.line, l.to.line], ...(l.ambiguous && { ambiguous: true }), ...byLocal(l),
     })),
     coverage: { ...r.coverage, [DI_KIND]: di.coverage },
     unresolved: [
@@ -1197,6 +1207,10 @@ function integrationOf(facts, filesOf, env, typeOf, declared, { packaged, togeth
     ],
     unsure,
     unasked: di.unasked,
+    ...(detail && {
+      taken: points.filter((p) => p.kind === 'state').map(({ file, line, role, rule }) => { const { at, library } = rules.rowOf.get(rule); return { file, line, role, pack: library.name, at }; }),
+      calls: facts.flatMap((f) => (f.calls ?? []).flatMap(({ of, as, line }) => { const got = origins.of(f.path, of); return got?.spec ? [{ file: f.path, line, ...(as && { as }), ...got }] : []; })),
+    }),
   };
 }
 
@@ -1240,9 +1254,11 @@ function spelled({ key, maybe, ...p }, { keys, several, wrapped, none }) {
  * @param {ReturnType<typeof declarationFinder>} declared
  * @param {ReturnType<typeof extensionFinder>} extensions
  * @param {ReturnType<typeof originFinder>} origins
+ * @param {import('./pack-rows.mjs').Rules} rules
  * @returns {{points: import('./link.mjs').Point[], unsure: import('./link.mjs').Unsure[]}}
  */
-function globalNames(facts, filesOf, byClass, declared, extensions, origins) {
+function globalNames(facts, filesOf, byClass, declared, extensions, origins, rules) {
+  const { rowOf } = rules;
   const routed = (file, p) => { for (const of of byClass) { const whole = of(file, p); if (whole) return whole; } return null; };
   const owners = new Map();
   for (const f of facts) {
@@ -1254,8 +1270,8 @@ function globalNames(facts, filesOf, byClass, declared, extensions, origins) {
   }
   const at = (file, name) => `${file}#${name}`;
   const values = new Map(facts.filter((f) => f.values).map((f) => [f.path, f.values]));
-  const { wordOf, keyOf, actionOf, urlOf, methodOf, methodsOf } = keyReader(values, declared);
-  const readerOf = (p) => (NAMED_ONLY.has(p.kind) ? wordOf : p.kind !== 'state' ? urlOf : p.compare === 'action' ? actionOf : (file, e) => keyOf(file, e, ROW_OF.get(p.rule)?.optionsKey));
+  const { wordOf, keyOf, actionOf, urlOf, methodOf, methodsOf } = keyReader(values, declared, rules);
+  const readerOf = (p) => (NAMED_ONLY.has(p.kind) ? wordOf : p.kind !== 'state' ? urlOf : p.compare === 'action' ? actionOf : (file, e) => keyOf(file, e, rowOf.get(p.rule)?.optionsKey));
   /** A point for every method its options may name. */
   const verbed = (file, { methodKey, ...p }) => {
     const methods = methodsOf(file, methodKey);
@@ -1303,18 +1319,21 @@ function globalNames(facts, filesOf, byClass, declared, extensions, origins) {
   const doubtful = [];
   /** The points of a key, as far as what is called is of the library of its rule. */
   const ofLibrary = (file, { origin, ...p }) => {
-    const row = ROW_OF.get(p.rule);
+    const row = rowOf.get(p.rule);
+    const from = origins.of(file, origin.of);
+    const isOf = (q) => verdictOf(rowOf.get(q.rule).library, from, origin.call, rules);
+    const says = isOf(p);
+    const instead = says === 'yes' ? undefined : origin.or?.find((q) => isOf(q) === 'yes');
+    if (instead) return origin.or.filter((q) => q.rule === instead.rule).map(compared).flatMap((q) => (q.key ? spelled(q, readerOf(q)(file, q.key)) : [q]));
     const read = p.key ? readerOf(p)(file, p.key) : null;
     const made = () => (read ? spelled(p, read) : [p]);
-    const from = origins.of(file, origin.of);
-    const says = verdictOf(row.library, from, origin.call);
     const quiet = says === 'no' && Boolean(from.here);
     if (says === 'yes' || (says === 'unknown' && row.library.distinct) || (sends(row) && read?.made)) return made();
     if ((says === 'unknown' || (quiet && sends(row))) && !read?.none) doubtful.push({ quiet, call: origin.call, library: row.library, points: (read && !read.keys ? [] : made()).map((q) => ({ ...q, file })), file, line: p.line });
     return [];
   };
   /** A point with how its key is compared, which its rule says: the cached facts hold the rule alone. */
-  const compared = (p) => { const compare = ROW_OF.get(p.rule)?.compare; return compare ? { ...p, compare } : p; };
+  const compared = (p) => { const compare = rowOf.get(p.rule)?.compare; return compare ? { ...p, compare } : p; };
   const points = facts.flatMap((f) => {
     const use = usedBy(f);
     const nameOf = (name) => use(name) ?? name;
@@ -1358,7 +1377,7 @@ function globalNames(facts, filesOf, byClass, declared, extensions, origins) {
   });
   const isKnown = knownKeys(points);
   // where nothing is of a library, a name it has as well says nothing
-  const known = new Set(points.map((p) => ROW_OF.get(p.rule)?.library.name));
+  const known = new Set(points.map((p) => rowOf.get(p.rule)?.library.name));
   const isUsed = new Map();
   const used = (library) => { const { name } = library; if (!isUsed.has(name)) isUsed.set(name, known.has(name) || facts.some((f) => f.lang === 'js' && usesLibrary(library, f.imports))); return isUsed.get(name); };
   for (const { points: own, quiet, library, ...at } of doubtful) {
@@ -1368,8 +1387,6 @@ function globalNames(facts, filesOf, byClass, declared, extensions, origins) {
   }
   return { points, unsure: unsure.list() };
 }
-
-const ROW_OF = new Map(LIBRARY_ROWS.map((r) => [r.rule, r]));
 
 /** Counts calls by what they may be of, each place once, with the first for an example. */
 function unsureCounter() {

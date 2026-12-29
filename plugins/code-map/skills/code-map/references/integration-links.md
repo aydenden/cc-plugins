@@ -46,7 +46,7 @@ import 가 잇지 않는 파일 사이의 연결 — 프론트 호출과 그 요
 - 값을 모르는 칸은 `:param` 이다. 첫 칸을 모르면 `dynamic-key` 로 남는다.
 - 상태 키(`state`)는 한 앱 안에서만 잇는다. 가장 가까운 `package.json` 이 같거나, 두 패키지에 import 로 함께 닿는 패키지가 있으면 한 앱으로 본다. `package.json` 하나를 나눠 쓰는 Nx·Angular 작업 공간에서는 `project.json` 과 `angular.json` 에 application 으로 적힌 폴더가 앱의 경계다. 다른 앱만 읽는 키는 읽는 곳이 없는 키와 같아 `unresolved` 에 남지 않는다.
 - 테스트 파일(`*.test.*`, `*.spec.*`)의 상태는 그 파일 안에만 있다. 서로 다른 테스트 파일끼리는 잇지 않고, 테스트가 키 없이 부른 `refetchQueries()` 도 앱의 쿼리에 잇지 않는다. 테스트가 키를 적어 부른 것은 제품 코드에 잇는다.
-- 상태 키를 견주는 방식은 라이브러리의 묶음(`scripts/packs/*.json`)이 정한다. 어떤 함수가 읽고 쓰는지, 읽지 않는 것(`gaps`)도 거기에 있다. 방식이 다른 키는 서로 이어지지 않는다.
+- 상태 키를 견주는 방식은 라이브러리의 묶음(`scripts/packs/*.json`)이 정한다. 어떤 함수가 읽고 쓰는지, 읽지 않는 것(`gaps`)도 거기에 있다. 이 컴퓨터에 둔 묶음(`~/.claude/code-map/packs/`)은 같은 패키지의 기본 묶음보다 먼저이고, 버전이 범위 밖이면 쓰지 않고 그렇게 말한다. 라이브러리가 읽거나 쓴다고 묶음이 말하지만 키를 알 수 없는 호출은 `noted` 로 `unresolved` 에 남는다. 방식이 다른 키는 서로 이어지지 않는다.
   - `cells`(TanStack Query, RTK Query 태그): 배열을 칸마다 견준다. 아래 항목이 그 규칙이다.
   - `whole`(SWR): 키를 쿼리 문자열까지 통째로 견준다. `useSWR(키)` 는 HTTP 호출이기도 하다.
   - `path`(Redux·NgRx 의 store): slice·feature 의 이름을 쓰는 곳은 그 아래를 읽는 셀렉터 전부에 닿는다.
@@ -68,7 +68,7 @@ import 가 잇지 않는 파일 사이의 연결 — 프론트 호출과 그 요
 
 ## 그림과 명령
 
-- path 와 focus --file 은 import 간선과 통합 링크를 함께 건너간다. Mermaid 에서 import 는 `-->`, 확인된 링크는 `==>`, 추정 링크는 `-.->` 이고 라벨은 `종류 키`(동점이면 끝에 `?`)다. 따라갈 종류는 `--kinds` 로 고른다. map·hubs·cycles 는 의존 간선만 본다.
+- path 와 focus --file 은 import 간선과 통합 링크를 함께 건너간다. Mermaid 에서 import 는 `-->`, 확인된 링크는 `==>`, 추정 링크는 `-.->` 이고 라벨은 `종류 키`(동점이면 끝에 `?`, 이 컴퓨터의 묶음이 찾았으면 `*`)다. 따라갈 종류는 `--kinds` 로 고른다. map·hubs·cycles 는 의존 간선만 본다.
 - `extract --env VITE_API=/api,…` 는 URL·키를 만드는 환경 변수 값을 준다. `.env` 파일은 읽지 않는다. 준 값은 `graph.json` 에 남아 다음 실행이 그대로 쓰고, 값이 바뀌면 그래프를 다시 만든다.
 - `skeleton --from <파일> --out flow.model.mjs` 는 그 파일에서 `--depth` 홉 안에 건너는 링크마다 `SEND_…`·`RECEIVE_…` 이벤트를 model.json 그룹별 병렬 영역에 넣은 states 모델을 쓴다. `di` 링크는 따라가기만 하고 이벤트로 만들지 않는다. 규칙은 비워 둔다 — 쓰는 법은 `states-model.md` "통합 지점에서 시작하기".
 

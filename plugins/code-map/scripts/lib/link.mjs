@@ -14,12 +14,13 @@ import { compareSchemas } from './schemas.mjs';
  * @typedef {{lit: string}|{param: string}|{ref: string, name: string}|{env: string}} Part
  * @typedef {object} Point
  * @property {'http'|'rpc'|'event'|'table'|'state'} kind
- * @property {string} role which end of the join: a call or the route serving it, and so on (ROLES)
+ * @property {string} role which end of the join: a call or the route serving it, and so on (KINDS); `escape` for what may hide some of the
+ *   kind, `noted` for a call known to be one that cannot be read
  * @property {Part[]} parts the key as written, in pieces
  * @property {import('./exprs.mjs').Expr} [key] what of the key is to be followed to other files; parts holds the rest
  * @property {true} [maybe] a call that is none of its kind unless its key turns out to be a URL
- * @property {{of: import('./origins.mjs').Origin, call: string}} [origin] what is called, by the name `call`, where other files are to
- *   tell whether it is of the library of its rule, or nothing does
+ * @property {{of: import('./origins.mjs').Origin, call: string, or?: object[]}} [origin] what is called, by the name `call`, where other files
+ *   are to tell whether it is of the library of its rule, or nothing does; or: the points it is instead where they say it is of another
  * @property {import('./urls.mjs').Wraps} [wraps] a request's: what the function around it sends of what it is given
  * @property {string} [method] HTTP method; `*` for any
  * @property {import('./exprs.mjs').Expr} [methodKey] the method, to be followed to other files
@@ -310,6 +311,8 @@ export function link(points, { env = {}, unread = [], unsure = [], sameApp = () 
         if (source === sink && from.p.file >= end.p.file) continue; // each pair once, never a file with itself
         // heard from one emitter and passed on by another: the line does not hear itself
         if (kind === 'event' && from.p.file === end.p.file && from.p.line === end.p.line) continue;
+        // a call that reads and writes makes one point of each, and tells nothing to itself
+        if (kind === 'state' && from.p.rule === end.p.rule && from.p.file === end.p.file && from.p.line === end.p.line) continue;
         if (inApp && !(sharesMemory(from, end) && sameApp(from.p.file, end.p.file))) continue;
         const schemas = compareSchemas(from.schema, end.schema);
         if (schemas === 'apart') continue;
@@ -327,6 +330,7 @@ export function link(points, { env = {}, unread = [], unsure = [], sameApp = () 
     }
     for (const point of bare) unresolved.push({ point, why: 'no-literal' });
   }
+  for (const point of points) if (point.role === 'noted') unresolved.push({ point, why: 'noted' });
   return { links, unresolved, coverage: coverageOf(points, unresolved, unread, unsure) };
 }
 

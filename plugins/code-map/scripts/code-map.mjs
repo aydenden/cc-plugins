@@ -6,16 +6,19 @@
  * Usage: `code-map.mjs --help`, or `code-map.mjs <command> --help` for one command's options (HELP below).
  *
  * stdout carries the result (Mermaid, text or JSON); stderr carries warnings for the reader.
- * Exit codes: 0 ok · 1 a check found a broken rule · 2 usage or input error · 3 a tool or file failed.
+ * Exit codes: 0 ok · 1 a check found a broken rule, or something wrong with a pack · 2 usage or input error · 3 a tool or file failed.
  */
 
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import { isBuiltin } from 'node:module';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { evict, extractorSalt, openRepoCache, readJson, touch, writeAtomic } from './lib/cache.mjs';
 import { chartOf, compareExpect, DEFAULT_MAX_STATES, DEFAULT_PER_RULE, explore, pathTo, projectOnto, replay, replayReport, report, sequenceOf } from './lib/check.mjs';
+import { packsFolder } from './lib/cache-policy.mjs';
 import { fromChannels } from './lib/channels.mjs';
 import { CHANGES_LISTED, ghChanges, gitChanges, summarize, worktreeFiles } from './lib/changes.mjs';
 import { changeNotes, compareBoxes, compareDeps, depLine, depsOf, DEPS_LISTED, overlayDeps, summarizeDeps } from './lib/compare.mjs';
@@ -27,11 +30,15 @@ import { extractFacts } from './lib/facts.mjs';
 import { DEFAULT_FOCUS_DEPTH, DEFAULT_TOP, fileFocus, hubs, injectionNotes, pathBetween, symbolFocus, textSymbolFocus } from './lib/focus.mjs';
 import { buildGraph, isManifest, langOf, makeContext } from './lib/graph.mjs';
 import { parseBatch, parseTree, rangeEnds } from './lib/git-tree.mjs';
+import { BUILT_IN_PACKS, examplesOf, localPacks, readPack } from './lib/library-packs.mjs';
 import { DI_KIND, LINK_KINDS } from './lib/link.mjs';
 import { fromMachine, loadXstate } from './lib/machine.mjs';
 import { openGrammars } from './lib/grammars.mjs';
 import { assignFiles, buildView, busiestBoxes, DEFAULT_MAX_EDGES, foldChanges, groupsWithChanges, validateModel, viewWarnings } from './lib/model.mjs';
 import { DEFAULT_NEIGHBOUR_DEPTH, query } from './lib/query.mjs';
+import { exampleErrors, isOfApp, runExamples, sampleOf, unnamedCalls, wideWrites } from './lib/pack-check.mjs';
+
+import { choosePacks, hashOfPack, skippedText } from './lib/pack-scope.mjs';
 import { relatedFiles } from './lib/related.mjs';
 import { renderSequence, renderStates, renderStructure } from './lib/render.mjs';
 import { subfolderOf } from './lib/repo.mjs';
@@ -150,10 +157,22 @@ const HELP = {
       REPO_OPTION,
     ],
   },
+  packs: {
+    does: 'the rules by which state libraries are read (list, todo, check, try, add): a pack is a JSON file of them, and one kept on this machine reads a library code-map does not know',
+    options: [
+      ['list', 'the packs, whose they are, and whether this repository uses them'],
+      ['todo', 'the packages no pack is about, and the functions called of the others that their pack does not name'],
+      ['check FILE', 'what is wrong with a pack: its form, its examples (FILE with .examples.json for .json), the functions called here that it does not name; exits 1 when something is'],
+      ['try FILE', 'the links a pack makes in this repository, a sample of them with the code of both ends; keeps nothing'],
+      ['add FILE', 'check a pack and keep it on this machine, for every repository'],
+      ['--package NAME', 'todo: the functions called of this package'],
+      REPO_OPTION,
+    ],
+  },
   cache: { does: 'where the cache is, how big, and evict now', options: [] },
 };
 
-const EXIT_CODES = 'exit codes: 0 ok · 1 a check found a broken rule · 2 usage or input error · 3 a tool or file failed';
+const EXIT_CODES = 'exit codes: 0 ok · 1 a check found a broken rule, or something wrong with a pack · 2 usage or input error · 3 a tool or file failed';
 
 function helpText(cmd) {
   const optionLines = (options) => {
@@ -162,7 +181,7 @@ function helpText(cmd) {
   };
   if (cmd) {
     const h = HELP[cmd];
-    return [`code-map ${cmd}${cmd === 'check' ? ' MODEL.mjs' : ''} — ${h.does}`, ...(h.options.length ? ['', 'options:', ...optionLines(h.options)] : []), '', EXIT_CODES].join('\n');
+    return [`code-map ${cmd}${{ check: ' MODEL.mjs', packs: ' list|todo|check|try|add [FILE]' }[cmd] ?? ''} — ${h.does}`, ...(h.options.length ? ['', 'options:', ...optionLines(h.options)] : []), '', EXIT_CODES].join('\n');
   }
   const width = Math.max(...Object.keys(HELP).map((c) => c.length)) + 2;
   const taking = (option) => Object.keys(HELP).filter((c) => HELP[c].options.includes(option)).join(', ');
@@ -390,12 +409,13 @@ function listFiles(root, stamp, staged) {
 /**
  * Facts for every source file, parsing only those whose blob changed since the cached extract.
  * @param {Map<string, string>} known blob ids git already holds, by path
- * @param {string} salt names the extractor build, from extractorSalt()
+ * @param {{salt: string, choice: ReturnType<typeof choosePacks>, pool?: ReturnType<typeof openPool>|null, keep?: boolean}} opts salt: names the
+ *   extractor build, from extractorSalt(); choice: the packs to read by; keep: false to leave the cached facts as they are
  * @returns {Promise<{facts: object[], extractors: Record<string, string>, stats: {parsed: number, reused: number}, work: Work}>}
  */
-async function extractWithCache(root, files, known, cache, salt, pool = null) {
+async function extractWithCache(root, files, known, cache, { salt, choice, pool = null, keep = true }) {
   try {
-    return await extractWith(root, files, known, cache, salt, pool);
+    return await extractWith(root, files, known, cache, { salt, choice, pool, keep });
   } finally {
     // a pool opened ahead and left unused, or a run that failed: its workers would keep the process alive
     await pool?.close();
@@ -407,13 +427,17 @@ async function extractWithCache(root, files, known, cache, salt, pool = null) {
  * no facts are cached — and there are enough of them to share.
  * @returns {ReturnType<typeof openPool>|null}
  */
-function earlyPool(files, cache) {
+function earlyPool(files, cache, packs) {
   if (fs.existsSync(path.join(cache.dir, 'facts.json'))) return null;
   const threads = threadsFor(files.filter((f) => langOf(f)).length);
-  return threads > 1 ? openPool(threads) : null;
+  return threads > 1 ? openPool(threads, { packs }) : null;
 }
 
-async function extractWith(root, files, known, cache, salt, pool) {
+/** A file with the packs that hold for it, where those are not all. */
+const heldFor = (choice, file) => { const packs = choice.namesFor(file); return { path: file, ...(packs && { packs }) }; };
+
+async function extractWith(root, files, known, cache, { salt, choice, pool, keep }) {
+  const { packs } = choice;
   const small = (f) => fs.statSync(path.join(root, f)).size <= MAX_FILE_BYTES;
   const bytes = new Map();
   const read = (f) => {
@@ -428,23 +452,23 @@ async function extractWith(root, files, known, cache, salt, pool) {
       if (!small(f)) continue;
       oid = blobOid(read(f));
     }
-    keyed.push({ path: f, oid });
+    keyed.push({ ...heldFor(choice, f), oid });
   }
   const factsFile = path.join(cache.dir, 'facts.json');
   const prev = readJson(factsFile);
   // a reused file had the same blob when it was parsed, so its size was checked then
-  const { reused, toParse } = planFacts(keyed, prev, salt);
+  const { reused, toParse } = planFacts(keyed, prev, salt, { packs, textOf: (f) => read(f).toString('utf8') });
   // a file read already for its blob id goes as text; the rest are read, and the oversized ones
   // skipped, by the thread that parses them
-  const sources = toParse.map((f) => (bytes.has(f) ? { path: f, text: read(f).toString('utf8') } : { path: f, file: path.join(root, f) }));
+  const sources = toParse.map((f) => ({ ...heldFor(choice, f), ...(bytes.has(f) ? { text: read(f).toString('utf8') } : { file: path.join(root, f) }) }));
   // the cached facts feed only the graph, so they leave out what it never reads
-  const opts = { maxBytes: MAX_FILE_BYTES, forGraph: true };
+  const opts = { maxBytes: MAX_FILE_BYTES, forGraph: true, packs };
   const done = pool && sources.length ? await pool.extract(sources, opts) : await extractInParallel(sources, opts);
   const { facts: parsed, parser, workers } = done;
-  const merged = mergeFacts(keyed, reused, parsed, salt);
-  const unchanged = !parsed.length && prev?.salt === salt && Object.keys(prev.entries).length === merged.facts.length;
+  const merged = mergeFacts(keyed, reused, parsed, salt, packs);
+  const unchanged = !parsed.length && prev?.salt === salt && JSON.stringify(prev.packs) === JSON.stringify(merged.cache.packs) && Object.keys(prev.entries).length === merged.facts.length;
   // written before the graph is built, so nothing the graph adds to a fact is cached with it
-  if (!unchanged) writeAtomic(factsFile, JSON.stringify(merged.cache));
+  if (keep && !unchanged) writeAtomic(factsFile, JSON.stringify(merged.cache));
   return {
     facts: merged.facts,
     extractors: merged.extractors,
@@ -477,11 +501,12 @@ const PLUGIN_VERSION = readJson(fileURLToPath(new URL('../.claude-plugin/plugin.
 /**
  * Where an output came from, for emit(): the command as typed, the commit, the graph it read, now.
  * @param {{_: string[], argv: string[]}} args
- * @param {{head: string, dirty: boolean}|null} stamp
- * @param {string|null} builtAt
+ * @param {{stamp: {head: string, dirty: boolean}|null, builtAt?: string, links?: object[], packs?: PacksOf}} graph
  * @returns {import('./lib/emit.mjs').Provenance}
  */
-function provenanceOf(args, stamp, builtAt) {
+function provenanceOf(args, { stamp, builtAt, links = [], packs }) {
+  const found = new Set(links.map((l) => l.by).filter(Boolean));
+  const local = (packs?.held ?? []).filter((p) => found.has(p.name)).map(packId);
   return {
     version: PLUGIN_VERSION,
     command: args._[0],
@@ -490,7 +515,48 @@ function provenanceOf(args, stamp, builtAt) {
     dirty: stamp?.dirty ?? false,
     builtAt: builtAt ?? null,
     at: new Date().toISOString(),
+    ...(local.length && { packs: local }),
   };
+}
+
+// --- packs ---
+
+/** The packs of this machine, read once. */
+let onMachine;
+const PACKS_DIR = packsFolder(process.env, os.homedir());
+const ownPacks = () => (onMachine ??= localPacks(PACKS_DIR));
+
+/** What tells one choice of packs from another before the repository is read. */
+const packsKey = ({ packs, broken }) => [...packs, ...BUILT_IN_PACKS].map(hashOfPack).concat(broken).join();
+
+/**
+ * What the graph keeps of the packs it was read by.
+ * @typedef {{key: string, held: Array<{name: string, hash: string, local?: true, packages: string[], gaps?: string[]}>, replaced: string[], skipped: string[], broken: string[]}} PacksOf
+ *   replaced, skipped, broken: what is to be said of packs not used, or not in full
+ */
+function packsOf({ packs, replaced, skipped }) {
+  const own = ownPacks();
+  return {
+    key: packsKey(own),
+    held: packs.map((p) => ({ name: p.name, hash: hashOfPack(p), ...(p.local && { local: true, gaps: p.gaps }), packages: Object.keys(p.packages) })),
+    replaced: replaced.map((r) => `${r.name}: ${r.by} takes its place for ${r.packages.join(', ')}`),
+    skipped: skipped.map(skippedText),
+    broken: own.broken,
+  };
+}
+
+const packId = ({ name, hash }) => `${name}@${hash}`;
+
+/** What a reader of links must know of the packs: which are of this machine, what those cannot say, and which were not used. */
+function packNotes({ packs }, edges) {
+  if (!packs) return [];
+  const found = new Set(edges.map((e) => e.by).filter(Boolean));
+  const local = packs.held.filter((p) => found.has(p.name));
+  return [
+    ...(local.length ? [`* found by a pack of this machine: ${local.map(packId).join(', ')}`] : []),
+    ...local.filter((p) => p.gaps?.length).map((p) => `  ${p.name} does not see: ${p.gaps.join('; ')}`),
+    ...[...packs.skipped, ...packs.broken].map((s) => `pack not used — ${s}`),
+  ];
 }
 
 /** Print a result in the format asked for, and copy it to --out when given. */
@@ -514,6 +580,9 @@ function cmdDetect() {
   return { tools, cache: { root: cache.root, maxBytes: cache.maxBytes } };
 }
 
+/** The text of every manifest among the files, by path. */
+const manifestsOf = (root, files) => Object.fromEntries(files.filter(isManifest).map((f) => [f, fs.readFileSync(path.join(root, f), 'utf8')]));
+
 const sameEnv = (a = {}, b = {}) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
 
 /**
@@ -534,7 +603,7 @@ async function extract(repoDir, given) {
   const salt = extractorSalt();
   const env = given ?? prev?.env ?? {};
   // a graph from another build of code-map may hold edges this build would not draw
-  const fits = prev && git && prev.stamp?.head === repo.head && !prev.stamp?.dirty && prev.salt === salt && sameEnv(prev.env, env);
+  const fits = prev && git && prev.stamp?.head === repo.head && !prev.stamp?.dirty && prev.salt === salt && prev.packs?.key === packsKey(ownPacks()) && sameEnv(prev.env, env);
   // only a dirty tree, which status has yet to tell, can still rule the cached graph out
   const listing = git && !fits ? stagedFiles(root) : null;
   const stamp = await treeStamp(repo);
@@ -544,13 +613,14 @@ async function extract(repoDir, given) {
     const staged = git ? await (listing ?? stagedFiles(root)) : null;
     if (git) calls++;
     const { files, oids } = listFiles(root, stamp, staged);
-    const pool = earlyPool(files, cache);
-    const manifests = Object.fromEntries(files.filter(isManifest).map((f) => [f, fs.readFileSync(path.join(root, f), 'utf8')]));
-    const { stats, work: done, ...facts } = await extractWithCache(root, files, oids, cache, salt, pool);
+    const manifests = manifestsOf(root, files);
+    const choice = choosePacks({ builtIn: BUILT_IN_PACKS, local: ownPacks().packs, manifests });
+    const pool = earlyPool(files, cache, choice.packs);
+    const { stats, work: done, ...facts } = await extractWithCache(root, files, oids, cache, { salt, choice, pool });
     factCache = stats;
     work = done;
-    const g = buildGraph(facts, makeContext(files, manifests), { env });
-    graph = { repo: root, stamp: stamp && { head: stamp.head, dirty: stamp.dirty }, salt, env, builtAt: new Date().toISOString(), ...g, allFiles: files };
+    const g = buildGraph(facts, makeContext(files, manifests), { env, packs: choice.packs });
+    graph = { repo: root, stamp: stamp && { head: stamp.head, dirty: stamp.dirty }, salt, packs: packsOf(choice), env, builtAt: new Date().toISOString(), ...g, allFiles: files };
     writeAtomic(graphFile, JSON.stringify(graph));
   }
   touch(cache);
@@ -567,6 +637,9 @@ async function cmdExtract(args) {
     const top = f.includes('/') ? f.split('/').slice(0, 2).join('/') : '.';
     folders[top] = (folders[top] ?? 0) + 1;
   }
+  const { replaced, skipped, broken } = graph.packs;
+  const local = graph.packs.held.filter((p) => p.local).map(packId);
+  const packs = Object.fromEntries(Object.entries({ local, replaced, skipped, broken }).filter(([, said]) => said.length));
   return {
     repo: root,
     reused,
@@ -579,6 +652,7 @@ async function cmdExtract(args) {
     links: graph.links?.length ?? 0,
     unresolved: graph.unresolved?.length ?? 0,
     unsure: (graph.unsure ?? []).reduce((n, u) => n + u.count, 0),
+    ...(Object.keys(packs).length && { packs }),
     folders: Object.fromEntries(Object.entries(folders).sort((a, b) => b[1] - a[1]).slice(0, 30)),
     topExternals: externals,
     // .NET projects and what each references: where the model's containers usually lie
@@ -620,7 +694,7 @@ async function cmdMap(args) {
       from: node(e.from).id, to: node(e.to).id, ...(e.label ? { label: e.label } : {}), ...(e.change && { change: e.change, imports: e.deps.map(depLine) }),
     })),
   };
-  const { text } = output(result, args, provenanceOf(args, graph.stamp, graph.builtAt));
+  const { text } = output(result, args, provenanceOf(args, graph));
   if (typeof args.format !== 'string' || args.format === 'mermaid') writeAtomic(path.join(cache.dir, 'map.mmd'), text);
   const maxEdges = intArg(args['max-edges'], 'max-edges') ?? DEFAULT_MAX_EDGES;
   const notes = viewWarnings(view, { maxEdges });
@@ -699,7 +773,7 @@ async function cmdChanges(args) {
   } else {
     throw new UsageError('changes needs --pr N, --range BASE..HEAD or --working');
   }
-  const line = provenanceLine(provenanceOf(args, graph.stamp, graph.builtAt));
+  const line = provenanceLine(provenanceOf(args, graph));
   const deps = ends.unavailable ? ends : await dependencyChanges(root, cache, graph, ends, files);
   writeAtomic(path.join(cache.dir, 'changes.json'), JSON.stringify({ provenance: line, source, files, deps }));
   const shown = args.all ? files : files.slice(0, CHANGES_LISTED);
@@ -815,17 +889,19 @@ async function readBlobs(root, oids) {
  */
 async function commitGraph(root, commit, { cached, salt, env }) {
   const { files, oids } = parseTree(run('git', ['ls-tree', '-r', '-z', commit], root));
-  const keyed = files.filter((f) => oids.has(f) && langOf(f)).map((f) => ({ path: f, oid: oids.get(f) }));
-  const { reused, toParse } = planFacts(keyed, cached, salt);
+  const manifestFiles = files.filter((f) => oids.has(f) && isManifest(f));
+  const texts = await readBlobs(root, manifestFiles.map((f) => oids.get(f)));
+  const manifests = Object.fromEntries(manifestFiles.map((f, i) => [f, texts[i].toString('utf8')]));
+  const choice = choosePacks({ builtIn: BUILT_IN_PACKS, local: ownPacks().packs, manifests });
+  const { packs } = choice;
+  const keyed = files.filter((f) => oids.has(f) && langOf(f)).map((f) => ({ ...heldFor(choice, f), oid: oids.get(f) }));
+  const { reused, toParse } = planFacts(keyed, cached, salt, { packs });
   const blobs = await readBlobs(root, toParse.map((f) => oids.get(f)));
   const sources = toParse.map((f, i) => ({ path: f, bytes: blobs[i] })).filter((s) => s.bytes.length <= MAX_FILE_BYTES)
-    .map((s) => ({ path: s.path, text: s.bytes.toString('utf8') }));
-  const { facts: parsed } = await extractInParallel(sources, { forGraph: true });
-  const { cache, ...facts } = mergeFacts(keyed, reused, parsed, salt);
-  const manifests = files.filter((f) => oids.has(f) && isManifest(f));
-  const texts = await readBlobs(root, manifests.map((f) => oids.get(f)));
-  const ctx = makeContext(files, Object.fromEntries(manifests.map((f, i) => [f, texts[i].toString('utf8')])));
-  return { graph: buildGraph(facts, ctx, { env }), cache };
+    .map((s) => ({ ...heldFor(choice, s.path), text: s.bytes.toString('utf8') }));
+  const { facts: parsed } = await extractInParallel(sources, { forGraph: true, packs });
+  const { cache, ...facts } = mergeFacts(keyed, reused, parsed, salt, packs);
+  return { graph: buildGraph(facts, makeContext(files, manifests), { env, packs }), cache };
 }
 
 /**
@@ -839,8 +915,9 @@ function workingGraph(root, graph, cached) {
   if (graph.allFiles.every(regular)) return graph;
   const files = graph.allFiles.filter((f) => !stats.get(f).isDirectory());
   const facts = graph.files.filter(regular).map((f) => unpackFact(f, cached.entries[f].fact));
-  const manifests = Object.fromEntries(files.filter((f) => regular(f) && isManifest(f)).map((f) => [f, fs.readFileSync(path.join(root, f), 'utf8')]));
-  return buildGraph({ facts, extractors: graph.extractors }, makeContext(files, manifests), { env: graph.env });
+  const manifests = manifestsOf(root, files.filter(regular));
+  const { packs } = choosePacks({ builtIn: BUILT_IN_PACKS, local: ownPacks().packs, manifests });
+  return buildGraph({ facts, extractors: graph.extractors }, makeContext(files, manifests), { env: graph.env, packs });
 }
 
 /** What `git diff` lists against a range or commit, renames paired. */
@@ -899,7 +976,7 @@ async function cmdFocus(args) {
   const { root, cache, graph } = await extract(args.repo ?? process.cwd(), envArg(args));
   const { groupName } = modelGroups(cache, args, graph.files);
   const notes = [];
-  const provenance = provenanceOf(args, graph.stamp, graph.builtAt);
+  const provenance = provenanceOf(args, graph);
   if (onPath('codegraph')) notes.push('codegraph is installed — for call-level answers run `codegraph callers|impact <symbol> --json` (after `codegraph init`)');
   if (args.file) {
     if (!graph.files.includes(args.file)) throw new UsageError(`${args.file} is not a source file in the graph (paths are repo-relative)`);
@@ -925,6 +1002,7 @@ async function cmdFocus(args) {
     const { text, dropped } = output({ title: `Who depends on ${args.file}`, nodes: list, edges: shown }, args, provenance);
     if (dropped) notes.push(`${dropped} file(s) left off the chart`);
     notes.push(`importers by hop: ${[...nodes].filter(([, h]) => h > 0).length}, imported by it: ${[...nodes].filter(([, h]) => h < 0).length}`);
+    notes.push(...packNotes(graph, edges));
     if (kindsArg(args)?.includes(DI_KIND) ?? true) notes.push(...injectionNotes(graph, args.file));
     return { text, notes };
   }
@@ -971,7 +1049,7 @@ async function cmdRelated(args) {
   const { files, between, edges, reached } = relatedFiles(view, args.file, top);
   const nodes = [{ file: args.file, role: 'focus', hop: 0 }, ...files, ...between].map(({ file, role, hop }) => ({ id: file, role, group: groupName(file), hop }));
   const title = reached ? `Files to look at next from ${args.file}` : `No file is joined to ${args.file} by imports`;
-  const { text, dropped } = output({ title, nodes, edges }, args, provenanceOf(args, graph.stamp, graph.builtAt), { defaultFormat: 'text' });
+  const { text, dropped } = output({ title, nodes, edges }, args, provenanceOf(args, graph), { defaultFormat: 'text' });
   const notes = [];
   if (dropped) notes.push(`${dropped} file(s) left off the chart`);
   if (reached > files.length) notes.push(`${files.length} of ${reached} files reached by imports, most related first — --top N lists more`);
@@ -981,9 +1059,9 @@ async function cmdRelated(args) {
   return { text, notes };
 }
 
-/** A link as a chart edge: labelled by its kind and key, `?` when another end tied with it. */
-const shownLink = ({ from, to, kind, key, conf, lines, ambiguous }) => ({
-  from, to, label: `${kind} ${key}${ambiguous ? ' ?' : ''}`, kind, key, conf, lines, ...(ambiguous && { ambiguous }),
+/** A link as a chart edge: labelled by its kind and key, `?` when another end tied with it, `*` when a pack of this machine found it. */
+const shownLink = ({ from, to, kind, key, conf, lines, ambiguous, by }) => ({
+  from, to, label: `${kind} ${key}${ambiguous ? ' ?' : ''}${by ? ' *' : ''}`, kind, key, conf, lines, ...(ambiguous && { ambiguous }), ...(by && { by }),
 });
 
 async function cmdPath(args) {
@@ -1004,8 +1082,8 @@ async function cmdPath(args) {
   const files = steps.length ? [steps[0].from, ...steps.map((s) => s.to)] : [args.from];
   const nodes = files.map((file, i) => ({ id: file, role: i === 0 || i === files.length - 1 ? 'focus' : 'dependency' }));
   const edges = steps.map((s) => (s.conf ? shownLink(s) : { from: s.from, to: s.to, ...(s.kind === 'import' ? {} : { label: s.kind }) }));
-  const { text } = output({ title: `Path ${files[0]} → ${files[files.length - 1]}`, nodes, edges, maxFiles: files.length }, args, provenanceOf(args, graph.stamp, graph.builtAt));
-  notes.push(`${steps.length} step(s)`);
+  const { text } = output({ title: `Path ${files[0]} → ${files[files.length - 1]}`, nodes, edges, maxFiles: files.length }, args, provenanceOf(args, graph));
+  notes.push(`${steps.length} step(s)`, ...packNotes(graph, steps));
   return { text, notes };
 }
 
@@ -1022,12 +1100,13 @@ async function cmdSkeleton(args) {
   const { regions, text } = skeletonOf(view, args.from, {
     groupOf: regionOf,
     depth,
-    header: provenanceLine(provenanceOf(args, graph.stamp, graph.builtAt)),
+    header: provenanceLine(provenanceOf(args, graph)),
     unresolved: graph.unresolved ?? [],
   });
   if (typeof args.out === 'string') writeAtomic(path.resolve(args.out), `${text}\n`);
   const events = regions.reduce((n, r) => n + r.events.length, 0);
-  return { text, notes: [events ? `${regions.length} region(s), ${events} event(s)` : `no integration link within ${depth} hop(s) of ${args.from} — try a larger --depth${Object.keys(graph.barrels ?? {}).length && !args['fold-barrels'] ? ', or --fold-barrels to look past files that only re-export' : ''}`] };
+  const crossed = new Set(regions.flatMap((r) => r.events.map((e) => e.by)));
+  return { text, notes: [...packNotes(graph, [...crossed].map((by) => ({ by }))), events ? `${regions.length} region(s), ${events} event(s)` : `no integration link within ${depth} hop(s) of ${args.from} — try a larger --depth${Object.keys(graph.barrels ?? {}).length && !args['fold-barrels'] ? ', or --fold-barrels to look past files that only re-export' : ''}`] };
 }
 
 async function cmdHubs(args) {
@@ -1036,7 +1115,7 @@ async function cmdHubs(args) {
   const nodes = [...top.in.map((h) => ({ id: h.file, role: 'in', count: h.count })), ...top.out.map((h) => ({ id: h.file, role: 'out', count: h.count }))];
   const barrels = new Set(Object.keys(graph.barrels ?? {}));
   const shown = [...new Set(nodes.map((n) => n.id).filter((f) => barrels.has(f)))];
-  const { text } = output({ title: 'Files most depended on (in) and depending on most (out)', nodes, edges: [] }, args, provenanceOf(args, graph.stamp, graph.builtAt), { defaultFormat: 'json' });
+  const { text } = output({ title: 'Files most depended on (in) and depending on most (out)', nodes, edges: [] }, args, provenanceOf(args, graph), { defaultFormat: 'json' });
   // a barrel is a hub only because every importer passes through it
   const notes = shown.length ? [`barrel (re-exports only): ${shown.join(', ')} — --fold-barrels counts its importers at the files they reach`] : [];
   return { text, notes };
@@ -1055,7 +1134,7 @@ async function cmdCycles(args) {
   const found = findCycles(edges);
   const inside = new Set(found.flatMap((c) => c.nodes));
   const cycles = { unit, among, total: found.length, involved: inside.size, shown: found.slice(0, top) };
-  const { text, dropped } = output({ title: `Dependency cycles between ${unit}`, nodes, cycles }, args, provenanceOf(args, extracted.stamp, extracted.builtAt), { defaultFormat: 'text' });
+  const { text, dropped } = output({ title: `Dependency cycles between ${unit}`, nodes, cycles }, args, provenanceOf(args, extracted), { defaultFormat: 'text' });
   if (dropped) notes.push(`${dropped} listed cycle(s) not drawn, to keep the chart readable — --format text lists them`);
   const asFiles = unit === 'folders' ? graph.files.filter((f) => langOf(f)).length : 0;
   if (asFiles) notes.push(`${asFiles} of the ${among} are files --collapse left as they are`);
@@ -1101,7 +1180,7 @@ async function cmdCheck(args) {
   const repo = await openRepo(args.repo ?? process.cwd());
   const { root } = repo;
   // a model is read from its file, not from the graph, so no graph time goes in the line
-  const provenance = provenanceOf(args, await treeStamp(repo), null);
+  const provenance = provenanceOf(args, { stamp: await treeStamp(repo) });
   const { text } = emit({ mermaid: renderStates(chart) }, { provenance });
   const sequences = [...result.broken].map(([rule, id]) => [rule, sequenceOf(model, pathTo(result, id))]).filter(([, seq]) => seq?.rows.length);
   const expected = args.expect === undefined ? null : readExpect(args.expect);
@@ -1178,7 +1257,7 @@ async function replayCheck(args, abs, model) {
   const summary = replayReport(model, result, trace.length);
   const repo = await openRepo(args.repo ?? process.cwd());
   const { root } = repo;
-  const provenance = provenanceOf(args, await treeStamp(repo), null);
+  const provenance = provenanceOf(args, { stamp: await treeStamp(repo) });
   const name = args.name ?? path.basename(abs).replace(/\.model\.mjs$|\.mjs$/, '');
   const cache = openRepoCache(root);
   const outDir = typeof args.out === 'string' ? path.resolve(args.out) : path.join(cache.dir, 'states', name);
@@ -1189,6 +1268,170 @@ async function replayCheck(args, abs, model) {
   evict(cache);
   // a trace that leaves the model is a finding, like a broken rule
   return { text: summary, notes: [`replay: ${outDir}`], broken: result.broken.length > 0 || result.diverged !== undefined };
+}
+
+// --- the packs commands ---
+
+/** Shows a place of the repository: `src/a.ts:3  the line there`. */
+const codeAt = (root) => {
+  const texts = new Map();
+  return ({ file, line }) => {
+    if (!texts.has(file)) texts.set(file, fs.readFileSync(path.join(root, file), 'utf8').split(/\r?\n/));
+    return `${file}:${line}  ${(texts.get(file)[line - 1] ?? '').trim().slice(0, 150)}`;
+  };
+};
+const countOf = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
+
+/** The packs that would hold with a draft kept on this machine. */
+const withDraft = (pack) => [pack, ...ownPacks().packs.filter((p) => p.name !== pack.name)];
+
+/**
+ * The repository read by other packs than those kept, with what the calls taken are of; nothing of it is stored.
+ * @param {import('./lib/pack-scope.mjs').Pack[]} local
+ * @param {{calls?: boolean}} [opts] calls: list every call of a library of the packs, for which each script file is read again
+ */
+async function readBy(repoDir, local, { calls = false } = {}) {
+  const repo = await openRepo(repoDir);
+  const { root } = repo;
+  const cache = openRepoCache(root);
+  const stamp = await treeStamp(repo);
+  const { files, oids } = listFiles(root, stamp, repo.git ? await stagedFiles(root) : null);
+  const manifests = manifestsOf(root, files);
+  const choice = choosePacks({ builtIn: BUILT_IN_PACKS, local, manifests });
+  const { packs } = choice;
+  let facts;
+  if (calls) {
+    const sources = files.filter((f) => langOf(f) === 'js').map((f) => ({ ...heldFor(choice, f), file: path.join(root, f) }));
+    facts = await extractInParallel(sources, { maxBytes: MAX_FILE_BYTES, forGraph: true, packs, calls });
+  } else facts = await extractWithCache(root, files, oids, cache, { salt: extractorSalt(), choice, keep: false });
+  const env = readJson(path.join(cache.dir, 'graph.json'))?.env ?? {};
+  return { root, choice, graph: buildGraph(facts, makeContext(files, manifests), { env, packs, detail: true }) };
+}
+
+const unnamedLines = (found, code) => found.map((c) => `  ${c.name}  ${c.count}x  ${c.package}  e.g. ${code(c)}`);
+
+async function packsList(repoDir) {
+  const { graph } = await extract(repoDir);
+  const { held, replaced, skipped, broken } = graph.packs;
+  const rowOf = (p) => {
+    const links = (graph.links ?? []).filter((l) => l.by === p.name).length;
+    const said = skipped.filter((s) => s.startsWith(`${p.name}: `)).map((s) => `not used here: ${s.slice(p.name.length + 2)}`);
+    const used = p.packages.some((n) => Object.hasOwn(graph.externals, n));
+    return [packId(p), p.local ? 'local' : 'built in', said.join('; ') || (used ? 'used' : 'not used'), p.local && used ? countOf(links, 'link') : ''];
+  };
+  // one out of its versions everywhere is not among those held
+  const out = ownPacks().packs.filter((p) => !held.some((h) => h.name === p.name)).map((p) => ({ name: p.name, hash: hashOfPack({ ...p, local: true }), local: true, packages: Object.keys(p.packages) }));
+  const rows = [...held, ...out].map(rowOf);
+  const widths = [0, 1, 2].map((i) => Math.max(...rows.map((r) => (r[i].length < 40 ? r[i].length : 0))));
+  return { text: [...rows.map((r) => r.map((c, i) => c.padEnd(widths[i] ?? 0)).join('  ').trimEnd()), ...replaced, ...broken.map((b) => `not read: ${b}`), `packs of this machine: ${PACKS_DIR}`].join('\n') };
+}
+
+const MOST_PACKAGES = 30;
+
+async function packsTodo(repoDir, name) {
+  const own = ownPacks().packs;
+  // a package no pack is about is read by one that says nothing yet
+  const isKnown = (n) => [...own, ...BUILT_IN_PACKS].some((p) => Object.hasOwn(p.packages, n));
+  const blank = name && !isKnown(name) ? [{ name: 'todo', packages: { [name]: '*' }, points: [] }] : [];
+  const { root, choice, graph } = await readBy(repoDir, [...blank, ...own], { calls: true });
+  if (name && !Object.hasOwn(graph.externals, name)) throw new UsageError(`no script file here imports ${name}`);
+  const code = codeAt(root);
+  // of two packs about one package each leaves to the other what that one names
+  const about = (n) => choice.packs.filter((p) => Object.hasOwn(p.packages, n));
+  const unnamed = choice.packs.flatMap((p) => unnamedCalls(graph.calls, p))
+    .filter((c) => (!name || c.package === name) && about(c.package).every((p) => unnamedCalls(graph.calls, p).some((o) => o.name === c.name)));
+  const found = [...new Map(unnamed.map((c) => [`${c.package} ${c.name}`, c])).values()];
+  const out = found.length ? ['called here, and in none of points, values and ignores of a pack:', ...unnamedLines(found, code)]
+    : [`every function called here${name ? ` of ${name}` : ' of a package with a pack'} is in points, values or ignores`];
+  if (!name) {
+    const others = Object.entries(graph.externals).map(([n, files]) => [n, files.filter(isOfApp)]).filter(([n, files]) => files.length && !isKnown(n) && !isBuiltin(n) && n !== 'node').sort((a, b) => b[1].length - a[1].length);
+    out.push('', 'packages no pack is about (most keep no shared state): --package NAME lists what is called of one', ...others.slice(0, MOST_PACKAGES).map(([n, files]) => `  ${n}  ${countOf(files.length, 'file')}`));
+    if (others.length > MOST_PACKAGES) out.push(`  … ${others.length - MOST_PACKAGES} more`);
+  }
+  return { text: out.join('\n') };
+}
+
+/** A draft and its examples, or what is wrong with their form. */
+function openDraft(file) {
+  if (typeof file !== 'string') throw new UsageError('this needs the file of a pack: packs check|try|add FILE');
+  const abs = path.resolve(file);
+  if (!fs.existsSync(abs)) throw new UsageError(`there is no ${file}`);
+  return { abs, ...readPack(abs) };
+}
+
+/** @returns {Promise<{text: string, broken: boolean, pack?: object, examples?: object[]}>} */
+async function packsCheck(repoDir, file) {
+  const { abs, pack, errors } = openDraft(file);
+  if (errors) return { text: [...errors, 'check failed'].join('\n'), broken: true };
+  const beside = examplesOf(abs);
+  let examples;
+  try { examples = JSON.parse(fs.readFileSync(beside, 'utf8')); } catch (err) { return { text: `the examples, ${path.basename(beside)}, cannot be read: ${err.message}\ncheck failed`, broken: true }; }
+  const wrong = exampleErrors(examples);
+  if (wrong.length) return { text: [...wrong, 'check failed'].join('\n'), broken: true };
+  const { root, choice, graph } = await readBy(repoDir, withDraft(pack), { calls: true });
+  // the examples say nothing of versions
+  const { packs } = choosePacks({ builtIn: BUILT_IN_PACKS, local: withDraft(pack) });
+  const { failed, lines } = await runExamples(pack, examples, { packs, grammars: await openGrammars() });
+  const here = [
+    ...choice.skipped.filter((s) => s.name === pack.name).map((s) => `FAIL ${skippedText(s)}`),
+    ...(Object.keys(pack.packages).some((n) => Object.hasOwn(graph.externals, n)) ? [] : [`FAIL this repository does not use ${Object.keys(pack.packages).join(', ')}: run it in one that does (--repo DIR)`]),
+  ];
+  const unnamed = unnamedCalls(graph.calls, pack);
+  if (unnamed.length) here.push('FAIL called here, and in none of points, values and ignores:', ...unnamedLines(unnamed, codeAt(root)));
+  const broken = failed > 0 || here.length > 0;
+  return { text: [...lines, ...here, broken ? 'check failed' : 'check passed'].join('\n'), broken, pack, examples };
+}
+
+const UNREAD_SHOWN = 8;
+
+async function packsTry(repoDir, file) {
+  const { pack, errors } = openDraft(file);
+  if (errors) return { text: errors.join('\n'), broken: true };
+  const { links: before = [] } = (await extract(repoDir)).graph;
+  const { root, choice, graph } = await readBy(repoDir, withDraft(pack));
+  const code = codeAt(root);
+  const links = graph.links.filter((l) => l.by === pack.name);
+  // by its two ends: a pack of another name spells the same key in its own way
+  const id = (l) => [l.kind, l.from, l.lines[0], l.to, l.lines[1]].join('\0');
+  const were = new Set(before.map(id));
+  const are = new Set(graph.links.map(id));
+  const gone = before.filter((l) => !are.has(id(l)));
+  const mine = graph.taken.filter((p) => p.pack === pack.name);
+  const placesOf = (roles) => new Set(mine.filter((p) => roles.includes(p.role)).map((p) => `${p.file}:${p.line}`)).size;
+  const reads = placesOf(['read']);
+  const unread = graph.unresolved.filter((u) => u.kind === 'state' && mine.some((p) => p.file === u.file && p.line === u.line));
+  const unsure = graph.unsure.filter((u) => u.library === pack.name);
+  const both = (l) => `${l.key}\n   write ${code({ file: l.from, line: l.lines[0] })}\n   read  ${code({ file: l.to, line: l.lines[1] })}`;
+  const sample = sampleOf(links);
+  const out = [
+    ...choice.skipped.filter((s) => s.name === pack.name).map((s) => `WARNING ${skippedText(s)}`),
+    `${countOf(links.length, 'link')} (${links.filter((l) => !were.has(id(l))).length} new), ${countOf(placesOf(['write']), 'write')} and ${countOf(reads, 'read')} taken, ${countOf(unread.length, 'call')} not read`,
+    ...wideWrites(links, reads).map((w) => `WARNING a write reaches ${w.reached} of ${reads} reads: ${code(w)}`),
+    ...(sample.length ? ['', `${sample.length} of the links — does each write change what its read shows?`, ...sample.map(both)] : []),
+    ...(gone.length ? ['', `${countOf(gone.length, 'link')} made without this pack and not with it:`, ...sampleOf(gone, UNREAD_SHOWN).map(both)] : []),
+    ...(unread.length ? ['', 'not read:', ...unread.slice(0, UNREAD_SHOWN).map((u) => `   ${u.why}  ${code(u)}`)] : []),
+    ...(unsure.length ? ['', 'nothing says what these are of:', ...unsure.map((u) => `   ${u.call}  ${u.count}x  e.g. ${code(u)}`)] : []),
+  ];
+  return { text: out.join('\n') };
+}
+
+async function packsAdd(repoDir, file) {
+  const { text, broken, pack, examples } = await packsCheck(repoDir, file);
+  if (broken) return { text, broken };
+  const at = path.join(PACKS_DIR, `${pack.name}.json`);
+  const again = fs.existsSync(at);
+  writeAtomic(at, `${JSON.stringify(pack, null, 2)}\n`);
+  writeAtomic(examplesOf(at), `${JSON.stringify(examples, null, 2)}\n`);
+  return { text, notes: [`${again ? 'replaced' : 'kept'} ${at} — every repository on this machine is read by it from now on`] };
+}
+
+const PACKS_COMMANDS = { list: packsList, todo: (dir, _, args) => packsTodo(dir, args.package), check: packsCheck, try: packsTry, add: packsAdd };
+
+async function cmdPacks(args) {
+  const [, what, file] = args._;
+  if (!Object.hasOwn(PACKS_COMMANDS, what ?? '')) throw new UsageError(`packs needs one of ${Object.keys(PACKS_COMMANDS).join(', ')}`);
+  if (args.package === true) throw new UsageError('--package needs the name of a package');
+  return PACKS_COMMANDS[what](args.repo ?? process.cwd(), file, args);
 }
 
 function cmdCache() {
@@ -1205,7 +1448,7 @@ function cmdCache() {
  * nothing, and a typo such as --prefx would quietly widen the answer.
  */
 function refuseUnknownOptions(cmd, argv) {
-  const known = new Set(['help', ...HELP[cmd].options.map(([flag]) => flag.split(' ')[0].slice(2))]);
+  const known = new Set(['help', ...HELP[cmd].options.filter(([flag]) => flag.startsWith('--')).map(([flag]) => flag.split(' ')[0].slice(2))]);
   const unknown = argv.filter((a) => a.startsWith('--') && !known.has(a.slice(2)));
   if (unknown.length) throw new UsageError(`${cmd} takes no ${unknown.join(', ')} — see \`code-map ${cmd} --help\``);
 }
@@ -1237,6 +1480,7 @@ async function main(argv) {
     case 'cycles': print(await cmdCycles(args)); return 0;
     case 'skeleton': print(await cmdSkeleton(args)); return 0;
     case 'check': { const out = await cmdCheck(args); print(out); return out.broken ? 1 : 0; }
+    case 'packs': { const out = await cmdPacks(args); print(out); return out.broken ? 1 : 0; }
     case 'cache': print(cmdCache()); return 0;
     default: throw new UsageError(`unknown command "${cmd}" — ${Object.keys(HELP).join(' | ')} (--help for more)`);
   }

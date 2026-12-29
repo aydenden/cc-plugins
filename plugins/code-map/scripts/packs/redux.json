@@ -43,5 +43,29 @@
     { "call": "eventGroup", "type": "[$source] $member" },
     { "call": "@ngrx/signals/events#event", "type": "$0" }
   ],
+  "ignores": {
+    "useDispatch": "gives dispatch, sends nothing",
+    "useDispatch.withTypes": "gives useDispatch types",
+    "useSelector.withTypes": "gives useSelector types",
+    "useStore": "gives the store",
+    "useStore.withTypes": "gives useStore types",
+    "connect": "takes functions that read by name",
+    "connect()": "takes a component",
+    "bindActionCreators": "wraps functions that send",
+    "combineReducers": "puts reducers together",
+    "createReducer": "its cases are read where they are written",
+    "createReducer()": "is a reducer",
+    "createSelector": "makes a selector, which reads where it is used",
+    "createSelector()": "is a selector that was made elsewhere",
+    "createEffect": "what it waits for and sends is read inside it",
+    "configureStore": "makes the store",
+    "provideStore": "makes the store",
+    "StoreModule.forRoot": "makes the store",
+    "EffectsModule.*": "registers effects",
+    "createListenerMiddleware": "what it listens for is read where it is written",
+    "props": "is a type",
+    "emptyProps": "is a type",
+    "shallowEqual": "compares two values"
+  },
   "gaps": ["a piece of state named by the key of a reducer map"]
 }

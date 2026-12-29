@@ -5,17 +5,20 @@ import test from 'node:test';
 import { extractFacts } from '../lib/facts.mjs';
 import { openGrammars } from '../lib/grammars.mjs';
 import { declarationFinder } from '../lib/names.mjs';
-import { isLibrary, originFinder, originOf, settledInFile } from '../lib/origins.mjs';
+import { BUILT_IN_PACKS } from '../lib/library-packs.mjs';
+import { originFinder, originOf, settledInFile } from '../lib/origins.mjs';
+import { rulesFor } from '../lib/pack-rows.mjs';
 
 const grammars = await openGrammars();
 const needsInstall = grammars ? {} : { skip: 'run `npm ci --ignore-scripts` in plugins/code-map first' };
 
+const rules = rulesFor(BUILT_IN_PACKS);
 const shown = (got) => (got === undefined ? 'other files' : got === null ? 'unknown' : got.spec ? `${got.spec} ${got.path}` : got.builtin ? 'language' : 'own');
 
 /** What the last call of a file is of, by the file alone. */
 async function inFile(text) {
   const tree = await grammars.parse('typescript', text);
-  const got = shown(settledInFile(originOf(tree.rootNode.descendantsOfType('call_expression').at(-1).childForFieldName('function'))));
+  const got = shown(settledInFile(originOf(tree.rootNode.descendantsOfType('call_expression').at(-1).childForFieldName('function')), rules));
   tree.delete();
   return got;
 }
@@ -23,8 +26,8 @@ async function inFile(text) {
 /** The same of the last call of `use.ts`, with `./x` for x.ts beside it. */
 async function across(files, libraryOf = () => null) {
   const { facts } = await extractFacts(Object.entries(files).map(([path, text]) => ({ path, text })), { grammars, forGraph: true });
-  const filesOf = (_, spec) => (!isLibrary(spec) && files[`${spec.slice(2)}.ts`] !== undefined ? [`${spec.slice(2)}.ts`] : []);
-  const origins = originFinder(facts, declarationFinder(facts, filesOf), libraryOf);
+  const filesOf = (_, spec) => (!rules.isLibrary(spec) && files[`${spec.slice(2)}.ts`] !== undefined ? [`${spec.slice(2)}.ts`] : []);
+  const origins = originFinder(facts, declarationFinder(facts, filesOf), libraryOf, rules);
   const tree = await grammars.parse('typescript', files['use.ts']);
   const got = shown(origins.of('use.ts', originOf(tree.rootNode.descendantsOfType('call_expression').at(-1).childForFieldName('function'))));
   tree.delete();

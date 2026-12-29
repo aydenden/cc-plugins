@@ -109,7 +109,9 @@ function main(argv) {
   process.stdout.write(`areas: ${areas.join(', ') || 'none changed'}${rest.length ? ` (not run: ${rest.join(', ')})` : ''}; ${mine.length} of ${tests.length} test files\n`);
   if (flags.has('--list')) { mine.forEach((t) => process.stdout.write(`${t}\n`)); return 0; }
   const [shell, node] = [mine.filter((t) => t.endsWith('.sh')), mine.filter((t) => t.endsWith('.mjs'))];
-  const run = (exe, a) => spawnSync(exe, a, { cwd: root, stdio: 'inherit' }).status === 0;
+  // no test reads the packs someone keeps on this machine for code-map
+  const env = { ...process.env, CODE_MAP_PACKS_DIR: path.join(root, '.no-packs') };
+  const run = (exe, a) => spawnSync(exe, a, { cwd: root, stdio: 'inherit', env }).status === 0;
   // every part runs whatever another came to
   const passed = [...(node.length ? [run(process.execPath, ['--test', ...extra, ...node])] : []), ...shell.map((f) => run(bash(git), [f]))];
   return passed.every(Boolean) ? 0 : 1;

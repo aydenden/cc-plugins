@@ -6,6 +6,11 @@
     { "call": ["useSWR", "useSWRImmutable"], "role": "read", "compare": "whole", "distinct": true, "key": 0 },
     { "call": ["mutate", "useSWRConfig().mutate"], "role": "write", "compare": "whole", "key": 0 }
   ],
+  "ignores": {
+    "useSWRConfig": "gives mutate, reads nothing",
+    "useSWR().*": "reads its own key again",
+    "useSWRImmutable().*": "reads its own key again"
+  },
   "gaps": [
     "mutate called on what useSWRConfig returns, not taken out of it",
     "a function given to mutate in place of a key",

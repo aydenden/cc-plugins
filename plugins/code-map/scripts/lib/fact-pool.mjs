@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 
 import { extractFacts, extractorsOf } from './facts.mjs';
 import { openGrammars } from './grammars.mjs';
+import { BUILT_IN_PACKS } from './library-packs.mjs';
 
 const WORKER = new URL('./fact-worker.mjs', import.meta.url);
 // each worker compiles its own grammars (~0.3 s); below this many files per worker that start
@@ -23,8 +24,8 @@ const FILES_PER_WORKER = 100;
 const PLUGIN_NODE_MODULES = fileURLToPath(new URL('../../node_modules', import.meta.url));
 
 /**
- * @typedef {{path: string, text: string}|{path: string, file: string}} Source a file's text, or the
- *   absolute file to read it from
+ * @typedef {{path: string, packs?: string[]} & ({text: string}|{file: string})} Source a file's text, or the
+ *   absolute file to read it from; packs: as extractFacts() has them
  */
 
 /**
@@ -52,7 +53,8 @@ export function loadSources(list, maxBytes = Infinity) {
       continue;
     }
     if (fs.statSync(s.file).size > maxBytes) continue;
-    sources.push({ path: s.path, text: fs.readFileSync(s.file, 'utf8') });
+    const { file, ...source } = s;
+    sources.push({ ...source, text: fs.readFileSync(file, 'utf8') });
     read++;
   }
   return { sources, read };
@@ -62,16 +64,16 @@ export function loadSources(list, maxBytes = Infinity) {
  * Workers started ahead of the run that uses them, so their start and grammar loading overlap the
  * work that decides what to parse. `extract` may be called once; it closes the pool when done.
  * @param {number} threads
- * @param {{nodeModules?: string}} [opts]
- * @returns {{extract: (sources: Source[], opts?: {batch?: number, maxBytes?: number, forGraph?: boolean}) => Promise<PoolResult>, close: () => Promise<void>}}
+ * @param {{nodeModules?: string, packs?: import('./pack-scope.mjs').Pack[]}} [opts]
+ * @returns {{extract: (sources: Source[], opts?: {batch?: number, maxBytes?: number, forGraph?: boolean, calls?: boolean}) => Promise<PoolResult>, close: () => Promise<void>}}
  *
  * @typedef {{facts: import('./facts.mjs').Fact[], extractors: Record<string, string>, parser: boolean, workers: number, read: number}} PoolResult
  *   parser: whether a parser runtime was started, here or in a worker; workers: how many were
  *   started; read: source files read from disk
  */
-export function openPool(threads, { nodeModules = PLUGIN_NODE_MODULES } = {}) {
+export function openPool(threads, { nodeModules = PLUGIN_NODE_MODULES, packs = BUILT_IN_PACKS } = {}) {
   let failed = null;
-  const workers = Array.from({ length: threads }, () => new Worker(WORKER, { workerData: { nodeModules } }));
+  const workers = Array.from({ length: threads }, () => new Worker(WORKER, { workerData: { nodeModules, packs } }));
   const exited = workers.map((w) => new Promise((resolve) => {
     w.on('error', (err) => { failed ??= err; });
     w.on('exit', (code) => {
@@ -85,7 +87,7 @@ export function openPool(threads, { nodeModules = PLUGIN_NODE_MODULES } = {}) {
     await Promise.all(exited);
   };
 
-  async function extract(sources, { batch = 32, maxBytes = Infinity, forGraph = false } = {}) {
+  async function extract(sources, { batch = 32, maxBytes = Infinity, forGraph = false, calls = false } = {}) {
     const batches = [];
     for (let i = 0; i < sources.length; i += batch) batches.push(sources.slice(i, i + batch));
     const results = new Array(batches.length);
@@ -98,7 +100,7 @@ export function openPool(threads, { nodeModules = PLUGIN_NODE_MODULES } = {}) {
           return resolve();
         }
         const id = next++;
-        w.postMessage({ id, sources: batches[id], maxBytes, forGraph });
+        w.postMessage({ id, sources: batches[id], maxBytes, forGraph, calls });
       };
       const onMessage = ({ id, facts, read: n, error }) => {
         if (error) failed ??= new Error(`fact worker failed: ${error}`);
@@ -128,9 +130,9 @@ export function openPool(threads, { nodeModules = PLUGIN_NODE_MODULES } = {}) {
 /**
  * Extract facts, in parallel when the input is large enough to repay starting workers.
  * @param {Source[]} sources
- * @param {{threads?: number, batch?: number, nodeModules?: string, maxBytes?: number, forGraph?: boolean}} [opts]
+ * @param {{threads?: number, batch?: number, nodeModules?: string, maxBytes?: number, forGraph?: boolean, packs?: import('./pack-scope.mjs').Pack[], calls?: boolean}} [opts]
  *   threads: workers at most (1 keeps everything on this thread); batch: sources per message;
- *   maxBytes: a source given by file and larger than this is skipped; forGraph: as extractFacts()
+ *   maxBytes: a source given by file and larger than this is skipped; forGraph, packs, calls: as extractFacts()
  * @returns {Promise<PoolResult>}
  */
 export async function extractInParallel(sources, {
@@ -139,6 +141,8 @@ export async function extractInParallel(sources, {
   nodeModules = PLUGIN_NODE_MODULES,
   maxBytes = Infinity,
   forGraph = false,
+  packs = BUILT_IN_PACKS,
+  calls = false,
 } = {}) {
   // starting the parser runtime costs more than an extract that reuses every fact
   if (!sources.length) return { facts: [], extractors: {}, parser: false, workers: 0, read: 0 };
@@ -146,7 +150,7 @@ export async function extractInParallel(sources, {
   if (count <= 1) {
     const { sources: loaded, read } = loadSources(sources, maxBytes);
     if (!loaded.length) return { facts: [], extractors: {}, parser: false, workers: 0, read };
-    return { ...await extractFacts(loaded, { grammars: await openGrammars(nodeModules), forGraph }), parser: true, workers: 0, read };
+    return { ...await extractFacts(loaded, { grammars: await openGrammars(nodeModules), forGraph, packs, calls }), parser: true, workers: 0, read };
   }
-  return openPool(count, { nodeModules }).extract(sources, { batch, maxBytes, forGraph });
+  return openPool(count, { nodeModules, packs }).extract(sources, { batch, maxBytes, forGraph, calls });
 }

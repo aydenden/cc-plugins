@@ -4,13 +4,14 @@
  *
  * Each grammar family has an adapter that reads the tree into sites of one shape — a call, an
  * annotation (decorator, attribute, annotation), a class member — and the rows of point-packs.mjs and of the
- * packs of state libraries (library-packs.mjs) turn the sites they match into points. Framework knowledge lives in the rows only.
+ * packs of state libraries (pack-rows.mjs) turn the sites they match into points. Framework knowledge lives in the rows only.
  */
 
 import { IN_BODY, namesId, exprOf, keptAction, keptKey, keptOptions, leads, scopeAt } from './exprs.mjs';
 import { appPrefixOf, endpointGroupOf, endpointOf } from './fast-endpoints.mjs';
-import { LIBRARY_ROWS } from './library-packs.mjs';
-import { isLibrary, originOf, settledInFile, verdictOf } from './origins.mjs';
+import { BUILT_IN_PACKS } from './library-packs.mjs';
+import { originOf, settledInFile, verdictOf } from './origins.mjs';
+import { rulesFor } from './pack-rows.mjs';
 import { CLIENT_CALL, INNER, ROWS } from './point-packs.mjs';
 import { builderOf, extensionOf, groupOf, mountOf } from './route-groups.mjs';
 import { routeTokens } from './route-tokens.mjs';
@@ -297,6 +298,7 @@ function callSite(c, T, consts, gate, around) {
   let as;
   let cls;
   let origin;
+  let settled;
   // the arguments, the binding and the class around are read only when a row asks: a row that
   // takes any `a.b()` bound by another rule turns most calls away before their arguments
   return {
@@ -313,6 +315,8 @@ function callSite(c, T, consts, gate, around) {
     get endpointGroup() { return T.endpointGroup?.(c); },
     get appPrefix() { const n = T.appPrefix?.(c); return n && argOfNode(n, T, consts); },
     get origin() { return (origin ??= [originOf(c.childForFieldName('function'))])[0]; },
+    get settled() { return (settled ??= [settledInFile(this.origin, around.rules)])[0]; },
+    isOf: (library, got) => verdictOf(library, got, who.name, around.rules),
   };
 }
 
@@ -342,11 +346,13 @@ function outerCalls(c, T, consts, around, want) {
  * What the sites of one file share about the calls around them: each call read once, and every
  * callee the file names — known only once its calls were read as sites.
  * @param {boolean} readsCalls whether the file's calls are read as sites at all
+ * @param {import('./pack-rows.mjs').Rules} rules
  */
-function aroundOf(readsCalls) {
+function aroundOf(readsCalls, rules) {
   const callees = new Set();
   const asked = new Map();
   return {
+    rules,
     calls: new Map(),
     // per call node id, what it calls (callOf), read for every call before any site
     called: new Map(),
@@ -603,14 +609,16 @@ function varSite(n, T, consts, gate) {
 }
 
 /**
- * What one family's files are read for, worked out once: its rows, the site kinds they read with a
- * reader for each node type, and every node type the walk must bring.
+ * What one family's files are read for, worked out once for the packs that hold: its rows, the site kinds they
+ * read with a reader for each node type, and every node type the walk must bring.
  */
-const plans = new Map();
-function planOf(family) {
-  if (!plans.has(family)) {
+const plans = new WeakMap();
+function planOf(family, rules) {
+  if (!plans.has(rules)) plans.set(rules, new Map());
+  const own = plans.get(rules);
+  if (!own.has(family)) {
     const T = ADAPTERS[family];
-    const rows = [...ROWS, ...LIBRARY_ROWS].filter((r) => r.langs.includes(family));
+    const rows = [...ROWS, ...rules.rows].filter((r) => r.langs.includes(family));
     const kinds = new Set(rows.map((r) => r.match.site));
     const readers = [['call', T.calls, callSite], ['ann', T.anns, annSite], ['member', T.members, memberSite], ['var', T.vars, varSite], ['key', T.keys, keySite]]
       .filter(([kind, types]) => kinds.has(kind) && types?.length);
@@ -629,35 +637,34 @@ function planOf(family) {
       const limited = rs.length && rs.every((r) => r.match.site === 'call' && r.match.callee);
       return [rule, limited ? new RegExp(rs.map((r) => `(?:${r.match.callee})`).join('|')) : null];
     }));
-    plans.set(family, {
-      family, T, rows, kinds, readers, byType, keys, types, fromRows, binders,
-      gates: gatesOf(family, rows), callTypes: new Set(kinds.has('call') ? T.calls : []),
+    own.set(family, {
+      rules, T, rows, kinds, readers, byType, keys, types, fromRows, binders,
+      gates: gatesOf(rows), without: new Map(), callTypes: new Set(kinds.has('call') ? T.calls : []),
     });
   }
-  return plans.get(family);
+  return own.get(family);
 }
 
 /**
  * The node types the point reader walks for a grammar's files, to share one walk with another reader.
  * @param {string} grammar
+ * @param {import('./pack-rows.mjs').Rules} [rules]
  * @returns {string[]} empty when the grammar holds no points
  */
-export function pointTypes(grammar) {
+export function pointTypes(grammar, rules = rulesFor(BUILT_IN_PACKS)) {
   const family = FAMILIES[grammar];
-  return family ? planOf(family).types : [];
+  return family ? planOf(family, rules).types : [];
 }
-
-/** The functions of libraries whose rows are about what they return. */
-const RETURNING = new Set(LIBRARY_ROWS.flatMap((r) => r.library.ways).flatMap((w) => /^([\w$]+)\(\)$/.exec(w)?.[1] ?? []));
 
 /**
  * What libraries call the functions a file has names of its own for: renamed in an import, reached through the whole
  * module, or returned by one of theirs and kept (`const send = useDispatch()` is `useDispatch()`).
  * @param {{binds: Map<string, string>, renames: Map<string, string>}} imports
  * @param {object[]} declarators
+ * @param {import('./pack-rows.mjs').Rules} rules
  * @returns {((who: {name: string, recv: string}) => string|undefined)|null} null for a file with no such name
  */
-function knownNames({ binds, renames }, declarators) {
+function knownNames({ binds, renames }, declarators, { isLibrary, returning: gives }) {
   const known = new Map();
   const whole = new Set();
   const returning = new Map();
@@ -666,7 +673,7 @@ function knownNames({ binds, renames }, declarators) {
     const orig = renames.get(name) ?? name;
     if (orig === '*') whole.add(name);
     else if (orig !== name && orig !== 'default') known.set(name, orig);
-    if (RETURNING.has(orig)) returning.set(name, orig);
+    if (gives.has(orig)) returning.set(name, orig);
   }
   for (const d of returning.size ? declarators : []) {
     const value = d.childForFieldName('value');
@@ -688,8 +695,8 @@ function sitesOf(root, plan, { nodes, types }, imports) {
   const { T, kinds, readers, byType, keys, callTypes } = plan;
   const declarators = nodes.filter((_, i) => types[i] === 'variable_declarator');
   const consts = constsOf(declarators, T);
-  const knownAs = imports && knownNames(imports, declarators);
-  const around = aroundOf(kinds.has('call'));
+  const knownAs = imports && knownNames(imports, declarators, plan.rules);
+  const around = aroundOf(kinds.has('call'), plan.rules);
   // every call first: which callees the file names decides which rows can take any site
   for (let at = 0; at < nodes.length; at++) {
     if (!callTypes.has(types[at])) continue;
@@ -896,7 +903,7 @@ function optionsOf(row, s) {
   // a tagged template is a text, whatever its tag makes of it
   if (!a?.node || a.node.childForFieldName('arguments')?.type === 'template_string') return undefined;
   // a name passed to a function many libraries have may be anything
-  if (nameIn(a)) { if (!s.recv && verdictOf(row.library, settledInFile(s.origin), s.name) !== 'yes') return undefined; }
+  if (nameIn(a)) { if (!s.recv && s.isOf(row.library, s.settled) !== 'yes') return undefined; }
   else if (!a.call && !(a.obj && a.node.namedChildren.some((c) => c.type === 'spread_element'))) return undefined;
   return keptOptions(exprOf(a.node, scopeAt(a.node)));
 }
@@ -987,6 +994,7 @@ const bare = (s) => !s.args.length && !Object.keys(s.named).length;
 /** The point a row makes of a site — several for an `each` or a `beside` row — or null when the site lacks what the row takes. */
 function pointOf(row, s, path) {
   const t = row.take;
+  if (row.role === 'noted') return { kind: row.kind, role: row.role, parts: [], line: s.line, conf: 'fact', rule: row.rule };
   if (t.each) return eachPoint(row, s, path);
   if (t.endpoint) return endpointPoints(row, s, path);
   if (t.besideOf && s.beside(re(t.besideOf)).some(bare)) return null;
@@ -1033,7 +1041,8 @@ function pointOf(row, s, path) {
     const a = argOf(from, t.key);
     const options = a || !t.options ? undefined : optionsOf(row, s);
     if (!a && options === undefined && !t.optional) return null;
-    parts = a || options === null ? segmentParts(a, row.compare === 'cells') : [];
+    // options that name no key say something else of what is meant, which is not all there is
+    parts = a || options === null || (t.options && options === undefined && s.args.length) ? segmentParts(a, row.compare === 'cells') : [];
     key = a?.node && row.langs.includes('js') ? followed(a, parts) : options ?? null;
     if (key) parts = [];
   } else if (t.key !== undefined) {
@@ -1115,7 +1124,7 @@ export const partsAt = (n, grammar) => partsOf(n, ADAPTERS[FAMILIES[grammar]], n
  */
 export function pointKinds(grammar) {
   const family = FAMILIES[grammar];
-  return family ? [...new Set(planOf(family).rows.map((r) => r.kind))] : [];
+  return family ? [...new Set(planOf(family, rulesFor(BUILT_IN_PACKS)).rows.map((r) => r.kind))] : [];
 }
 
 /** The rules of routes registered on a receiver, which may hold a prefix: `group.MapGet("open", …)`. */
@@ -1135,7 +1144,9 @@ function gatesFor(plan, callees) {
   };
   const dead = plan.fromRows.filter((r) => r.match.from.every(unbound));
   if (!dead.length) return plan.gates;
-  return gatesOf(`${plan.family}\0${dead.map((r) => r.rule).join('\0')}`, plan.rows.filter((r) => !dead.includes(r)));
+  const id = dead.map((r) => r.rule).join('\0');
+  if (!plan.without.has(id)) plan.without.set(id, gatesOf(plan.rows.filter((r) => !dead.includes(r))));
+  return plan.without.get(id);
 }
 
 /**
@@ -1144,11 +1155,11 @@ function gatesFor(plan, callees) {
  */
 function byOrigin(row, s, points) {
   if (!points.length) return points;
-  if (row.rule === CLIENT_CALL) return settledInFile(s.origin)?.builtin ? [] : points;
+  if (row.rule === CLIENT_CALL) return s.settled?.builtin ? [] : points;
   // a property or a variable is taken by its name
   if (!row.library || s.site !== 'call') return points;
-  const got = settledInFile(s.origin);
-  const says = got === undefined ? 'elsewhere' : verdictOf(row.library, got, s.name);
+  const got = s.settled;
+  const says = got === undefined ? 'elsewhere' : s.isOf(row.library, got);
   if (says === 'yes') return points;
   // a name only this file has for it says nothing where it stands for something else
   if (says === 'unknown' && s.known && !re(row.match.callee).test(written(s))) return [];
@@ -1158,41 +1169,41 @@ function byOrigin(row, s, points) {
   const origin = { of: says === 'elsewhere' ? s.origin : says === 'no' ? { here: true } : null, call: s.name };
   return points.map((p) => ({ ...p, origin }));
 }
+/** The points of a row whose calls read a state and write it: one for each. */
+const bothEnds = (points) => points.flatMap(({ match, ...p }) => [{ ...p, role: 'read' }, { ...p, role: 'write', ...(match && { match }) }]);
 /** Whether a row is of sending an action, which a function of the repository may do for a store it reaches itself. */
 export const sends = (row) => row.compare === 'action' && row.role === 'write' && !row.library.distinct;
-
-const gates = new Map();
 
 /**
  * Per site kind, a test of the fields a site has before its arguments are read — callee, and for
  * a key its value's type and the object it sits in: the rows of the kind that could take it, in
  * row order. A kind with a row that tests nothing of these has no gate.
- * @param {string} key names the rows, which are kept for it
+ * @param {object[]} rows
  * @returns {Map<string, (s: {name: string, recv: string, type?: string, cls?: string}) => object[]>}
  */
-function gatesOf(key, rows) {
-  if (!gates.has(key)) {
-    const tests = new Map();
-    for (const [site, rs] of Map.groupBy(rows, (r) => r.match.site)) {
-      if (rs.some((r) => !r.match.callee && !r.match.type && !r.match.within)) continue;
-      // one pattern of every callee turns most sites away in a single test
-      const any = rs.every((r) => r.match.callee) && new RegExp(rs.map((r) => `(?:${r.match.callee})`).join('|'));
-      const conds = rs.map((row) => {
-        const m = row.match;
-        return { row, callee: m.callee && re(m.callee), type: m.type && re(m.type), within: m.within && re(m.within) };
-      });
-      // a field the site does not carry yet cannot rule a row out
-      tests.set(site, (s) => {
-        const name = callee(s);
-        if (any && !any.test(name)) return [];
-        return conds.filter((c) => (!c.callee || c.callee.test(name))
-          && (!c.type || !('type' in s) || c.type.test(s.type ?? '')) && (!c.within || !('cls' in s) || c.within.test(s.cls ?? ''))).map((c) => c.row);
-      });
-    }
-    gates.set(key, tests);
+function gatesOf(rows) {
+  const tests = new Map();
+  for (const [site, rs] of Map.groupBy(rows, (r) => r.match.site)) {
+    if (rs.some((r) => !r.match.callee && !r.match.type && !r.match.within)) continue;
+    // one pattern of every callee turns most sites away in a single test
+    const any = rs.every((r) => r.match.callee) && new RegExp(rs.map((r) => `(?:${r.match.callee})`).join('|'));
+    const conds = rs.map((row) => {
+      const m = row.match;
+      return { row, callee: m.callee && re(m.callee), type: m.type && re(m.type), within: m.within && re(m.within) };
+    });
+    // a field the site does not carry yet cannot rule a row out
+    tests.set(site, (s) => {
+      const name = callee(s);
+      if (any && !any.test(name)) return [];
+      return conds.filter((c) => (!c.callee || c.callee.test(name))
+        && (!c.type || !('type' in s) || c.type.test(s.type ?? '')) && (!c.within || !('cls' in s) || c.within.test(s.cls ?? ''))).map((c) => c.row);
+    });
   }
-  return gates.get(key);
+  return tests;
 }
+
+/** Whether two rows are about the same calls. */
+const sameThing = (a, b) => a.library.ways.join() === b.library.ways.join() && a.library.name === b.library.name;
 
 /**
  * Read a file's integration points.
@@ -1203,12 +1214,13 @@ function gatesOf(key, rows) {
  *   holding at least the pointTypes() nodes; walked here when not given
  * @param {{binds: Map<string, string>, renames: Map<string, string>}} [imports] the names a JS file imports, by their modules,
  *   and what those modules call them (syntax.mjs)
+ * @param {import('./pack-rows.mjs').Rules} [rules] of the packs that hold for the file
  * @returns {Array<Omit<import('./link.mjs').Point, 'file'>>}
  */
-export function pointsOf(root, grammar, path, walk, imports) {
+export function pointsOf(root, grammar, path, walk, imports, rules = rulesFor(BUILT_IN_PACKS)) {
   const family = FAMILIES[grammar];
   if (!family) return [];
-  const plan = planOf(family);
+  const plan = planOf(family, rules);
   const { rows } = plan;
   let shared = walk;
   if (!shared) {
@@ -1224,7 +1236,10 @@ export function pointsOf(root, grammar, path, walk, imports) {
   const made = new Map(sites.map((s) => [s, new Map()]));
   const pointsBy = (row, s) => {
     const known = made.get(s);
-    if (!known.has(row)) known.set(row, byOrigin(row, s, [pointOf(row, s, path) ?? []].flat()));
+    if (!known.has(row)) {
+      const points = [pointOf(row, s, path) ?? []].flat();
+      known.set(row, byOrigin(row, s, row.role === 'both' ? bothEnds(points) : points));
+    }
     return known.get(row);
   };
   const first = (s, boundBy, usable) => {
@@ -1241,6 +1256,15 @@ export function pointsOf(root, grammar, path, walk, imports) {
     const got = first(s, boundBy, (row) => !row.library && !row.match.from);
     if (got?.ps[0].id) boundBy.set(got.ps[0].id, got.row.rule);
   }
+  /** The points of a library's row; where another file says what is called, with those of the rows about other things it may turn out to be. */
+  const ofLibrary = (s) => {
+    const got = first(s, boundBy, (row) => row.library);
+    if (!got) return [];
+    const [p, ...more] = got.ps;
+    if (!p.origin?.of || p.origin.of.here) return got.ps;
+    const others = (s.rows ?? rows).filter((row) => row.library && !sameThing(row, got.row) && matches(row, s, boundBy, path)).flatMap((row) => pointsBy(row, s));
+    return [{ ...p, ...(others.length && { origin: { ...p.origin, or: others.map(({ origin, ...q }) => q) } }) }, ...more];
+  };
   // the key of a state may be the URL of a request as well: a site is a point of a library beside the one it is of another row
-  return sites.flatMap((s) => [...first(s, boundBy, (row) => !row.library)?.ps ?? [], ...first(s, boundBy, (row) => row.library)?.ps ?? []]).sort((a, b) => a.line - b.line);
+  return sites.flatMap((s) => [...first(s, boundBy, (row) => !row.library)?.ps ?? [], ...ofLibrary(s)]).sort((a, b) => a.line - b.line);
 }

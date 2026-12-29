@@ -16,6 +16,7 @@ import { DI_KIND } from './link.mjs';
  * @property {string} kind
  * @property {string} key
  * @property {string} conf
+ * @property {string} [by] the pack of this machine that found the link, marked `*`
  */
 
 /** Hops of edges and links skeletonOf follows when none is given. */
@@ -48,7 +49,7 @@ export function skeletonOf(view, from, { groupOf, depth = DEFAULT_SKELETON_DEPTH
     const n = (taken.get(base) ?? 0) + 1;
     taken.set(base, n);
     const name = n === 1 ? base : `${base}_${n}`;
-    const end = { kind: l.kind, key: l.key, conf: l.conf };
+    const end = { kind: l.kind, key: l.key, conf: l.conf, ...(l.by && { by: l.by }) };
     add(l.from, { type: `SEND_${name}`, at: `${l.from}:${l.lines[0]}`, ...end });
     add(l.to, { type: `RECEIVE_${name}`, at: `${l.to}:${l.lines[1]}`, ...end });
   }
@@ -92,7 +93,7 @@ function textOf(regions, { header, missed }) {
   out.push('', 'export default ({ assign }) => ({', '  machine: {', "    type: 'parallel',", '    context: {},', '    states: {');
   for (const r of regions) {
     out.push(`      ${idOf(r.id)}: { // ${r.name}`, "        initial: 'idle',", '        states: { idle: {} },', '        on: {');
-    for (const e of r.events) out.push(`          ${e.type}: {}, // ${e.at} ${e.kind} ${e.key}${e.conf === 'inferred' ? ' (inferred)' : ''}`);
+    for (const e of r.events) out.push(`          ${e.type}: {}, // ${e.at} ${e.kind} ${e.key}${e.by ? ' *' : ''}${e.conf === 'inferred' ? ' (inferred)' : ''}`);
     out.push('        },', '      },');
   }
   out.push(

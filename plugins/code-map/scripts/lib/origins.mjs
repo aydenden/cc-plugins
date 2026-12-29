@@ -4,7 +4,7 @@
  * settle is kept as an expression, and the graph follows it to the declaration (names.mjs).
  */
 
-import { LIBRARY_PACKAGES, VALUE_ROWS } from './library-packs.mjs';
+import { packageOf } from './pack-rows.mjs';
 
 /**
  * @typedef {{imp: string, name: string} | {made: Origin} | {inst: Origin} | {of: Origin, at: string} | {alias: Origin|null}
@@ -273,11 +273,12 @@ const mayTell = (name, n) => { if (/^[A-Z]/.test(name)) return false; const body
 /**
  * What the names a file exports come from, for the files that import them, where they are worth it.
  * @param {import('web-tree-sitter').Node} root
+ * @param {import('./pack-rows.mjs').Rules} rules
  * @returns {Record<string, Origin>}
  */
-export function exportedOrigins(root) {
+export function exportedOrigins(root, rules) {
   const out = [];
-  const keep = (name, o) => { const kept = worth(o); if (kept) out.push([name, kept]); };
+  const keep = (name, o) => { const kept = worth(o, rules); if (kept) out.push([name, kept]); };
   for (const s of root.namedChildren) {
     if (s.type !== 'export_statement') continue;
     const d = s.childForFieldName('declaration');
@@ -309,30 +310,32 @@ export function exportedOrigins(root) {
 
 /** A module that is a file of the repository by the way it is written; one by a bare name is mostly a package. */
 export const OWN_MODULE = /^([.~#]|@\/)/;
-const MAKES_KEYS = new Set(VALUE_ROWS.map((r) => r.call));
 
 /**
  * What is worth keeping of the origin of an exported name: what may lead to a known library, or is a class of the
  * language. What a function of a library makes that is a key, or a method of the repository gives, is called for nothing.
  * @param {Origin} o
+ * @param {import('./pack-rows.mjs').Rules} rules
  * @returns {Origin}
  */
-function worth(o) {
+function worth(o, rules) {
+  const { isLibrary, makes } = rules;
+  const go = (x) => worth(x, rules);
   if (!o) return null;
   if (o.builtin) return o;
   if (o.imp) return isLibrary(o.imp) || OWN_MODULE.test(o.imp) ? o : null;
-  if (o.any) return anyOf(o.any.map(worth));
-  if (o.of) return memberOf(worth(o.of), o.at);
-  if ('alias' in o) { const alias = worth(o.alias); return alias && { alias }; }
-  if (o.inst) { const inst = worth(o.inst); return inst && { inst }; }
+  if (o.any) return anyOf(o.any.map(go));
+  if (o.of) return memberOf(go(o.of), o.at);
+  if ('alias' in o) { const alias = go(o.alias); return alias && { alias }; }
+  if (o.inst) { const inst = go(o.inst); return inst && { inst }; }
   if (o.made) {
-    if (o.made.here) return worth(o.made.gives);
-    const made = worth(o.made);
+    if (o.made.here) return go(o.made.gives);
+    const made = go(o.made);
     let root = made;
     while (root?.of) root = root.of;
-    return !made || (root.imp && (isLibrary(root.imp) ? MAKES_KEYS.has(root.name) : made.of)) ? null : { made };
+    return !made || (root.imp && (isLibrary(root.imp) ? makes.has(root.name) : made.of)) ? null : { made };
   }
-  const parts = ['gives', 'passes', 'base'].map((k) => [k, worth(o[k])]).filter(([, v]) => v);
+  const parts = ['gives', 'passes', 'base'].map((k) => [k, go(o[k])]).filter(([, v]) => v);
   return parts.length ? { here: true, ...Object.fromEntries(parts) } : null;
 }
 
@@ -396,22 +399,48 @@ function settler(imported) {
   };
 }
 
-/** What an origin comes to by the file alone; undefined where other files may tell. */
-const inFile = settler((_, { imp, name }, ats) => (isLibrary(imp) ? { spec: imp, path: [...(name === '*' ? [] : [name]), ...ats].join('.') } : PENDING));
+/** What a name of a library's module is. */
+const exported = ({ imp, name }, ats) => ({ spec: imp, path: [...(name === '*' ? [] : [name]), ...ats].join('.') });
+
+const inFile = new WeakMap();
 /**
+ * What an origin comes to by the file alone; undefined where other files may tell.
  * @param {Origin} o
+ * @param {import('./pack-rows.mjs').Rules} rules
  * @returns {Found|undefined}
  */
-export function settledInFile(o) { const got = inFile('', o); return got === PENDING ? undefined : got; }
+export function settledInFile(o, rules) {
+  if (!inFile.has(rules)) inFile.set(rules, settler((_, imp, ats) => (rules.isLibrary(imp.imp) ? exported(imp, ats) : PENDING)));
+  const got = inFile.get(rules)('', o);
+  return got === PENDING ? undefined : got;
+}
+
+/**
+ * The calls of a file that are of a library, or may be by what other files say.
+ * @param {{nodes: import('web-tree-sitter').Node[], types: string[]}} walk
+ * @param {import('./pack-rows.mjs').Rules} rules
+ * @returns {Array<{of: Origin, as?: string, line: number}>} as: the name the file gives the default export it is of
+ */
+export function libraryCalls({ nodes, types }, rules) {
+  return nodes.filter((_, i) => types[i] === 'call_expression').flatMap((c) => {
+    const of = originOf(c.childForFieldName('function'));
+    const got = settledInFile(of, rules);
+    if (got !== undefined && !got?.spec) return [];
+    const imports = got?.path.startsWith('default') ? fileOf(c.tree).imports : null;
+    const as = imports && [...imports].find(([, o]) => o.imp === got.spec && o.name === 'default')?.[0];
+    return [{ of, ...(as && { as }), line: c.startPosition.row + 1 }];
+  });
+}
 
 /**
  * What origins come to across the files.
  * @param {import('./facts.mjs').Fact[]} facts
  * @param {ReturnType<typeof import('./names.mjs').declarationFinder>} declared one that takes the packages of known libraries for outside
  * @param {(file: string) => string|null} libraryOf the known library whose own source a file is
+ * @param {import('./pack-rows.mjs').Rules} rules
  * @returns {{of: (file: string, o: Origin) => Found, named: (file: string, ref: string) => Found}} named: of a name as a file writes it
  */
-export function originFinder(facts, declared, libraryOf) {
+export function originFinder(facts, declared, libraryOf, { isLibrary }) {
   const byPath = new Map(facts.map((f) => [f.path, f]));
   const at = (to) => {
     if (!to) return null;
@@ -423,7 +452,7 @@ export function originFinder(facts, declared, libraryOf) {
     if (f.origins && Object.hasOwn(f.origins, head)) return { file: to.file, o: f.origins[head], ats };
     return !ats.length && f.defs.some((d) => d.name === head && d.kind === 'function') ? { here: true } : null;
   };
-  const settle = settler((file, { imp, name }, ats) => (isLibrary(imp) ? { spec: imp, path: [...(name === '*' ? [] : [name]), ...ats].join('.') } : at(declared.from(file, imp, [name, ...ats]))));
+  const settle = settler((file, { imp, name }, ats) => (isLibrary(imp) ? exported({ imp, name }, ats) : at(declared.from(file, imp, [name, ...ats]))));
   const known = new Map();
   const of = (file, o) => {
     if (!o) return null;
@@ -442,10 +471,6 @@ export function originFinder(facts, declared, libraryOf) {
 
 // --- Libraries ---
 
-/** The package of a specifier: `@a/b/c` → `@a/b`. */
-const packageOf = (spec) => spec.split('/').slice(0, spec.startsWith('@') ? 2 : 1).join('/');
-/** Whether a specifier is of a library the rows know, whose own source in a repository is no code of the repository's. */
-export const isLibrary = (spec) => LIBRARY_PACKAGES.has(packageOf(spec));
 /** Whether any of these specifiers is of a library. */
 export const usesLibrary = (library, specs) => specs.some((spec) => library.packages.includes(packageOf(spec)));
 
@@ -456,10 +481,11 @@ const OWN_STATE = /^(default\.)?use(Reducer|State|ActionState|Optimistic)\(\)/;
  * Whether what a row of a library names is what a call is of.
  * @param {{packages: string[], ways: string[], defaults: string[]}} library of a row (pack-rows.mjs)
  * @param {Found} got
- * @param {string} [called] the name it is called by, which is all a default export has
+ * @param {string|undefined} called the name it is called by, which is all a default export has
+ * @param {import('./pack-rows.mjs').Rules} rules
  * @returns {'yes'|'no'|'unknown'}
  */
-export function verdictOf(library, got, called) {
+export function verdictOf(library, got, called, { isLibrary }) {
   if (!got) return 'unknown';
   if (got.here) return 'no';
   const { spec, path } = got;

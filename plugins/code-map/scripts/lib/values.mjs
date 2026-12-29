@@ -6,7 +6,8 @@
  */
 
 import { NAMES_ID } from './exprs.mjs';
-import { VALUE_ROWS } from './library-packs.mjs';
+import { BUILT_IN_PACKS } from './library-packs.mjs';
+import { rulesFor } from './pack-rows.mjs';
 
 /**
  * @typedef {import('./exprs.mjs').Expr} Expr
@@ -17,8 +18,6 @@ export const DEPTH = 24; // a chain of names and calls longer than this is a cir
 const STEPS = 500; // for one key: functions calling each other may branch without end
 const MOST_KEYS = 4; // more than this say nothing about which one is meant
 const MOST_ELEMENTS = 16; // of the arrays a key is made for each element of; a longer one is data
-
-const ROW_OF = new Map(VALUE_ROWS.map((r) => [r.call, r]));
 
 const UNKNOWN = { why: 'dynamic-key' };
 class TooFar extends Error {}
@@ -101,6 +100,7 @@ function combined(lists) {
 /**
  * @param {Map<string, Record<string, Expr>>} valuesOf file → what its names stand for
  * @param {(file: string, ref: string) => {file: string, name: string}|{outside: true, name: string, from: string}|null} declared
+ * @param {import('./pack-rows.mjs').Rules} [rules]
  * @returns {{wordOf: Reader, keyOf: (file: string, expr: Expr|null, optionsKey?: string) => ReturnType<Reader>, actionOf: Reader, urlOf: Reader, methodOf: (file: string, expr: Expr|'given', call: Call) => string|undefined, methodsOf: (file: string, expr: Expr) => string[]}} wordOf: the texts a name may be; keyOf: every key an expression of a file may be, cell by
  *   cell, `optionsKey` the option an object holds it in; actionOf: the same for the type of an action, `none` where a function stands in its place — a thunk, which a
  *   store runs; urlOf: the same for a URL, one cell up to its query string that may start at a base of the environment; methodOf: the first text a method may be, `given` for that among the options of a call,
@@ -110,7 +110,7 @@ function combined(lists) {
  *   with, and where; within: what the function around that call was called with itself
  * @typedef {(file: string, expr: Expr|null, call?: Call) => {keys: Array<Array<Piece|Piece[]>>, several?: true, wrapped?: true, made?: true}|{why: string, none?: true}} Reader
  */
-export function keyReader(valuesOf, declared) {
+export function keyReader(valuesOf, declared, rules = rulesFor(BUILT_IN_PACKS)) {
   let steps = 0;
   let elements = new Map(); // of the arrays a key is made for each element of, the one being read
   const valueOf = valueFinder(valuesOf);
@@ -156,11 +156,11 @@ export function keyReader(valuesOf, declared) {
       if (v?.fn) return v.fn.fn.flatMap((x) => read(v.file, x, given, depth + 1));
       if (v?.action) return [args ? { ...v, wrapped: true } : v];
       if (v?.entry?.fn) return v.entry.fn.fn.flatMap((x) => read(v.entry.file, x, given, depth + 1)).map((entry) => ({ ...v, entry: entry ?? { cells: [null] } }));
-      return v?.row?.gives ? made(ROW_OF.get(v.row.gives), given, depth) : [null];
+      return v?.row?.gives ? made(v.row.gives, given, depth) : [null];
     });
     if (own.some(Boolean)) return own;
     const at = declared(file, e.call);
-    const row = ROW_OF.get(at?.name ?? e.call) ?? (at?.outside && ROW_OF.get(`${at.from}#${at.name}`));
+    const row = rules.valueOf(at?.name ?? e.call, at?.outside ? at.from : undefined);
     return row ? made(row, given, depth) : own;
   }
 

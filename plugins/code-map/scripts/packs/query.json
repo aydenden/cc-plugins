@@ -35,5 +35,20 @@
     { "call": "infiniteQueryOptions", "is": "argument" },
     { "call": "createQueryKeys", "is": "queryKeys" }
   ],
+  "ignores": {
+    "useQueryClient": "gives the client, reads nothing",
+    "injectQueryClient": "gives the client, reads nothing",
+    "useMutation": "sends a request; what it changes is in its callbacks, which are read",
+    "useMutation().*": "sends the request, or says how it went",
+    "useQuery().*": "reads its own query again",
+    "useSuspenseQuery().*": "reads its own query again",
+    "useInfiniteQuery().*": "reads its own query again",
+    "useQueryClient().cancelQueries": "stops requests, changes no data",
+    "QueryClient#.cancelQueries": "stops requests, changes no data",
+    "useIsMutating": "counts requests",
+    "dehydrate": "copies the whole cache to send it to the browser",
+    "hashKey": "spells a key",
+    "replaceEqualDeep": "compares two values"
+  },
   "gaps": ["the keys in the array useQueries is given", "clear() of the client, which empties all of it"]
 }
