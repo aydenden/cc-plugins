@@ -308,7 +308,7 @@ export function exportedOrigins(root) {
 }
 
 /** A module that is a file of the repository by the way it is written; one by a bare name is mostly a package. */
-const OWN_MODULE = /^([.~#]|@\/)/;
+export const OWN_MODULE = /^([.~#]|@\/)/;
 const MAKES_KEYS = new Set(VALUE_ROWS.map((r) => r.call));
 
 /**

@@ -1027,7 +1027,7 @@ async function cmdSkeleton(args) {
   });
   if (typeof args.out === 'string') writeAtomic(path.resolve(args.out), `${text}\n`);
   const events = regions.reduce((n, r) => n + r.events.length, 0);
-  return { text, notes: [events ? `${regions.length} region(s), ${events} event(s)` : `no integration link within ${depth} hop(s) of ${args.from} — try a larger --depth`] };
+  return { text, notes: [events ? `${regions.length} region(s), ${events} event(s)` : `no integration link within ${depth} hop(s) of ${args.from} — try a larger --depth${Object.keys(graph.barrels ?? {}).length && !args['fold-barrels'] ? ', or --fold-barrels to look past files that only re-export' : ''}`] };
 }
 
 async function cmdHubs(args) {

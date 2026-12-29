@@ -816,6 +816,10 @@ test('a re-export-only file is a barrel; --fold-barrels sends each importer to t
   assert.deepEqual(from(side, 'src/app/side.ts'), ['src/ui/button.ts', 'src/ui/card.ts', 'src/ui/icons.ts', 'src/ui/tab.ts']);
   assert.equal(json(['path', '--from', 'src/app/page.ts', '--to', 'src/ui/button.ts', '--fold-barrels']).out.edges.length, 1);
   assert.equal(json(['path', '--from', 'src/app/page.ts', '--to', 'src/ui/button.ts']).out.edges.length, 2);
+  // a flow may end at a barrel only for want of folding it
+  const skeleton = (...more) => cm(['skeleton', '--from', 'src/app/page.ts', '--repo', repo, ...more], cache).stderr;
+  assert.match(skeleton(), /no integration link.*--fold-barrels/);
+  assert.doesNotMatch(skeleton('--fold-barrels'), /or --fold-barrels/);
 });
 
 test('a graph extracted by another build of code-map is extracted again even at the same commit', (t) => {

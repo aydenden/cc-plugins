@@ -75,6 +75,7 @@ function injectionMatches(query, root) {
  * @property {Record<string, string>} binds local name → the import specifier that brings it in
  * @property {Record<string, string>} [renames] of the names in `binds`, those a JS module calls otherwise:
  *   `default`, or `*` for the whole module
+ * @property {string[]} [typeImports] of `imports`, those a JS module names nothing but types from, however often it imports them
  * @property {Array<{name: string, from?: string, orig?: string}>} exports names the file makes public;
  *   a re-export carries the specifier it passes on (syntax.mjs SyntaxFacts). Empty when regex read it
  * @property {Array<Omit<import('./link.mjs').Point, 'file'>>} [points] integration points (points.mjs);
@@ -169,6 +170,8 @@ export async function extractFacts(sources, { grammars = null, forGraph = false 
       : { imports: regexSpecs(lang, text), modules: [], uses: [], tags: [], defs: [], refs: [], binds: [], exports: [] };
     const extractor = viaTree ? 'tree-sitter' : 'regex';
     const unique = (xs) => [...new Set(xs.filter(Boolean))];
+    const times = (xs, x) => xs.filter((y) => y === x).length;
+    const typeImports = unique(read.typeImports ?? []).filter((s) => times(read.imports, s) === times(read.typeImports, s));
     const fileTag = fileTagOf(path);
     const defs = [...new Map(read.defs.map((d) => [`${d.kind}:${d.name}`, d])).values()];
     facts.push({
@@ -183,6 +186,7 @@ export async function extractFacts(sources, { grammars = null, forGraph = false 
       ...(read.attributes?.length && { attributes: unique(read.attributes) }),
       binds: Object.fromEntries(read.binds),
       ...(read.renames?.length && { renames: Object.fromEntries(read.renames) }),
+      ...(typeImports.length && { typeImports }),
       exports: read.exports,
       ...(read.points?.length && { points: read.points }),
       ...(read.handed?.length && { handed: read.handed }),

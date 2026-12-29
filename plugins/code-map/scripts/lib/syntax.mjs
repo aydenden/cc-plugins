@@ -230,6 +230,9 @@ function callee(n) {
   return f ? f.text : '';
 }
 
+// `type T` in a list of JS names: gone when the program runs, and no name of the module then
+const isTypeName = (n) => n.type === 'import_specifier' && n.childCount > 1 && n.children[0].type === 'type';
+
 // local names an import brings in: every identifier inside it but the original name of an aliased one
 function boundNames(n) {
   const out = [];
@@ -240,7 +243,7 @@ function boundNames(n) {
       const alias = c.parent?.childForFieldName('alias');
       if (!alias || alias.id === c.id) out.push(c.text);
     }
-    if (!(kindOf(c.type) & K.STRING)) for (const k of c.namedChildren) stack.push(k);
+    if (!(kindOf(c.type) & K.STRING) && !isTypeName(c)) for (const k of c.namedChildren) stack.push(k);
   }
   return out;
 }
@@ -252,7 +255,7 @@ function renamed(n) {
     if (c.type === 'identifier') out.push([c.text, 'default']);
     else if (c.type === 'namespace_import') out.push([c.namedChildren[0].text, '*']);
     else for (const s of c.namedChildren) {
-      const alias = s.type === 'import_specifier' && s.childForFieldName('alias');
+      const alias = s.type === 'import_specifier' && !isTypeName(s) && s.childForFieldName('alias');
       if (alias) out.push([alias.text, unquote(s.childForFieldName('name').text)]);
     }
   }
@@ -260,7 +263,7 @@ function renamed(n) {
 }
 
 const JS_IMPORT = /^import\s+(?:([\w$]+)\s*(?:,\s*(?=[*{])|(?=\s)))?(?:\*\s*as\s+([\w$]+)\s+|\{([^{}]*)\}\s*)?from\s*(["'])([^"'\\\n]*)\4\s*;?$/;
-const JS_IMPORTED = /^(?:type\s+)?([\w$]+)(?:\s+as\s+([\w$]+))?$/;
+const JS_IMPORTED = /^(type\s+)?([\w$]+)(?:\s+as\s+([\w$]+))?$/;
 /** Words that say something else in an import than a name does. */
 const NO_NAME = new Set(['type', 'typeof', 'default']);
 
@@ -268,8 +271,8 @@ const NO_NAME = new Set(['type', 'typeof', 'default']);
  * A JS import of the common forms, read from its text: a tree gives its names one crossing into the parser
  * at a time, and a file has many.
  * @param {string} text the statement
- * @returns {{spec: string, binds: string[], renames: Array<[string, string]>, refs: string[]}|null} what boundNames(),
- *   renamed() and leaves() read of it, in their order; null for any other form
+ * @returns {{spec: string, binds: string[], renames: Array<[string, string]>, refs: string[], types: boolean}|null} what boundNames(),
+ *   renamed() and leaves() read of it, in their order, and whether it names any type; null for any other form
  */
 function plainImport(text) {
   const [, whole, space, list, , spec] = JS_IMPORT.exec(text) ?? [];
@@ -277,17 +280,18 @@ function plainImport(text) {
   const binds = [];
   const renames = [];
   const refs = [];
+  let types = false;
   const add = (name, orig) => { binds.push(name); if (orig) renames.push([name, orig]); };
   if (whole) { add(whole, 'default'); refs.push(whole); }
   if (space) { add(space, '*'); refs.push(space); }
   for (const item of list?.split(',') ?? []) {
     if (!item.trim()) continue;
-    const [, name, alias] = JS_IMPORTED.exec(item.trim()) ?? [];
+    const [, type, name, alias] = JS_IMPORTED.exec(item.trim()) ?? [];
     if (!name || NO_NAME.has(name) || NO_NAME.has(alias)) return null;
-    add(alias ?? name, alias && name);
+    if (type) types = true; else add(alias ?? name, alias && name);
     refs.push(name, ...(alias ? [alias] : []));
   }
-  return { spec, binds: binds.reverse(), renames, refs: refs.reverse() };
+  return { spec, binds: binds.reverse(), renames, refs: refs.reverse(), types };
 }
 
 function scriptLang(script) {
@@ -378,6 +382,7 @@ function defName(n) {
  * @property {Array<[string, string]>} renames local name → the name in the JS module it is imported from
  * @property {Array<[string, string]>} binds
  * @property {Array<{grammar: string, text: string, at: number}>} embeds code of another language the tree carries
+ * @property {string[]} typeImports of `imports`, those of a JS statement that names types alone
  * @property {Array<{name: string, from?: string, orig?: string}>} exports names the file makes public,
  *   in source order; `from` is the specifier of a re-export, `orig` its name there when renamed
  *   (`*` for a whole module); name `*` passes on everything a module exports
@@ -392,7 +397,7 @@ function defName(n) {
  * @returns {SyntaxFacts}
  */
 export function readSyntax(root, pack = {}, walk = walkTree(root, pack)) {
-  const out = { imports: [], modules: [], uses: [], tags: [], defs: [], refs: [], globals: [], attributes: [], binds: [], renames: [], embeds: [], exports: [] };
+  const out = { imports: [], modules: [], uses: [], tags: [], defs: [], refs: [], globals: [], attributes: [], binds: [], renames: [], embeds: [], exports: [], typeImports: [] };
   // The C side finds the nodes of the types any rule reads, in document order (parents before
   // their children); visiting only those, rather than every node from JS, is most of the speed.
   // What a walk from the root would skip — the inside of an import — is skipped by its span, and a
@@ -612,6 +617,7 @@ function visit(n, t, k, top, out, { pack, raw, sep, asPath, heads, mayBe }) {
     for (const name of plain.binds) out.binds.push([name, plain.spec]);
     out.renames.push(...plain.renames);
     out.refs.push(...plain.refs);
+    if (plain.types && !plain.binds.length) out.typeImports.push(asPath(plain.spec));
     return true;
   }
   const source = k & K.EXPORT ? n.childForFieldName('source') : null;
@@ -624,7 +630,9 @@ function visit(n, t, k, top, out, { pack, raw, sep, asPath, heads, mayBe }) {
     const strings = stringsIn(named ?? n, raw);
     if (strings.length) {
       out.imports.push(...strings.map(asPath));
-      if (strings.length === 1) for (const name of boundNames(n)) out.binds.push([name, strings[0]]);
+      const bound = strings.length === 1 ? boundNames(n) : [];
+      for (const name of bound) out.binds.push([name, strings[0]]);
+      if (named && !source && !bound.length && n.descendantsOfType('import_specifier').some(isTypeName)) out.typeImports.push(asPath(strings[0]));
       if (named && !source) out.renames.push(...renamed(n));
       if (source) out.exports.push(...reexported(n, asPath(strings[0])));
     } else {

@@ -16,7 +16,7 @@ import { grammarOf, narrowed, narrowOf, packOf } from './packs.mjs';
 import { declarationFinder } from './names.mjs';
 import { withConstants } from './constants-csharp.mjs';
 import { keyReader } from './values.mjs';
-import { isLibrary, originFinder, usesLibrary, verdictOf } from './origins.mjs';
+import { isLibrary, originFinder, OWN_MODULE, usesLibrary, verdictOf } from './origins.mjs';
 import { CLIENT_CALL, HTTP_CLIENTS, INNER, ON_BUILDER } from './point-packs.mjs';
 import { pointKinds, RECEIVER_ROUTES, sends } from './points.mjs';
 import { controllerRoutes, endpointRoutes, extensionFinder } from './routes.mjs';
@@ -1411,6 +1411,8 @@ function knownKeys(points) {
 
 // eslint-plugin-barrel-files' rule: more exports than declarations, and more than this many exports
 const BARREL_MIN_EXPORTS = 3;
+/** Where a name of a package comes from: no file. */
+const OUTSIDE = null;
 
 /**
  * Barrel files — re-export hubs — and, for an import of one, the files the imported names come
@@ -1439,7 +1441,9 @@ function barrelsOf(facts, filesOf) {
   const resolved = (path, spec) => filesOf(byPath.get(path), spec);
   const namesOf = memo((path) => {
     const f = byPath.get(path);
-    return new Set([...f.defs.map((d) => d.name), ...f.exports.map((e) => e.name)]);
+    // a JS module gives what it exports and keeps the rest to itself; one that exports nothing so may do it another way
+    const own = f.lang === 'js' && f.exports.length ? [] : f.defs;
+    return new Set([...own, ...f.exports].map((d) => d.name));
   });
 
   // everything a barrel passes on, through nested barrels; a cycle contributes nothing more
@@ -1470,7 +1474,14 @@ function barrelsOf(facts, filesOf) {
     const stars = (byName.get('*') ?? []).filter((e) => e.from).flatMap((e) => resolved(file, e.from));
     return { byName, stars };
   });
-  // the files defining `name` as `file` exports it; [] when the facts cannot tell
+  /** Whether a file has a name to give: its own, or one of a file it passes everything of on, however small it is. */
+  const gives = memo((file, name) => givesFrom(file, name, new Set()));
+  const givesFrom = (file, name, seen) => {
+    if (seen.has(file) || !byPath.has(file)) return false;
+    seen.add(file);
+    return namesOf(file).has(name) || shapeOf(file).stars.some((t) => givesFrom(t, name, seen));
+  };
+  // the files defining `name` as `file` exports it, OUTSIDE for a package; [] when the facts cannot tell
   const origin = memo((file, name) => originFrom(file, name, new Set()));
   const originFrom = (file, name, seen) => {
     const key = `${file}\0${name}`;
@@ -1481,9 +1492,13 @@ function barrelsOf(facts, filesOf) {
     const named = byName.get(name) ?? [];
     if (named.some((e) => !e.from)) return [file];
     if (named.length) {
-      return named.flatMap((e) => resolved(file, e.from).flatMap((t) => (e.orig === '*' ? [t] : originFrom(t, e.orig ?? name, seen))));
+      return named.flatMap((e) => {
+        const files = resolved(file, e.from);
+        if (!files.length) return OWN_MODULE.test(e.from) ? [] : [OUTSIDE];
+        return files.flatMap((t) => (e.orig === '*' ? [t] : originFrom(t, e.orig ?? name, seen)));
+      });
     }
-    return stars.filter((t) => byPath.has(t) && (files.has(t) || namesOf(t).has(name))).flatMap((t) => originFrom(t, name, seen));
+    return stars.filter((t) => byPath.has(t) && (files.has(t) || gives(t, name))).flatMap((t) => originFrom(t, name, seen));
   };
 
   // per importing file, the names it binds by each file their specifier reaches: asked once per edge
@@ -1495,6 +1510,12 @@ function barrelsOf(facts, filesOf) {
     return out;
   });
 
+  /** Whether every import of a barrel a file has names types alone, which are gone when the program runs. */
+  const onlyTypes = (from, barrel) => {
+    const { imports, typeImports } = byPath.get(from);
+    return Boolean(typeImports) && imports.every((s) => typeImports.includes(s) || !resolved(from, s).includes(barrel));
+  };
+
   return {
     files,
     everything,
@@ -1502,10 +1523,11 @@ function barrelsOf(facts, filesOf) {
     via(from, barrel) {
       if (!files.has(barrel)) return null;
       const names = boundTo(from).get(barrel) ?? [];
+      if (!names.length && onlyTypes(from, barrel)) return [];
       // an import that binds no name — a side effect, or a name the facts cannot follow — may use anything
       const found = names.map((n) => origin(barrel, n));
       if (!names.length || found.some((r) => !r.length)) return null;
-      return [...new Set(found.flat())].filter((t) => t !== from);
+      return [...new Set(found.flat())].filter((t) => t !== OUTSIDE && t !== from);
     },
   };
 }
