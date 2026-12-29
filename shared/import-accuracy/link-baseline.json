@@ -254,14 +254,14 @@
     "links": {
       "event fact": 1,
       "http inferred": 5,
-      "state fact": 63,
-      "state inferred": 153
+      "state fact": 193,
+      "state inferred": 393
     },
     "unresolved": {
       "http base-unknown": 3,
       "http dynamic-key": 4,
       "http env-missing": 2,
-      "state dynamic-key": 54
+      "state dynamic-key": 59
     },
     "unsure": {
       "http rest.delete": 47,

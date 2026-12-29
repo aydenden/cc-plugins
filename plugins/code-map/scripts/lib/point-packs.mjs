@@ -263,10 +263,10 @@ export const ROWS = [
 
   // --- FE state: TanStack Query keys, read by hooks and filled or invalidated through the client ---
   { rule: 'tanstack-read', ...QUERY, role: 'read', match: { site: 'call', callee: '^(useQuery|useSuspenseQuery|useInfiniteQuery|useSuspenseInfiniteQuery|queryOptions|infiniteQueryOptions)$' }, take: OPTIONS },
-  { rule: 'tanstack-get', ...QUERY, role: 'read', match: { site: 'call', callee: '\\.(getQueryData|getQueryState)$' }, take: { key: 0, segments: true } },
-  { rule: 'tanstack-set', ...QUERY, role: 'write', match: { site: 'call', callee: '\\.setQueryData$' }, take: { key: 0, segments: true } },
-  { rule: 'tanstack-fetch', ...QUERY, role: 'write', match: { site: 'call', callee: '\\.(fetchQuery|prefetchQuery|ensureQueryData|fetchInfiniteQuery|prefetchInfiniteQuery)$' }, take: { ...OPTIONS, options: '' } },
-  { rule: 'tanstack-filter', ...QUERY, role: 'write', match: { site: 'call', callee: '\\.(invalidateQueries|refetchQueries|resetQueries|removeQueries|setQueriesData)$' }, take: { key: ['queryKey', 0], segments: true, optional: true, prefix: 'exact' } },
+  { rule: 'tanstack-get', ...QUERY, role: 'read', match: { site: 'call', callee: '(^|\\.)(getQueryData|getQueryState)$' }, take: { key: 0, segments: true } },
+  { rule: 'tanstack-set', ...QUERY, role: 'write', match: { site: 'call', callee: '(^|\\.)setQueryData$' }, take: { key: 0, segments: true } },
+  { rule: 'tanstack-fetch', ...QUERY, role: 'write', match: { site: 'call', callee: '(^|\\.)(fetchQuery|prefetchQuery|ensureQueryData|fetchInfiniteQuery|prefetchInfiniteQuery)$' }, take: { ...OPTIONS, options: '' } },
+  { rule: 'tanstack-filter', ...QUERY, role: 'write', match: { site: 'call', callee: '(^|\\.)(invalidateQueries|refetchQueries|resetQueries|removeQueries|setQueriesData)$' }, take: { key: ['queryKey', 0], segments: true, optional: true, prefix: 'exact' } },
 
   // --- FE state: SWR keys, which are the URL asked for; the `mutate` a hook gives takes data and no key ---
   { rule: 'swr-read', ...SWR, role: 'read', also: true, ...distinct(LIBRARIES.swr), match: { site: 'call', callee: '^(useSWR|useSWRImmutable)$' }, take: { key: 0, segments: true } },
@@ -278,8 +278,8 @@ export const ROWS = [
 
   // --- FE state: Redux and NgRx action types, handled and sent by the creator, whose type value-packs.mjs tells ---
   { rule: 'redux-thunk', ...ACTION, role: 'write', match: { site: 'call', callee: '^createAsyncThunk$' }, take: { key: 0, literal: true, follow: true, prefix: true } },
-  { rule: 'action-case-type', ...ACTION, role: 'read', apart: 'front', match: { site: 'call', callee: '\\.addCase$' }, take: { key: 0, literal: true } },
-  { rule: 'action-case', ...ACTION, role: 'read', apart: 'front', match: { site: 'call', callee: '\\.addCase$' }, take: { key: 0, named: true } },
+  { rule: 'action-case-type', ...ACTION, role: 'read', apart: 'front', match: { site: 'call', callee: '(^|\\.)addCase$' }, take: { key: 0, literal: true } },
+  { rule: 'action-case', ...ACTION, role: 'read', apart: 'front', match: { site: 'call', callee: '(^|\\.)addCase$' }, take: { key: 0, named: true } },
   { rule: 'action-on-type', ...ACTION, ...SHARED, role: 'read', apart: 'front', match: { site: 'call', callee: '^on$' }, take: { key: 0, literal: true } },
   { rule: 'action-on', ...ACTION, ...SHARED, role: 'read', apart: 'front', match: { site: 'call', callee: '^on$' }, take: { key: 0, named: true } },
   { rule: 'action-filter-type', ...ACTION, role: 'read', apart: 'all', match: { site: 'call', callee: '^ofType$' }, take: { key: 0, literal: true } },
@@ -297,8 +297,8 @@ export const ROWS = [
   { rule: 'store-selector-var', ...STORE, role: 'read', conf: 'inferred', match: { site: 'var', callee: '^select[A-Z]' }, take: { key: 0, selector: true } },
 
   // --- FE state: GraphQL client caches, keyed by the name of the document a query reads ---
-  { rule: 'gql-cache-read', ...DOCUMENT, role: 'read', match: { site: 'call', callee: '^(useQuery|useLazyQuery|useSuspenseQuery|useBackgroundQuery|useSubscription)$|\\.(readQuery|watchQuery)$' }, take: { key: [0, 'query'], ref: true } },
-  { rule: 'gql-cache-write', ...DOCUMENT, role: 'write', match: { site: 'call', callee: '\\.(writeQuery|updateQuery)$' }, take: { key: [0, 'query'], ref: true } },
+  { rule: 'gql-cache-read', ...DOCUMENT, role: 'read', match: { site: 'call', callee: '^(useQuery|useLazyQuery|useSuspenseQuery|useBackgroundQuery|useSubscription)$|(^|\\.)(readQuery|watchQuery)$' }, take: { key: [0, 'query'], ref: true } },
+  { rule: 'gql-cache-write', ...DOCUMENT, role: 'write', match: { site: 'call', callee: '(^|\\.)(writeQuery|updateQuery)$' }, take: { key: [0, 'query'], ref: true } },
 
   // --- FE HTTP clients ---
   { rule: 'fetch', langs: JS, kind: 'http', role: 'call', match: { site: 'call', callee: '^(fetch|\\$fetch|ofetch|useFetch|useLazyFetch)$' }, take: { key: 0, method: 'opt:method|GET', over: BASES } },

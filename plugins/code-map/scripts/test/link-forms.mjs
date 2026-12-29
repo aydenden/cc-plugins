@@ -776,6 +776,16 @@ export const FORMS = {
       ...[1, 2, 3, 4, 5, 6, 7].map((n) => `write.ts:${n} -> team.ts:1 state query/todos/list/:param/:param fact`), ...[3, 4, 5, 6, 7].map((n) => `write.ts:${n} -> page.ts:1 state query/todos/list/:param fact`),
     ],
   },
+  'tanstack-destructured': {
+    lib: 'TanStack Query', form: 'methods taken out of the client, and functions of the repository with their names',
+    files: {
+      'read.ts': ["import { useQuery } from '@tanstack/react-query';", "export const useTodos = () => useQuery({ queryKey: ['todos'], queryFn }); // @state"],
+      'write.ts': ["import { useQueryClient } from '@tanstack/react-query';", 'export function useSave() {', '  const { invalidateQueries } = useQueryClient();', "  return () => invalidateQueries({ queryKey: ['todos'] }); // @state", '}'],
+      'own.ts': ['function invalidateQueries(options) { log(options); }', "export const save = () => invalidateQueries({ queryKey: ['todos'] }); // @state"],
+    },
+    links: ['write.ts:4 -> read.ts:2 state query/todos fact'],
+    excluded: { 'own.ts:2 state': 'a function of the file itself' },
+  },
   'state-in-tests': {
     lib: 'TanStack Query', form: 'a write without a key, in the app and in a test; a write of a test with a key; and two tests of one key',
     files: {
