@@ -16,7 +16,9 @@
  * A row of `points` is about one of:
  * - `call` a function a package exports, by the way to it: `useQuery`, `StoreModule.forFeature`; `useDispatch()`
  *   what a call of it returns, `Dispatch#` an object of that class or type, `ActionsSubject#.next` a member of one;
- *   `package/sub#name` the one of a subpath. A default export goes by the name it is documented with
+ *   `package/sub#name` the one of a subpath. A default export goes by the name it is documented with. A file may rename it
+ *   in the import or keep what `useDispatch()` returns under any name; an alias of the repository's own in another file is
+ *   not followed
  * - `method` with `on`, a method of what the functions of `on` return, or of an object of those classes or types
  * - `property` a property of an object literal, its value argument 0
  * - `variable` a variable, its value argument 0

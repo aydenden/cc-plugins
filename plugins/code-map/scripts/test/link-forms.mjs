@@ -795,6 +795,19 @@ export const FORMS = {
     links: ['write.ts:4 -> read.ts:2 state query/todos fact'],
     excluded: { 'own.ts:2 state': 'a function of the file itself' },
   },
+  'library-other-name': {
+    lib: 'TanStack Query, Redux', form: 'a function of a library under another name: renamed or of a namespace in the import, or given back by one and kept as something else',
+    files: {
+      'read.ts': ["import { useQuery as ask } from '@tanstack/react-query';", "import * as RQ from '@tanstack/react-query';", "export const useTodos = () => ask({ queryKey: ['todos'], queryFn }); // @state", "export const useTeams = () => RQ.useQuery({ queryKey: ['teams'], queryFn }); // @state", "export const other = (ask) => ask({ queryKey: ['todos'] }); // @state"],
+      'write.ts': ["import { useQueryClient } from '@tanstack/react-query';", "export function useSave() { const client = useQueryClient(); return () => { client.setQueryData(['todos'], []); }; } // @state", "export function useJoin() { const client = useQueryClient(); return () => { client.setQueryData(['teams'], []); }; } // @state"],
+      'send.ts': ["import { useDispatch as useSend } from 'react-redux';", "export function useAdd() { const send = useSend<Send>(); return () => send({ type: 'todos/add' }); } // @state", "export const log = (send) => send({ type: 'todos/add' }); // @state"],
+      'both.ts': ["import { useDispatch } from 'react-redux';", 'export function useAny() { const dispatch = useDispatch(); return dispatch; }', 'export const pass = (dispatch, what) => dispatch(what); // @state'],
+      'cases.ts': ["export const cases = (b) => b.addCase('todos/add', (s) => s); // @state"],
+    },
+    links: ['write.ts:2 -> read.ts:3 state query/todos fact', 'write.ts:3 -> read.ts:4 state query/teams fact', 'send.ts:2 -> cases.ts:1 state action/todos/add fact'],
+    unsure: ['both.ts:3 state redux dispatch x1'],
+    excluded: { 'read.ts:5 state': 'a parameter with the name of the import', 'send.ts:3 state': 'a parameter with the name another function keeps it by' },
+  },
   'state-in-tests': {
     lib: 'TanStack Query', form: 'a write without a key, in the app and in a test; a write of a test with a key; and two tests of one key',
     files: {

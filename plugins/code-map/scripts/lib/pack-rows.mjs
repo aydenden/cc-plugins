@@ -3,7 +3,7 @@
  */
 
 const list = (x) => (x === undefined ? [] : [x].flat());
-const escaped = (text) => text.replace(/[$.]/g, '\\$&');
+const escaped = (text) => text.replace(/[$.()]/g, '\\$&');
 
 /** `package/sub#name` → the subpath and the way from what it exports; a `#` with no name after it is part of the way. */
 function parsed(way) {
@@ -14,10 +14,11 @@ function parsed(way) {
 /** A regex for the callees a list of names may be written as; a `*` is the rest of a name from a capital on. */
 const named = (names) => names.map((n) => escaped(n).replace('*', '[A-Z][\\w$]*')).join('|');
 
-/** How a call of a row may be written: a function by its name, a method on anything or taken out of it. */
+/** How a call of a row may be written: a function by its name, or what one returns (`useDispatch()`, as points.mjs calls a
+ * name that is given it); a method on anything or taken out of it. */
 function calleeOf(row) {
-  // what a function returns, or an object of a type, has whatever name the file gave it
-  const calls = list(row.call).map((c) => parsed(c).path).filter((p) => !/[()#]/.test(p));
+  // an object of a type, or what a member returns, has whatever name the file gave it
+  const calls = list(row.call).map((c) => parsed(c).path).filter((p) => /^[\w$*.]+$|^[\w$]+\(\)$/.test(p));
   const whole = [...calls, ...list(row.property), ...list(row.variable)];
   return [...(whole.length ? [`^(${named(whole)})$`] : []), ...(row.method ? [`(^|\\.)(${named(list(row.method))})$`] : [])];
 }

@@ -10,7 +10,7 @@
 import { IN_BODY, namesId, exprOf, keptAction, keptKey, keptOptions, leads, scopeAt } from './exprs.mjs';
 import { appPrefixOf, endpointGroupOf, endpointOf } from './fast-endpoints.mjs';
 import { LIBRARY_ROWS } from './library-packs.mjs';
-import { originOf, settledInFile, verdictOf } from './origins.mjs';
+import { isLibrary, originOf, settledInFile, verdictOf } from './origins.mjs';
 import { CLIENT_CALL, INNER, ROWS } from './point-packs.mjs';
 import { builderOf, extensionOf, groupOf, mountOf } from './route-groups.mjs';
 import { routeTokens } from './route-tokens.mjs';
@@ -25,6 +25,7 @@ import { mayBeUrl, pathOnly, wrapsOf } from './urls.mjs';
  * @property {Arg[]} args positional arguments
  * @property {Record<string, Arg>} named named arguments
  * @property {number} line
+ * @property {string} [known] a call's: what a library calls the function, where the file has another name for it
  * @property {string} [as] the name the call's result is bound to
  * @property {string} [cls] the enclosing class
  * @property {string} [fn] the enclosing method or function, or the one an annotation is on
@@ -646,20 +647,56 @@ export function pointTypes(grammar) {
   return family ? planOf(family).types : [];
 }
 
+/** The functions of libraries whose rows are about what they return. */
+const RETURNING = new Set(LIBRARY_ROWS.flatMap((r) => r.library.ways).flatMap((w) => /^([\w$]+)\(\)$/.exec(w)?.[1] ?? []));
+
+/**
+ * What libraries call the functions a file has names of its own for: renamed in an import, reached through the whole
+ * module, or returned by one of theirs and kept (`const send = useDispatch()` is `useDispatch()`).
+ * @param {{binds: Map<string, string>, renames: Map<string, string>}} imports
+ * @param {object[]} declarators
+ * @returns {((who: {name: string, recv: string}) => string|undefined)|null} null for a file with no such name
+ */
+function knownNames({ binds, renames }, declarators) {
+  const known = new Map();
+  const whole = new Set();
+  const returning = new Map();
+  for (const [name, spec] of binds) {
+    if (!isLibrary(spec)) continue;
+    const orig = renames.get(name) ?? name;
+    if (orig === '*') whole.add(name);
+    else if (orig !== name && orig !== 'default') known.set(name, orig);
+    if (RETURNING.has(orig)) returning.set(name, orig);
+  }
+  for (const d of returning.size ? declarators : []) {
+    const value = d.childForFieldName('value');
+    const from = value?.type === 'call_expression' && returning.get(value.childForFieldName('function').text);
+    const name = from && d.childForFieldName('name');
+    if (name?.type === 'identifier') known.set(name.text, `${from}()`);
+  }
+  if (!known.size && !whole.size) return null;
+  return ({ name, recv }) => (recv ? (whole.has(recv) ? name : undefined) : known.get(name));
+}
+
 /**
  * The sites of the kinds a file's rows read, in document order.
  * @param {{nodes: object[], types: string[]}} walk the tree's nodes in document order with their
  *   types; it may hold types of no interest here
+ * @param {Parameters<typeof knownNames>[0]} [imports]
  */
-function sitesOf(root, plan, { nodes, types }) {
+function sitesOf(root, plan, { nodes, types }, imports) {
   const { T, kinds, readers, byType, keys, callTypes } = plan;
-  const consts = constsOf(nodes.filter((_, i) => types[i] === 'variable_declarator'), T);
+  const declarators = nodes.filter((_, i) => types[i] === 'variable_declarator');
+  const consts = constsOf(declarators, T);
+  const knownAs = imports && knownNames(imports, declarators);
   const around = aroundOf(kinds.has('call'));
   // every call first: which callees the file names decides which rows can take any site
   for (let at = 0; at < nodes.length; at++) {
     if (!callTypes.has(types[at])) continue;
     const got = callOf(nodes[at], T);
     if (!got) continue;
+    const known = got.who && knownAs?.(got.who);
+    if (known) got.who.known = known;
     around.called.set(nodes[at].id, got);
     if (got.who) around.callees.add(callee(got.who));
   }
@@ -684,7 +721,8 @@ function sitesOf(root, plan, { nodes, types }) {
 
 // --- Rows ---
 
-const callee = (s) => (s.recv ? `${s.recv}.${s.name}` : s.name);
+const written = (s) => (s.recv ? `${s.recv}.${s.name}` : s.name);
+const callee = (s) => s.known ?? written(s);
 
 /** The argument a row's `key` or option names: a position, a named argument, or an option of an object argument. */
 function argOf(s, key) {
@@ -1111,7 +1149,10 @@ function byOrigin(row, s, points) {
   if (!row.library || s.site !== 'call') return points;
   const got = settledInFile(s.origin);
   const says = got === undefined ? 'elsewhere' : verdictOf(row.library, got, s.name);
-  if (says === 'yes' || (says === 'unknown' && row.library.distinct)) return points;
+  if (says === 'yes') return points;
+  // a name only this file has for it says nothing where it stands for something else
+  if (says === 'unknown' && s.known && !re(row.match.callee).test(written(s))) return [];
+  if (says === 'unknown' && row.library.distinct) return points;
   // what is sent may still be an action of the library, whoever sends it
   if (says === 'no' && !(sends(row) && got.here)) return [];
   const origin = { of: says === 'elsewhere' ? s.origin : says === 'no' ? { here: true } : null, call: s.name };
@@ -1160,9 +1201,11 @@ function gatesOf(key, rows) {
  * @param {string} path the file's path in the repository, which a file route reads its URL from
  * @param {{nodes: object[], types: string[]}} [walk] a walk of the tree shared with another reader,
  *   holding at least the pointTypes() nodes; walked here when not given
+ * @param {{binds: Map<string, string>, renames: Map<string, string>}} [imports] the names a JS file imports, by their modules,
+ *   and what those modules call them (syntax.mjs)
  * @returns {Array<Omit<import('./link.mjs').Point, 'file'>>}
  */
-export function pointsOf(root, grammar, path, walk) {
+export function pointsOf(root, grammar, path, walk, imports) {
   const family = FAMILIES[grammar];
   if (!family) return [];
   const plan = planOf(family);
@@ -1176,7 +1219,7 @@ export function pointsOf(root, grammar, path, walk) {
     const how = (s.rows ?? rows).find((r) => r.apart && matches(r, s, new Map(), path))?.apart;
     return how ? s.args.slice(0, how === 'front' ? -1 : undefined).map((a) => ({ ...s, args: [a] })) : [s];
   };
-  const sites = sitesOf(root, plan, shared).flatMap(apart);
+  const sites = sitesOf(root, plan, shared, imports).flatMap(apart);
   // the sites are gone through twice, and what a row makes of one is the same both times
   const made = new Map(sites.map((s) => [s, new Map()]));
   const pointsBy = (row, s) => {
