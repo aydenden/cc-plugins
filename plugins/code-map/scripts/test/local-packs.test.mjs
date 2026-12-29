@@ -85,6 +85,15 @@ test('a member of a default export is of the library under the name the pack giv
   assert.deepEqual(got.links, ['named.ts:2 -> named.ts:3 glorp/moss by glorp', 'named.ts:2 -> own.ts:2 glorp/moss by glorp']);
 });
 
+test('`on` may be reached through a default export, or be of one subpath', needsInstall, async () => {
+  const pack = { ...GLORP, points: [{ method: 'get', on: 'Glorp.with', role: 'read', compare: 'whole', key: 0 }, { method: 'set', on: '@wumpus/glorp/deep#dens', role: 'write', compare: 'whole', key: 0 }] };
+  const got = await run({
+    'a.ts': ["import G from '@wumpus/glorp';", 'const mine = G.with({});', "mine.get('moss');"],
+    'b.ts': ["import { dens } from '@wumpus/glorp/deep';", 'const d = dens();', "d.set('moss', 1);"], 'c.ts': ["import { dens } from '@wumpus/glorp';", 'const d = dens();', "d.set('moss', 1);"],
+  }, [pack]);
+  assert.deepEqual(got.links, ['b.ts:3 -> a.ts:3 glorp/moss by glorp']);
+});
+
 const GNARL = {
   format: 1, name: 'gnarl', packages: { '@wumpus/gnarl': '*' }, local: true,
   points: [

@@ -33,7 +33,8 @@ function waysOf(row) {
   const calls = list(row.call).map(parsed);
   const spelled = ({ spec, path }) => (spec ? `${spec} ${path}` : path);
   const on = list(row.on).map(parsed).flatMap(({ spec, path }) => ['', '()', '#'].flatMap((as) => list(row.method).map((m) => spelled({ spec, path: `${path}${as}.${m}` }))));
-  const ofDefault = [...calls.map(({ spec, path }) => ({ spec, path: path.replace(/^[\w$]+(?=\.)/, 'default') })).filter(({ path }) => path.startsWith('default.')), ...list(row.on).map(parsed).filter(({ path }) => /^[\w$]+$/.test(path)).flatMap(({ spec }) => list(row.method).map((m) => ({ spec, path: `default.${m}` })))].map(spelled);
+  const spec = (way) => /^\S+ (?=\S)/.exec(way)?.[0] ?? '';
+  const ofDefault = [...calls.map(spelled), ...on].filter((w) => /^[\w$]+\./.test(w.slice(spec(w).length))).map((w) => spec(w) + w.slice(spec(w).length).replace(/^[\w$]+/, 'default'));
   return { ways: [...calls.map(spelled), ...on, ...new Set(ofDefault)], defaults: calls.filter((c) => !c.spec && /^[\w$]+$/.test(c.path)).map((c) => c.path) };
 }
 

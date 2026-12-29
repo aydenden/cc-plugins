@@ -41,7 +41,7 @@ async function runExample({ files }, packs, grammars) {
 /** Why an example gave what it gave: how each call was taken, and which were not read. */
 function reasons(g, pack) {
   return [
-    ...g.taken.filter((p) => p.pack === pack.name).map((p) => `${place(p)} taken as ${p.role} by ${p.at.map((i) => rowName(pack, i)).join(', ')}`),
+    ...g.taken.filter((p) => p.pack === pack.name).map((p) => `${place(p)} taken as ${p.role} by ${p.at.map((i) => rowName(pack, i)).join(' or ')}`),
     ...g.unresolved.filter((u) => u.kind === 'state' && u.why !== 'noted').map((u) => `${place(u)} key not read (${u.why})`),
     ...g.unsure.filter((u) => u.kind === 'state').map((u) => `${place(u)} nothing says what ${u.call} is of`),
   ];
@@ -120,7 +120,7 @@ function isNamed({ rows, values, ignores }, { spec, path, as }, name) {
   const inValues = (called) => values.has(called) || values.has(`${spec}#${called}`);
   return rows.some(({ library: l }) => l.ways.includes(path) || l.ways.includes(`${spec} ${path}`) || (path === 'default' && l.defaults.includes(as)))
     || inValues(path) || (made !== undefined && inValues(made))
-    || ignores.has(name) || ignores.has(`${name.replace(/\.[\w$]+$/, '')}.*`);
+    || [name, `${name.replace(/\.[\w$]+$/, '')}.*`].some((n) => ignores.has(n) || ignores.has(`${spec}#${n}`));
 }
 
 /**

@@ -66,6 +66,13 @@ test('todo names the packages no pack is about, and of one the functions called 
   assert.match(run('packs', 'todo').stdout, /useDen {2}1x/);
 });
 
+test('todo says so when only tests call a package, and an ignored function may be named with its subpath', needsInstall, (t) => {
+  const { run, write } = setup(t, { files: { 'testing/x.ts': "import { snuffle } from '@wumpus/snuffle';\nsnuffle(1);\n", 'deep.ts': "import { dens } from '@wumpus/glorp/deep';\ndens();\n" } });
+  assert.match(run('packs', 'todo', '--package', '@wumpus/snuffle').stdout, /1 call of @wumpus\/snuffle is in tests and what stands in for the application there: .*testing\/x\.ts:2/);
+  write('packs/glorp.json', { ...PACK, ignores: { ...PACK.ignores, '@wumpus/glorp/deep#dens': 'gives dens' } });
+  assert.match(run('packs', 'todo', '--package', '@wumpus/glorp').stdout, /every function/);
+});
+
 test('check says what is wrong with a pack, one line for each thing, and exits 1', needsInstall, (t) => {
   const { run, draft } = setup(t, { files: { 'more.ts': "import { useDen } from '@wumpus/glorp';\nuseDen().empty();\n" } });
   const check = (...given) => { const r = run('packs', 'check', draft(...given)); assert.notEqual(r.status, 3, r.stderr); return r; };

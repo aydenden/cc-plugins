@@ -38,6 +38,7 @@ import { assignFiles, buildView, busiestBoxes, DEFAULT_MAX_EDGES, foldChanges, g
 import { DEFAULT_NEIGHBOUR_DEPTH, query } from './lib/query.mjs';
 import { exampleErrors, isOfApp, runExamples, sampleOf, unnamedCalls, wideWrites } from './lib/pack-check.mjs';
 
+import { packageOf } from './lib/pack-rows.mjs';
 import { choosePacks, hashOfPack, skippedText } from './lib/pack-scope.mjs';
 import { relatedFiles } from './lib/related.mjs';
 import { renderSequence, renderStates, renderStructure } from './lib/render.mjs';
@@ -1341,12 +1342,15 @@ async function packsTodo(repoDir, name) {
   const unnamed = choice.packs.flatMap((p) => unnamedCalls(graph.calls, p))
     .filter((c) => (!name || c.package === name) && about(c.package).every((p) => unnamedCalls(graph.calls, p).some((o) => o.name === c.name)));
   const found = [...new Map(unnamed.map((c) => [`${c.package} ${c.name}`, c])).values()];
-  const out = found.length ? ['called here, and in none of points, values and ignores of a pack:', ...unnamedLines(found, code)]
+  const aside = name ? graph.calls.filter((c) => packageOf(c.spec) === name && !isOfApp(c.file)) : [];
+  const onlyAside = aside.length > 0 && !graph.calls.some((c) => packageOf(c.spec) === name && isOfApp(c.file));
+  const out = onlyAside ? [`${aside.length === 1 ? '1 call' : `${aside.length} calls`} of ${name} ${aside.length === 1 ? 'is' : 'are'} in tests and what stands in for the application there: ${code(aside[0])}`]
+    : found.length ? ['called here, and in none of points, values and ignores of a pack:', ...unnamedLines(found, code)]
     : [`every function called here${name ? ` of ${name}` : ' of a package with a pack'} is in points, values or ignores`];
   if (!name) {
     const others = Object.entries(graph.externals).map(([n, files]) => [n, files.filter(isOfApp)]).filter(([n, files]) => files.length && !isKnown(n) && !isBuiltin(n) && n !== 'node').sort((a, b) => b[1].length - a[1].length);
     out.push('', 'packages no pack is about (most keep no shared state): --package NAME lists what is called of one', ...others.slice(0, MOST_PACKAGES).map(([n, files]) => `  ${n}  ${countOf(files.length, 'file')}`));
-    if (others.length > MOST_PACKAGES) out.push(`  … ${others.length - MOST_PACKAGES} more`);
+    if (others.length > MOST_PACKAGES) out.push(`  and in fewer: ${others.slice(MOST_PACKAGES).map(([n]) => n).join(', ')}`);
   }
   return { text: out.join('\n') };
 }
