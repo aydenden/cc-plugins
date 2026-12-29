@@ -30,7 +30,7 @@
   "social-app": {
     "links": {
       "event fact": 28,
-      "http fact ?": 2,
+      "http fact": 1,
       "state fact": 865,
       "state inferred": 20
     },
@@ -136,12 +136,12 @@
     "links": {
       "event fact": 60,
       "state fact": 3843,
-      "state inferred": 108
+      "state inferred": 172
     },
     "unresolved": {
       "http dynamic-key": 44,
       "http no-literal": 9,
-      "state dynamic-key": 165
+      "state dynamic-key": 161
     },
     "factsBytes": 7239340
   },
@@ -198,32 +198,32 @@
   },
   "novu": {
     "links": {
-      "event fact": 385,
+      "event fact": 524,
       "http fact": 33,
-      "http inferred": 10,
+      "http inferred": 13,
       "http inferred ?": 32,
-      "state fact": 887
+      "state fact": 892
     },
     "unresolved": {
       "http base-unknown": 1,
       "http dynamic-key": 276,
       "http env-missing": 61,
-      "http no-literal": 14,
-      "state dynamic-key": 53
+      "http no-literal": 12,
+      "state dynamic-key": 52
     },
     "factsBytes": 15536024
   },
   "SigNoz": {
     "links": {
       "event fact": 1,
-      "http inferred": 1,
+      "http inferred": 5,
       "state fact": 63,
       "state inferred": 153
     },
     "unresolved": {
-      "http base-unknown": 1087,
+      "http base-unknown": 1089,
       "http dynamic-key": 4,
-      "http env-missing": 3,
+      "http env-missing": 2,
       "state dynamic-key": 59
     },
     "factsBytes": 9856556
@@ -258,7 +258,6 @@
   },
   "ErsatzTV": {
     "links": {
-      "event fact": 2,
       "table inferred": 14
     },
     "unresolved": {

@@ -8,11 +8,11 @@
  * @typedef {{text: string} | {ref: string} | {param: number, rest?: true, id?: true} | {any: Expr[]} | {fn: Expr[]}
  *   | {new: string, args?: Array<Expr|null>} | {call: string, args?: Array<Expr|null>}
  *   | {list: Array<Expr|{spread: Expr}|null>} | {obj: Record<string, Expr|null>, with?: Expr[]}
- *   | {tmpl: Array<string|Expr|null>} | {of: Expr, at: string|number} | {env: string} | {url: Expr, under: Expr|null} | {id: true}} Expr what an expression may stand
+ *   | {tmpl: Array<string|Expr|null>} | {of: Expr, at: string|number} | {env: string} | {url: Expr, under: Expr|null} | {each: Expr, id?: true} | {id: true}} Expr what an expression may stand
  *   for: a string, a name with its members, a parameter of the function around it, any of several, a
  *   function by what it returns, a class made, a call, an array, an object with those spread into it, a
  *   string put together from parts (`id` a parameter named as one), a member or an element of another, a variable of the environment, a URL that goes
- *   under a base unless it is whole, an id not known. null where a part is not known,
+ *   under a base unless it is whole, every element of an array in turn (`id` as of a parameter), an id not known. null where a part is not known,
  *   among the answers of a function and the sides of a condition too
  * @typedef {Map<string, (field?: string) => Expr|null>} Scope the names of the functions around, by what
  *   they hold; under `this`, the fields of the class around
@@ -29,6 +29,8 @@ export const IN_BODY = [...FUNCTIONS, 'class_body', 'return_statement', 'variabl
 const READ_OF_BODY = new Set(IN_BODY);
 /** Statements that declare no value. */
 const NO_VALUE = new Set(['import_statement', 'comment', 'expression_statement', 'type_alias_declaration', 'interface_declaration', 'if_statement']);
+/** The methods of an array that call a function for each element, its first argument. */
+const FOR_EACH = /^(forEach|map|flatMap)$/;
 const PATTERNS = new Set(['object_pattern', 'array_pattern']);
 
 const ACTION_TYPE = 'type'; // the member an action says its type in
@@ -260,6 +262,50 @@ function nodesIn(body) {
   return nodes.slice(from, to);
 }
 
+/** Has a scope hold the names of a pattern, unless the text they are known in changes them. */
+const binder = (scope, text) => (pattern, from, start, declarator) => {
+  for (const [name, value] of bound(pattern, from)) {
+    let reading = false;
+    scope.set(name, () => {
+      if (reading) return null;
+      reading = true;
+      const e = value();
+      reading = false;
+      return e && changes(name, text, start, holdsMore(e), declarator && isConst(declarator)) ? null : e;
+    });
+  }
+};
+const bindDeclared = (bind, n, body, scope) => bind(n.childForFieldName('name'), () => exprOf(n.childForFieldName('value'), scope), n.endIndex - body.startIndex, n);
+
+/** Each element of an array, by the pattern that takes it. */
+const eachOf = (list, scope, pattern) => {
+  const each = exprOf(list, scope);
+  return each && { each, ...(pattern.type === 'identifier' && NAMES_ID.test(pattern.text) && { id: true }) };
+};
+
+/** The names within a loop over the elements of an array: another loop of the function may use them for another array. */
+function loopScope(loop, around) {
+  const scope = new Map(around);
+  const body = loop.childForFieldName('body');
+  const left = loop.childForFieldName('left');
+  const bind = binder(scope, body.text);
+  bind(left, () => eachOf(loop.childForFieldName('right'), around, left), 0);
+  let inside = -1;
+  for (const n of nodesIn(body)) {
+    if (n.startIndex < inside) continue;
+    if (FUNCTIONS.has(n.type) || n.type === 'class_body') inside = n.endIndex;
+    else if (n.type === 'variable_declarator') bindDeclared(bind, n, body, scope);
+  }
+  return scope;
+}
+
+/** The array a function is called for each element of, in place: `KEYS.map((key) => …)`. */
+function calledForEach(fn) {
+  const args = fn.parent?.type === 'arguments' ? fn.parent : null;
+  const callee = args && real(args)[0]?.id === fn.id ? args.parent.childForFieldName('function') : null;
+  return callee?.type === 'member_expression' && FOR_EACH.test(callee.childForFieldName('property').text) ? callee.childForFieldName('object') : null;
+}
+
 /**
  * What a function returns, and what the names in it hold. A name is read only when something returned
  * leads to it: most of a function has no part in what it returns.
@@ -274,21 +320,12 @@ export function readFunction(fn, around = new Map(), { running = false, given = 
   const scope = running ? new Map(around) : new Map([...around.keys()].map((name) => [name, () => null]));
   const body = fn.childForFieldName('body');
   const text = body?.text ?? '';
-  const bind = (pattern, from, start, declarator) => {
-    for (const [name, value] of bound(pattern, from)) {
-      let reading = false;
-      scope.set(name, () => {
-        if (reading) return null;
-        reading = true;
-        const e = value();
-        reading = false;
-        return e && changes(name, text, start, holdsMore(e), declarator && isConst(declarator)) ? null : e;
-      });
-    }
-  };
+  const bind = binder(scope, text);
   const params = fn.childForFieldName('parameters') ? real(fn.childForFieldName('parameters')) : [fn.childForFieldName('parameter')].filter(Boolean);
   params.forEach((p, i) => {
     const pattern = p.childForFieldName('pattern') ?? p;
+    // looked for when the name is asked for: most functions are called for no array
+    if (running && !given && !i) { bind(pattern, () => { const over = calledForEach(fn); return over && eachOf(over, around, pattern); }, 0); return; }
     const rest = pattern.type === 'rest_pattern';
     const id = pattern.type === 'identifier' && NAMES_ID.test(pattern.text);
     bind(rest ? real(pattern)[0] : pattern, () => (given ? { param: i, ...(rest && { rest }), ...(id && { id }) } : null), 0);
@@ -300,7 +337,7 @@ export function readFunction(fn, around = new Map(), { running = false, given = 
   for (const n of nodesIn(body)) {
     if (n.startIndex < inside) continue;
     if (n.type === 'return_statement') { if (asked && !isNothing(real(n)[0])) found.push(exprOf(real(n)[0], scope)); }
-    else if (n.type === 'variable_declarator') bind(n.childForFieldName('name'), () => exprOf(n.childForFieldName('value'), scope), n.endIndex - body.startIndex, n);
+    else if (n.type === 'variable_declarator') bindDeclared(bind, n, body, scope);
     else if (n.type === 'for_in_statement') bind(n.childForFieldName('left'), () => null, 0);
     else {
       if (n.type === 'function_declaration' || n.type === 'generator_function_declaration') scope.set(n.childForFieldName('name').text, () => null);
@@ -320,15 +357,21 @@ const scopes = new WeakMap();
  * @returns {Scope}
  */
 export function scopeAt(n, given) {
+  let from = n;
   let around = n.parent;
-  while (around && !FUNCTIONS.has(around.type) && around.type !== 'class_body') around = around.parent;
+  let type; // every read of it crosses into the parser
+  for (; around; from = around, around = around.parent) {
+    type = around.type;
+    // what a loop goes over is read outside of it
+    if (FUNCTIONS.has(type) || type === 'class_body' || (type === 'for_in_statement' && has(around, 'of') && around.childForFieldName('body').id === from.id)) break;
+  }
   if (!around) return forKeys();
   if (!scopes.has(n.tree)) scopes.set(n.tree, new Map());
   const known = scopes.get(n.tree);
   const id = given ? `${given.id} ${around.id}` : around.id;
   if (!known.has(id)) {
     const outer = scopeAt(around, given);
-    known.set(id, around.type === 'class_body' ? new Map(outer).set('this', fieldsOf(around)) : readFunction(around, outer, { running: true, given: around.id === given?.id }).scope);
+    known.set(id, type === 'for_in_statement' ? loopScope(around, outer) : type === 'class_body' ? new Map(outer).set('this', fieldsOf(around)) : readFunction(around, outer, { running: true, given: around.id === given?.id }).scope);
   }
   return known.get(id);
 }
@@ -350,7 +393,7 @@ function fieldsOf(body) {
 }
 
 /** Whether following names could tell more of an expression than it says itself. */
-export const leads = (e) => Boolean(e && ('ref' in e || e.call || [...(e.any ?? e.list ?? e.tmpl ?? []), e.of, e.spread].some((x) => typeof x === 'object' && leads(x))));
+export const leads = (e) => Boolean(e && ('ref' in e || e.call || e.each || [...(e.any ?? e.list ?? e.tmpl ?? []), e.of, e.spread].some((x) => typeof x === 'object' && leads(x))));
 
 // --- Values of a file ---
 
@@ -371,6 +414,7 @@ const starts = (e) => Boolean(e && !('param' in e || 'of' in e));
 function keyed(e, { given = false, names = false, asked = false, answer = false, cells = false } = {}) {
   if (!e) return null;
   const go = (x) => keyed(x, { given, asked, answer, cells });
+  if (e.each) { const each = go(e.each); return each ? { ...e, each } : e.id ? { id: true } : null; }
   if ('text' in e) return e.text.includes('\n') ? null : e;
   if ('ref' in e || 'param' in e || 'env' in e) return e;
   if (e.any) return anyOf(e.any.map(go));
@@ -421,6 +465,7 @@ function keyed(e, { given = false, names = false, asked = false, answer = false,
 export function keptKey(e) {
   const rest = (x, i) => (i && x && typeof x === 'object' && !x.spread && isCall(x) ? null : x);
   const kept = keyed(e, { asked: true, cells: true });
+  if (isId(kept)) return null; // it says something of a cell, and is no key alone
   if (kept?.list) return { list: kept.list.map((x, i) => rest(x, i) ?? (NAMES_ID.test(x?.at) ? { id: true } : null)) };
   return kept?.tmpl ? { tmpl: kept.tmpl.map(rest) } : kept;
 }
@@ -446,7 +491,7 @@ export function keptAction(e) {
  */
 export const keptOptions = (e) => (e?.obj ? e.with && keyed(e.with.length > 1 ? { obj: {}, with: e.with } : e.with[0], { asked: true }) : keptKey(e)) ?? null;
 
-const isId = (e) => Boolean(e?.id && !('param' in e));
+const isId = (e) => Boolean(e?.id && !('param' in e || e.each));
 const isCall = (e) => 'call' in e || Boolean(e.of && isCall(e.of));
 
 /** A value small enough to keep: of a large object, what may be keys. */

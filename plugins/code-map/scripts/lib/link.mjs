@@ -117,6 +117,9 @@ function elsewhere(url) {
   return Boolean(host) && /(^|\.)[a-z\d-]+\.[a-z]{2,}$/i.test(host.split(HOLE).pop()) && !/(\.(local|localhost|internal|test)|(^|\.)example\.(com|org|net))$/i.test(host);
 }
 
+/** A server on this machine at a port only the run knows; asked by a test, it is one the test started. */
+const STARTED_HERE = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]):\u0001/i;
+
 /**
  * The segments of a path key, normalized; an origin, `/` and `~/` alone or doubled slashes add none.
  * @param {string} text
@@ -270,7 +273,7 @@ export function link(points, { env = {}, unread = [], sameApp = () => true } = {
       const ends = texts?.map((t) => [t, match === 'name' ? null : match === 'keys' ? keySegments(t) : segmentsOf(t)]).map(([t, segments]) => ({
         p, tie, conf: over ? over.conf : p.conf, schema: over ? over.schema : p.schema, method: methodOf(p),
         text: fold ? t.toLowerCase() : t,
-        segments, anyCase: ANY_CASE.has(p.rule), ...(match === 'path' && { short: role === source ? withoutTail(t) : null, ...(role === sink && { low: lower(segments) }) }),
+        segments, anyCase: ANY_CASE.has(p.rule), ...(match === 'path' && TEST_ENTRY.test(p.file) && STARTED_HERE.test(t) && { own: true }), ...(match === 'path' && { short: role === source ? withoutTail(t) : null, ...(role === sink && { low: lower(segments) }) }),
       }));
       // a path of parameters alone reaches every call of its length: its prefix was not found
       const bare = match === 'path' && ends?.every((e) => e.segments.every((s) => s.startsWith(':')));
@@ -291,12 +294,14 @@ export function link(points, { env = {}, unread = [], sameApp = () => true } = {
     const made = new Map();
     const bare = new Set(starts.filter((s) => s.bare).map((s) => s.p));
     for (const s of starts) {
-      const met = meet(match, s, goals);
+      const met = meet(match, s, s.own ? goals.filter((g) => sameApp(s.p.file, g.p.file)) : goals);
       if (met.length) bare.delete(s.p);
       const tie = single && new Set(met.map((m) => m.to.p.file)).size > 1;
       for (const { to, key } of met) {
         const [from, end] = [s, to];
         if (source === sink && from.p.file >= end.p.file) continue; // each pair once, never a file with itself
+        // heard from one emitter and passed on by another: the line does not hear itself
+        if (kind === 'event' && from.p.file === end.p.file && from.p.line === end.p.line) continue;
         if (inApp && !(sharesMemory(from, end) && sameApp(from.p.file, end.p.file))) continue;
         const schemas = compareSchemas(from.schema, end.schema);
         if (schemas === 'apart') continue;

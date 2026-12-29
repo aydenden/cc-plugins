@@ -176,6 +176,60 @@ export const FORMS = {
     },
     links: ['write.ts:2 -> read.tsx:2 state query/todo/:param fact'],
   },
+  'tanstack-loop': {
+    lib: 'TanStack Query', form: 'the variable of a loop over keys: for…of, forEach, map, with the list in another file or in place',
+    files: {
+      'keys.ts': ["export const ROOTS = ['todos', 'tags'] as const;"],
+      'read.tsx': [TANSTACK, "export const useTodos = (page) => useQuery({ queryKey: ['todos', 'open', page], queryFn }); // @state", "export const useTags = () => useQuery({ queryKey: ['tags'], queryFn }); // @state", "export const useUsers = () => useQuery({ queryKey: ['users'], queryFn }); // @state"],
+      'write.ts': [TANSTACK, "import { ROOTS } from './keys';",
+        'export function a(client) { for (const root of ROOTS) client.invalidateQueries({ queryKey: [root] }); } // @state',
+        "export const b = (client) => ['todos', 'users'].forEach((key) => client.invalidateQueries({ queryKey: [key] })); // @state",
+        'export const c = (client) => Promise.all(ROOTS.map(async (root) => { await client.refetchQueries({ queryKey: [root] }); })); // @state',
+        "export function d(client) { for (const k of ROOTS) use(k); for (const k of ['users']) { const queryKey = [k]; client.invalidateQueries({ queryKey }); } } // @state"],
+    },
+    links: ['write.ts:3 -> read.tsx:2 state query/todos/open/:param fact', 'write.ts:3 -> read.tsx:3 state query/tags fact', 'write.ts:4 -> read.tsx:2 state query/todos/open/:param fact', 'write.ts:4 -> read.tsx:4 state query/users fact', 'write.ts:5 -> read.tsx:2 state query/todos/open/:param fact', 'write.ts:5 -> read.tsx:3 state query/tags fact', 'write.ts:6 -> read.tsx:4 state query/users fact'],
+  },
+  'tanstack-loop-unknown': {
+    lib: 'TanStack Query', form: 'a loop over what only the run knows, the names of an object, or with a variable set again',
+    files: {
+      'read.tsx': [TANSTACK, "export const useTodos = () => useQuery({ queryKey: ['todos'], queryFn }); // @state"],
+      'write.ts': [TANSTACK, "const ROOTS = ['todos'];",
+        'export const undo = (client, snapshots) => snapshots.forEach(([key, data]) => client.setQueryData(key, data)); // @state',
+        'export function a(client) { for (const [key, data] of client.getQueriesData({})) client.setQueryData(key, data); } // @state',
+        'export function b(client) { for (const i in ROOTS) client.invalidateQueries({ queryKey: [i] }); } // @state',
+        'export function c(client, next) { for (let root of ROOTS) { root = next(root); client.invalidateQueries({ queryKey: [root] }); } } // @state',
+        'export const d = (client) => ROOTS.forEach((root, i) => client.invalidateQueries({ queryKey: [i] })); // @state'],
+    },
+    unresolved: [3, 4, 5, 6, 7].map((n) => `write.ts:${n} state dynamic-key`),
+    excluded: { 'read.tsx:2 state': 'no write says this key' },
+  },
+  'events-relay': {
+    lib: 'Events', form: 'what one emitter tells passed on by another under the same name, in one line',
+    files: {
+      'relay.ts': ["for (const name of ['joined', 'left']) source.on(name, (e) => target.emit(name, e)); // @event x4"],
+      'show.ts': ["target.on('joined', show); // @event"], 'send.ts': ["source.emit('left', 1); // @event"],
+    },
+    links: ['relay.ts:1 -> show.ts:1 event joined fact', 'send.ts:1 -> relay.ts:1 event left fact'],
+    excluded: { 'relay.ts:1 event': 'nobody here tells or hears the other two' },
+  },
+  'http-own-server': {
+    lib: 'fetch', form: 'a test asking the server it starts itself, at a port only the run knows, while another app has a route that takes any path',
+    files: {
+      'apps/api/package.json': pkg('api'), 'apps/api/server.js': server('/api/todos'),
+      'apps/api/keys.spec.ts': ["const PATHS = ['/api/keys', '/api/todos'];", 'export async function ask(port) { for (const path of PATHS) await fetch(`http://127.0.0.1:${port}${path}`); } // @http'],
+      'apps/web/package.json': pkg('web'), 'apps/web/app/api/[...path]/route.ts': ['export async function GET() {} // @http'],
+      'apps/web/call.ts': ["export const load = () => fetch('/api/anything'); // @http"],
+    },
+    links: ['apps/api/keys.spec.ts:2 -> apps/api/server.js:3 http GET /api/todos fact', 'apps/web/call.ts:1 -> apps/web/app/api/[...path]/route.ts:1 http GET /api/:rest fact'],
+  },
+  'events-loop': {
+    lib: 'Events', form: 'one listener for each name of a list',
+    files: {
+      'send.ts': ["export const a = (io) => io.emit('todo-added', 1); // @event", "export const b = (io) => io.emit('todo-gone', 1); // @event"],
+      'listen.ts': ["const NAMES = ['todo-added', 'todo-gone'];", 'export const all = (socket) => NAMES.map((name) => socket.on(name, show)); // @event'],
+    },
+    links: ['send.ts:1 -> listen.ts:2 event todo-added fact', 'send.ts:2 -> listen.ts:2 event todo-gone fact'],
+  },
   'tanstack-shadowed': {
     lib: 'TanStack Query', form: 'a parameter with the name of a constant of the file',
     files: {

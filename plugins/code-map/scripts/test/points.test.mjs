@@ -721,3 +721,9 @@ test('an arrow function of one bare parameter is an argument like any other, not
     'const items = useSelector(state => state.todos.items);',
   ])), ['state read action key={"ref":"load"} @1', 'state read store/todos/items @2']);
 });
+
+test('a variable of a loop known to hold an id and nothing more is no URL', needsInstall, async () => {
+  const text = 'export class Queue { clear() { const ids = this.items().map((i) => i.id); ids.forEach((id) => this.storage.delete(id)); } }\n';
+  const { facts } = await extractFacts([{ path: 'store.ts', text }], { grammars: await openGrammars(), forGraph: true });
+  assert.deepEqual(facts[0].points ?? [], []);
+});

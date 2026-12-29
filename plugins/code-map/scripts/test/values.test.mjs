@@ -72,6 +72,22 @@ test('one of several is no fact, one of them unknown included; past four nothing
   assert.deepEqual(key(of(5)), UNKNOWN);
 });
 
+test('what a loop goes over gives a key for each of its elements, and all of them are meant', () => {
+  const key = reader({ KEYS: list(text('a'), text('b')), either: { any: [list(text('a')), list(text('b'))] }, MANY: list(...Array.from({ length: 17 }, (_, i) => text(`k${i}`))), SIXTEEN: list(...Array.from({ length: 16 }, (_, i) => text(`k${i}`))), PAIRS: list(list(text('a'), text('x')), list(text('b'), text('y'))) });
+  const each = (e) => ({ each: e });
+  assert.deepEqual(key(list(each(ref('KEYS')), ref('id'))), { keys: [['a', null], ['b', null]] });
+  assert.deepEqual(key(list(text('todo'), each(ref('KEYS')), each(ref('KEYS')))), { keys: [['todo', 'a', 'a'], ['todo', 'b', 'b']] }, 'one element at a time');
+  assert.deepEqual(key(list({ of: each(ref('PAIRS')), at: 0 }, { of: each(ref('PAIRS')), at: 1 })), { keys: [['a', 'x'], ['b', 'y']] });
+  assert.equal(key(list(each(ref('SIXTEEN')))).keys.length, 16);
+  assert.deepEqual(key(list(each(ref('MANY')))), UNKNOWN, 'a table of this many is data');
+  assert.deepEqual(key(list(each(ref('either')))), { keys: [['a'], ['b']], several: true }, 'one of two lists is meant');
+  assert.deepEqual(key(list(each(list(text('a'), ref('id'))))), { keys: [['a']], several: true }, 'an element not known may be any');
+  assert.deepEqual(key(list(text('todo'), each(ref('nowhere')))), { keys: [['todo', null]] });
+  assert.deepEqual(key(list(text('todo'), { ...each(ref('nowhere')), id: true })), { keys: [['todo', { id: true }]] });
+  assert.deepEqual(key(each(ref('nowhere'))), UNKNOWN);
+  assert.deepEqual(key(each(list())), UNKNOWN);
+});
+
 test('text put together keeps what is known around a value', () => {
   const key = reader({ BASE: text('/api') });
   assert.deepEqual(key(list({ tmpl: [ref('BASE'), '/todos'] })), { keys: [['/api/todos']] });

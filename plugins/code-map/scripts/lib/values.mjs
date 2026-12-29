@@ -15,6 +15,7 @@ import { OPTIONS_KEY, VALUE_ROWS } from './value-packs.mjs';
 export const DEPTH = 24; // a chain of names and calls longer than this is a circle
 const STEPS = 500; // for one key: functions calling each other may branch without end
 const MOST_KEYS = 4; // more than this say nothing about which one is meant
+const MOST_ELEMENTS = 16; // of the arrays a key is made for each element of; a longer one is data
 
 const ROW_OF = new Map(VALUE_ROWS.map((r) => [r.call, r]));
 
@@ -74,6 +75,16 @@ function saysMethod(expr, args) {
   return Boolean(from?.obj && Object.hasOwn(from.obj, expr.at));
 }
 
+/** The arrays an expression is read for each element of, by their spelling. */
+function eachIn(e, found = new Map()) {
+  if (Array.isArray(e)) for (const x of e) eachIn(x, found);
+  else if (e && typeof e === 'object') {
+    if (e.each) found.set(JSON.stringify(e.each), e.each);
+    else for (const x of Object.values(e)) if (x && typeof x === 'object') eachIn(x, found);
+  }
+  return found;
+}
+
 /** A name without what a library changes to make a member of it. */
 const folded = (name) => name.replace(/ /g, '').toLowerCase();
 
@@ -100,6 +111,7 @@ function combined(lists) {
  */
 export function keyReader(valuesOf, declared) {
   let steps = 0;
+  let elements = new Map(); // of the arrays a key is made for each element of, the one being read
   const valueOf = valueFinder(valuesOf);
 
   /**
@@ -112,6 +124,7 @@ export function keyReader(valuesOf, declared) {
     if (depth > DEPTH || ++steps > STEPS) throw new TooFar();
     const go = (x) => read(file, x, args, depth + 1);
     if (!e) return [null];
+    if (e.each) return [elements.get(JSON.stringify(e.each)) ?? (e.id ? { id: true } : null)];
     if ('text' in e || (e.id && !('param' in e))) return [e];
     if ('env' in e) return [{ parts: [e] }];
     if ('param' in e) {
@@ -246,16 +259,38 @@ export function keyReader(valuesOf, declared) {
     return call.args.map((a) => () => read(call.file, a, around, 0));
   };
 
+  /**
+   * What `readOne` gives for every element of the arrays an expression goes over, one of each at a time, so that a
+   * name of a loop is the same wherever the key has it.
+   */
+  function forEachElement(file, expr, args, readOne) {
+    const lists = eachIn(expr);
+    if (!lists.size) return { all: [readOne()] };
+    let unsure = false;
+    let ways = [new Map()];
+    for (const [at, e] of lists) {
+      const read1 = read(file, e, args, 0);
+      unsure ||= read1.length > 1;
+      const cells = read1.flatMap((v) => v?.cells ?? [null]);
+      ways = ways.flatMap((way) => cells.map((v) => new Map(way).set(at, v)));
+      if (ways.length > MOST_ELEMENTS) throw new TooFar();
+    }
+    try { return { all: ways.map((way) => { elements = way; steps = 0; return readOne(); }), unsure }; } finally { elements = new Map(); }
+  }
+
   /** The keys `spell` makes of the values an expression may have, `opened` first; one it makes null of was not read. */
   const reader = (spell, opened = (v) => [v]) => (file, expr, call) => {
     steps = 0;
-    let found;
-    try { found = read(file, expr, call ? argumentsOf(call) : null, 0).flatMap(opened); } catch (e) { if (e instanceof TooFar) return UNKNOWN; throw e; }
+    let got;
+    const args = call ? argumentsOf(call) : null;
+    try { got = forEachElement(file, expr, args, () => read(file, expr, args, 0).flatMap(opened)); } catch (e) { if (e instanceof TooFar) return UNKNOWN; throw e; }
+    const found = got.all.flat();
     const keys = found.map(spell);
     const known = new Map(keys.filter(Boolean).map((k) => [JSON.stringify(k), k]));
     if (!known.size && found.length && found.every((v) => v?.fn)) return { ...UNKNOWN, none: true };
-    if (!known.size || known.size > MOST_KEYS) return UNKNOWN;
-    return { keys: [...known.values()], ...((known.size > 1 || !keys.every(Boolean)) && { several: true }), ...(found.some((v) => v?.wrapped) && { wrapped: true }) };
+    const several = got.unsure || !keys.every(Boolean) || got.all.some((vs) => new Set(vs.map((v) => JSON.stringify(spell(v)))).size > 1);
+    if (!known.size || known.size > (got.all.length > 1 ? MOST_ELEMENTS : MOST_KEYS)) return UNKNOWN;
+    return { keys: [...known.values()], ...(several && { several: true }), ...(found.some((v) => v?.wrapped) && { wrapped: true }) };
   };
   const urls = reader((v) => {
     const url = withoutQuery(cellOf(v));
