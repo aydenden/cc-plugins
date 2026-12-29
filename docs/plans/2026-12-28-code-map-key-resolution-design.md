@@ -172,8 +172,8 @@ TypeScript 는 정답을 만드는 데만 쓴다. `shared/import-accuracy` 에 �
 
 | 뺀 것 | 이유 |
 |---|---|
-| Zustand·Jotai·Pinia·MobX | 키가 글자가 아니라 선언 자체다. 1단계의 `names.mjs` 로 «같은 atom 을 쓰고 읽는 파일»까지는 이을 수 있어 따로 정한다 |
+| Zustand·Jotai·Pinia·MobX | 키가 글자가 아니라 선언 자체다. 1단계의 `names.mjs` 로 «같은 atom 을 쓰고 읽는 파일»까지는 이을 수 있어 따로 정한다. 재고 나서 만들지 않기로 했다([규칙 묶음 설계](2026-12-29-code-map-library-packs-design.md) 7.1) |
 | `useState`, 바뀌는 클래스 필드(`this.x = 응답`) | 한 파일 안의 데이터 흐름이다 |
-| `for (const queryKey of KEYS)` | 반복 변수를 풀어야 한다. 비공개 React 앱에 한 곳뿐이다 |
+| `for (const queryKey of KEYS)` | 반복 변수를 풀어야 한다. 비공개 React 앱에 한 곳뿐이다. 그 뒤 novu 에 많아 구현했다([규칙 묶음 설계](2026-12-29-code-map-library-packs-design.md) 6절) |
 | Java·C#·Python 의 상수 키 | 드물다(1절). Python 은 재지 않았다 |
 | 초기화 시점, 늦은 응답 | `check` 가 볼 일이다 |

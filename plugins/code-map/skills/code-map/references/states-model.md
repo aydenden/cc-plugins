@@ -325,7 +325,7 @@ Explored 7 state(s).
 ### 응답이 화면 상태가 되는 곳
 
 - **문자열 키로 쓰고 읽는 상태**(Redux·NgRx 액션 type, RTK Query 태그, TanStack Query 키, GraphQL 캐시)는 `state` 링크로 이어진다. `path`·`focus --kinds state` 와 뼈대의 `SEND_STATE_…`/`RECEIVE_STATE_…` 가 그것이다.
-- **참조로 잇는 상태**(Pinia·Zustand 스토어 훅, Angular 서비스 주입)는 키 문자열이 없어 링크가 되지 않는다. 대신 스토어를 import 하는 간선이 있으므로 `focus --file <스토어 파일>` 이 "이 컴포넌트가 이 스토어를 쓴다"까지 보여 준다. 그 안에서 어느 필드를 읽고 쓰는지는 코드를 읽어 모델에 옮긴다.
+- **참조로 잇는 상태**(Pinia·Zustand 스토어 훅, Jotai atom, Angular 서비스 주입)는 키 문자열이 없어 링크가 되지 않는다. 대신 스토어를 import 하는 간선이 있으므로 `focus --file <스토어 파일>` 이 "이 컴포넌트가 이 스토어를 쓴다"까지 보여 준다. 그 안에서 어느 필드를 읽고 쓰는지는 코드를 읽어 모델에 옮긴다.
 - **지역 대입**(`this.items = res`, 컴포넌트 지역 상태)은 추적하지 않는다. 모델에서는 화면 영역의 context 값으로 직접 쓴다.
 
 ## 더 큰 모델

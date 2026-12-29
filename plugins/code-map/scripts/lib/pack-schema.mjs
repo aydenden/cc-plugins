@@ -29,7 +29,7 @@
  * and has besides:
  * - `role` read, write or both; `noted` touches state in a way not said here, and is reported as not read
  * - `compare` how keys are: `cells` an array, cell by cell; `whole` one text; `path` names with `/` between; `action`
- *   the type of an action; `declaration` the thing itself, by its name
+ *   the type of an action; `declaration` a GraphQL document passed by name, by the last word of it
  * - `distinct` where nothing says what a call is of, its name is enough
  * - `key` the argument's index, the name of an option, or a list of these to try in order
  * - `prefix` a write reaches every key under its own: true, the option that turns this off when true, or `partial`

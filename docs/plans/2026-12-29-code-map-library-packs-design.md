@@ -1,6 +1,6 @@
 # code-map — 라이브러리 규칙을 밖에서 받기
 
-- 상태: **3단계까지, 그리고 4단계의 5절까지 구현**
+- 상태: **4단계까지 구현. 5단계는 재고 나서 만들지 않기로 했다(7절)**
 - 작성일: 2026-12-29
 - 대상 플러그인: `plugins/code-map` 0.16.0
 - 선행 설계: [`2026-12-28-code-map-key-resolution-design.md`](2026-12-28-code-map-key-resolution-design.md)
@@ -122,7 +122,7 @@ RTK 와 NgRx 처럼 규칙을 나눠 쓰는 라이브러리는 한 묶음의 `pa
 | `method` + `on` | `on` 에 적은 함수가 만들었거나 그 타입인 객체의 메서드 |
 | `property`, `variable` | 객체의 속성(`providesTags`), 이름 관례가 있는 변수(`"select*"`, 별표는 대문자로 시작하는 나머지) |
 | `role` | `read`, `write`, `both`, `noted`. `noted` 는 링크를 만들지 않고 «읽지 않은 곳»으로 남긴다 |
-| `compare` | `cells`(배열을 칸마다), `whole`(글자 전체), `path`(경로), `action`(액션의 type), `declaration`(선언 자체, 7절) |
+| `compare` | `cells`(배열을 칸마다), `whole`(글자 전체), `path`(경로), `action`(액션의 type), `declaration`(GraphQL 문서의 이름, 7.1) |
 | `distinct` | 출처를 모를 때도 이 이름이면 이 라이브러리로 본다. 다른 곳에서 쓸 법한 이름에는 쓰지 않는다 |
 | `key`, `prefix`, `optional`, `selector`, `each`, `perArgument`, `named`, `literal`, `follow` | 지금의 `take` 와 같은 뜻 |
 
@@ -324,6 +324,22 @@ Zustand 는 `setState` 까지만 쓰는 곳으로 안다. `useStore((s) => s.add
 
 이 종류는 선언 파일을 거쳐 import 로도 이어져 있어 급하지 않다. 마지막 단계에 두고, `result` 를 넣고도 atom 하나에 링크가 평균 20건을 넘으면 만들지 않는다.
 
+### 7.1 잰 결과 — 만들지 않는다
+
+docmost 에서 `result` 를 넣어도 atom 하나에 평균 **35.4건**이다. 엔진을 고치기 전에, 선언을 TypeScript 의 심볼로 찾아 쓰는 줄과 읽는 줄의 짝을 세었다. 링크로 치는 기준은 `link.mjs` 와 같다. 한 줄이 자기 자신과 짝이 되는 것은 뺐다.
+
+| 저장소 | 센 법 | 선언 | 링크 | 선언 하나에 |
+|---|---|---|---|---|
+| docmost (Jotai) | `useAtom` 을 늘 읽고 쓰는 것으로 | 52 | 3,381 | 65.0 |
+| docmost (Jotai) | `result` 로 갈라서 | 52 | 1,842 | **35.4** |
+| docmost (Jotai) | `result` 에 `store.set` 과 파생 atom 의 `get`·`set` 까지, 제품 코드만 | 60 | 2,019 | 33.6 |
+| teable (Zustand) | `setState` 까지. 테스트 포함 / 제품 코드만 | 37 | 902 / 82 | 24.4 / 2.2 |
+| Sonarr (Zustand) | `setState` 까지 | 8 | 166 | 20.8 |
+
+- **링크는 몇 개의 선언에 쏠린다.** docmost 의 중앙값은 2건이고, `[값, setter]` 를 함께 받는 곳이 23곳인 atom 하나가 1,334건이다. 읽는 곳 59곳 모두에 이어지므로 `result` 로는 줄지 않는다. 틀린 링크는 아니지만 «이 atom 을 쓰는 파일 전부»라는 말과 같고, 그 답은 선언 파일의 import 간선이 이미 준다.
+- **Zustand 는 반대로 빈다.** teable 의 제품 코드에서 store 37개 가운데 3개만 링크가 있다. 대부분 store 안의 함수로 상태를 바꾸는데, 그 호출은 읽기와 구별하지 못한다.
+- 그래서 `result` 칸과 `packs/jotai.json` 을 두지 않는다. `compare: "declaration"` 은 지금처럼 GraphQL 문서만 쓰고, 문서 이름의 마지막 낱말로 견준다. 이런 라이브러리를 만나면 묶음을 쓰지 말고 `focus --file <선언 파일>` 로 보라고 형식 문서에 적었다.
+
 ## 8. 순서
 
 단계마다 테스트를 먼저 쓴다. 각 단계는 따로 내보낼 수 있다.
@@ -335,7 +351,7 @@ Zustand 는 `setState` 까지만 쓰는 곳으로 안다. `useStore((s) => s.add
 | 2 | `origins.mjs` 와 `unsure` | 4.3 의 셋이 사라진다. 그 밖의 링크는 줄지 않는다 |
 | 3 | 상태 규칙 24행과 값 규칙 11행을 `scripts/packs/*.json` 으로 옮기고 읽는 코드를 만든다 | `link-baseline.json` 과 `state-corpus.json` 이 그대로다 |
 | 4 | `packs` 명령, 로컬 묶음, 파일별 캐시, SKILL.md 의 절차 | 규칙이 없는 라이브러리 하나를 새 세션이 SKILL.md 만 보고 끝까지 추가한다 |
-| 5 | 선언이 키인 상태. `packs/jotai.json` | 7절의 조건 |
+| 5 | 선언이 키인 상태. `packs/jotai.json` | 7절의 조건. 넘어서 만들지 않았다(7.1) |
 
 1단계와 2단계는 0단계의 결과와 상관없이 값이 있으므로 먼저 해도 된다.
 
