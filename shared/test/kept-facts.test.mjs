@@ -26,6 +26,7 @@ let copies = 0;
 function edited(dir, file, edit) {
   const lib = path.join(dir, `v${copies++}`, 'scripts/lib');
   fs.cpSync(LIB, lib, { recursive: true });
+  fs.cpSync(path.join(LIB, '../packs'), path.join(lib, '../packs'), { recursive: true });
   if (file) {
     const at = path.join(lib, file);
     const was = fs.readFileSync(at, 'utf8');
@@ -103,7 +104,8 @@ test('an edit of one language\'s rules reads that language alone', async (t) => 
     ['injections-nest.mjs', comment, js],
     ['exprs.mjs', comment, js],
     ['origins.mjs', comment, js],
-    ['value-packs.mjs', comment, js],
+    ['pack-rows.mjs', comment, js],
+    ['../packs/swr.json', (s) => s.replace('"useSWR"', '"useSWR", "useWumpus"'), js],
     ['point-packs.mjs', (s) => s.replace("rule: 'fastapi-app'", "rule: 'fastapi-root'"), ['app/main.py']],
     ['di-packs.mjs', (s) => s.replace("factory: ['Bean']", "factory: ['Bean', 'Wumpus']"), ['src/A.java']],
   ]) {

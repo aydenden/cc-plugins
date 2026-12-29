@@ -1,6 +1,6 @@
 # code-map — 라이브러리 규칙을 밖에서 받기
 
-- 상태: **0단계 통과(2.1), 구현 전**
+- 상태: **3단계까지 구현**(1단계의 barrel 은 남았다)
 - 작성일: 2026-12-29
 - 대상 플러그인: `plugins/code-map` 0.16.0
 - 선행 설계: [`2026-12-28-code-map-key-resolution-design.md`](2026-12-28-code-map-key-resolution-design.md)
@@ -81,7 +81,7 @@ JSON 파일 하나가 묶음 하나다. 기본 제공 묶음과 로컬 묶음은
 ```json
 {
   "format": 1,
-  "name": "tanstack-query",
+  "name": "query",
   "packages": { "@tanstack/react-query": ">=4 <6", "@tanstack/query-core": ">=4 <6" },
   "optionsKey": "queryKey",
   "points": [
@@ -101,6 +101,8 @@ JSON 파일 하나가 묶음 하나다. 기본 제공 묶음과 로컬 묶음은
 
 | 칸 | 뜻 |
 |---|---|
+| `name` | 묶음의 이름이고, 출력에서 키의 첫 낱말이다(`query/todos`). 액션과 store 의 경로는 묶음이 무엇이든 `action/`, `store/` 로 시작한다 |
+| `optionsKey` | 다른 곳에서 만든 옵션 객체가 키를 담는 옵션 |
 | `packages` | 규칙이 맞는 패키지와 버전 범위. 파일에서 가장 가까운 `package.json` 부터 위로 올라가며 그 패키지를 찾아 견준다. 범위 밖이면 그 묶음을 쓰지 않고 출력에 적는다 |
 | `points` | 상태를 읽고 쓰는 곳 |
 | `values` | 라이브러리의 함수가 만드는 값. 지금 `value-packs.mjs` 의 행과 같다 |
@@ -116,7 +118,7 @@ RTK 와 NgRx 처럼 규칙을 나눠 쓰는 라이브러리는 한 묶음의 `pa
 
 | 칸 | 뜻 |
 |---|---|
-| `call` | 패키지가 내보내는 함수. 이름을 바꿔 import 해도 따라간다. `"useDispatch()"` 처럼 괄호를 붙이면 그 함수가 **돌려준 함수**다(`const dispatch = useDispatch()`). 하위 경로를 가리려면 `"swr/immutable#default"` 로 적는다 |
+| `call` | 패키지가 내보내는 함수. 이름을 바꿔 import 해도 따라간다. `"useDispatch()"` 처럼 괄호를 붙이면 그 함수가 **돌려준 함수**다(`const dispatch = useDispatch()`). `"Dispatch#"` 은 그 타입이나 클래스의 객체, `"ActionsSubject#.next"` 는 그 멤버다. `distinct` 인 행에는 이름 관례도 쓴다(`"use*Selector"`). 하위 경로를 가리려면 `"swr/immutable#default"` 로 적는다 |
 | `method` + `on` | `on` 에 적은 함수가 만들었거나 그 타입인 객체의 메서드 |
 | `property`, `variable` | 객체의 속성(`providesTags`), 이름 관례가 있는 변수(`"select*"`, 별표는 대문자로 시작하는 나머지) |
 | `role` | `read`, `write`, `both`, `noted`. `noted` 는 링크를 만들지 않고 «읽지 않은 곳»으로 남긴다 |
@@ -156,6 +158,17 @@ RTK 와 NgRx 처럼 규칙을 나눠 쓰는 라이브러리는 한 묶음의 `pa
 3. 있는 칸을 묶어서는 적을 수 없다.
 
 늘릴 때는 code-map 의 판을 올린다. 있던 묶음의 뜻이 달라질 때만 `format` 을 올린다. 선택 칸을 더하는 것은 `format` 을 바꾸지 않는다.
+
+### 3.5 옮기면서 정한 것
+
+상태 규칙과 값 규칙을 `scripts/packs/` 의 다섯 묶음(`query`, `swr`, `redux`, `tag`, `document`)으로 옮겼다. 저장소 22곳에서 링크와 `unresolved` 가 하나하나 같다.
+
+- **출력의 키 앞에 붙는 낱말은 묶음의 이름이다.** 따로 칸을 두면 3.4 의 기준에 맞지 않는다. 그래서 TanStack Query 의 묶음은 `query`, RTK Query 태그의 묶음은 `tag` 다.
+- **무엇에 관한 것인지만 다르고 나머지가 같은 이웃한 행은 하나로 합쳐 읽는다.** `useDispatch()` 와 `Store` 의 `dispatch` 가운데 어느 쪽인지는 다른 파일을 봐야 알 때가 있다.
+- **`compare` 는 facts 에 적지 않는다.** 지점에 행의 이름이 있으므로 그래프가 행에서 읽는다. 적으면 actual 의 facts 가 한도 15% 를 넘었다.
+- **흔한 이름의 메서드는 facts 를 키운다.** SWR 의 `mutate` 를 `method` 로 적으면 다른 라이브러리의 `x.mutate(data)` 가 모두 후보로 남아 actual 에서 3% 늘었다. `"useSWRConfig().mutate"` 로 적어 꺼내 부른 것만 본다.
+- **받은 이름으로 부르는 것은 아직 읽지 않는다.** 이름을 바꾼 import, `useDispatch()` 를 `dispatch` 가 아닌 이름에 담은 것, 저장소가 지은 별명이 그렇다. 옛 표도 읽지 않았다.
+- **기본 묶음의 버전 범위는 모두 `*` 다.** 범위를 견주는 코드가 4단계에 있다.
 
 ## 4. 호출의 출처 — `origins.mjs`
 

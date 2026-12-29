@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "name": "swr",
+  "packages": { "swr": "*" },
+  "points": [
+    { "call": ["useSWR", "useSWRImmutable"], "role": "read", "compare": "whole", "distinct": true, "key": 0 },
+    { "call": ["mutate", "useSWRConfig().mutate"], "role": "write", "compare": "whole", "key": 0 }
+  ],
+  "gaps": [
+    "mutate called on what useSWRConfig returns, not taken out of it",
+    "a function given to mutate in place of a key",
+    "useSWRInfinite, whose key a function makes for each page"
+  ]
+}

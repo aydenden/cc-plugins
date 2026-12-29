@@ -5,7 +5,7 @@ import test from 'node:test';
 import { extractFacts } from '../lib/facts.mjs';
 import { openGrammars } from '../lib/grammars.mjs';
 import { declarationFinder } from '../lib/names.mjs';
-import { isLibrary, originFinder, originOf, settledInFile, verdictOf } from '../lib/origins.mjs';
+import { isLibrary, originFinder, originOf, settledInFile } from '../lib/origins.mjs';
 
 const grammars = await openGrammars();
 const needsInstall = grammars ? {} : { skip: 'run `npm ci --ignore-scripts` in plugins/code-map first' };
@@ -90,14 +90,4 @@ test('other files are followed: a value, a hook, a type, a class of the language
 test('the own source of a library in a repository counts as the library', needsInstall, async () => {
   const files = { 'store.ts': 'export class Store { dispatch() {} }', 'use.ts': "import { Store } from './store';\nconst f = (s: Store) => s.dispatch(1);" };
   assert.equal(await across(files, (file) => (file === 'store.ts' ? '@ngrx/store' : null)), '@ngrx/store Store#.dispatch');
-});
-
-test('a call is of the library, of something else, or not known: what another package hands back may be anything', () => {
-  const swr = { packages: ['swr'], only: ['mutate', 'useSWRConfig().mutate'] };
-  for (const [got, want] of [
-    [null, 'unknown'], [{ here: true }, 'no'], [{ spec: 'swr', path: 'useSWRConfig().mutate' }, 'yes'], [{ spec: 'swr/_internal', path: 'mutate' }, 'yes'],
-    [{ spec: 'swr', path: 'default().mutate' }, 'no'], [{ spec: 'made-up-editor', path: 'mutate' }, 'no'], [{ spec: 'made-up-editor', path: 'View#.mutate' }, 'no'],
-    [{ spec: 'made-up-client', path: 'client.mutate' }, 'unknown'], [{ spec: 'react', path: 'useContext().mutate' }, 'unknown'], [{ spec: 'react', path: 'useReducer().1' }, 'no'],
-    [{ spec: '@tanstack/react-query', path: 'useMutation().mutate' }, 'no'],
-  ]) assert.equal(verdictOf(swr, got), want, JSON.stringify(got));
 });

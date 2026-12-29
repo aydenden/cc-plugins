@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "name": "tag",
+  "packages": { "@reduxjs/toolkit": "*" },
+  "points": [
+    { "property": "providesTags", "role": "read", "compare": "cells", "key": 0, "each": ["type", "id"] },
+    { "property": "invalidatesTags", "role": "write", "compare": "cells", "key": 0, "each": ["type", "id"], "prefix": "partial" }
+  ]
+}

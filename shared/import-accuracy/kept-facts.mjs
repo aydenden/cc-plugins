@@ -26,7 +26,9 @@ const TABLES = {
   'di-packs.mjs': { name: 'DI_PACKS', reads: (row, family, grammars) => row.grammars.some((g) => grammars.includes(g)) },
 };
 /** Modules called for the files of one language only (injections.mjs READERS, facts.mjs). */
-const READERS = { 'constants-csharp.mjs': 'cs', 'exprs.mjs': 'js', 'fast-endpoints.mjs': 'cs', 'injections-csharp.mjs': 'cs', 'injections-nest.mjs': 'js', 'origins.mjs': 'js', 'route-groups.mjs': 'cs', 'urls.mjs': 'js', 'value-packs.mjs': 'js' };
+const READERS = { 'constants-csharp.mjs': 'cs', 'exprs.mjs': 'js', 'fast-endpoints.mjs': 'cs', 'injections-csharp.mjs': 'cs', 'injections-nest.mjs': 'js', 'library-packs.mjs': 'js', 'origins.mjs': 'js', 'pack-rows.mjs': 'js', 'pack-schema.mjs': 'js', 'route-groups.mjs': 'cs', 'urls.mjs': 'js' };
+/** The rules of state libraries, which only JavaScript is read by. */
+const PACKS = '../packs/';
 
 /** The text of every module read to make a fact, by name. An import named in a comment is only a type. */
 function modulesOf(lib) {
@@ -78,10 +80,11 @@ async function readCode(lib) {
   const shared = [process.version, ...['web-tree-sitter', 'tree-sitter-wasm'].map((p) => versionOf(lib, p))];
   for (const [file, text] of modules) if (!READERS[file]) shared.push(file, TABLES[file] ? withoutRows(file, text, TABLES[file].name) : text);
   const tables = await Promise.all(Object.entries(TABLES).map(async ([file, { name, reads }]) => ({ rows: (await import(new URL(file, lib).href))[name], reads })));
+  const packs = fs.readdirSync(new URL(PACKS, lib)).sort().flatMap((f) => [f, fs.readFileSync(new URL(PACKS + f, lib), 'utf8')]);
   const own = (family) => {
     const grammars = Object.keys(FAMILIES).filter((g) => FAMILIES[g] === family);
     return [family, ...tables.map(({ rows, reads }) => asText(rows.filter((r) => reads(r, family, grammars)))),
-      ...Object.keys(READERS).filter((f) => READERS[f] === family).map((f) => modules.get(f))];
+      ...Object.keys(READERS).filter((f) => READERS[f] === family).map((f) => modules.get(f)), ...(family === 'js' ? packs : [])];
   };
   return (families) => hashOf(...shared, ...families.flatMap(own));
 }

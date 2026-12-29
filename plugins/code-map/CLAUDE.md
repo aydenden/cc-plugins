@@ -39,6 +39,7 @@ node shared/import-accuracy/route-measure.mjs                # 라우트를 저�
 
 - `graph.mjs`, `link.mjs`, `routes.mjs` 처럼 그래프 쪽만 고치면 아무 파일도 다시 읽지 않는다. 추출 쪽 모듈(`facts.mjs` 가
   import 하는 것)이 그래프 쪽 모듈을 import 하면 이 이점이 사라진다.
+- `scripts/packs/*.json` 의 묶음과 그것을 읽는 모듈을 고치면 JS 만 다시 읽는다.
 - `point-packs.mjs`·`di-packs.mjs` 의 행과 `injections-csharp.mjs`·`injections-nest.mjs`·`exprs.mjs`·`origins.mjs` 를 고치면 그 언어만 다시 읽는다.
   `points.mjs`·`syntax.mjs` 처럼 여러 언어가 쓰는 파일을 고치면 전부 다시 읽는다.
 - 한 언어만 쓰는 새 모듈은 `kept-facts.mjs` 의 `READERS` 에, 언어별 행을 가진 새 표는 `TABLES` 에 적는다. 적지 않으면 모든

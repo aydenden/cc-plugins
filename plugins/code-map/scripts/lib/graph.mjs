@@ -10,13 +10,14 @@ import path from 'node:path';
 
 import { diPackOf } from './di-packs.mjs';
 import { pairInjections } from './di.mjs';
+import { LIBRARY_ROWS } from './library-packs.mjs';
 import { DI_KIND, link } from './link.mjs';
 import { grammarOf, narrowed, narrowOf, packOf } from './packs.mjs';
 import { declarationFinder } from './names.mjs';
 import { withConstants } from './constants-csharp.mjs';
 import { keyReader } from './values.mjs';
 import { isLibrary, originFinder, usesLibrary, verdictOf } from './origins.mjs';
-import { ACTION_SCOPE, CELL_SCOPE, CLIENT_CALL, HTTP_CLIENTS, INNER, ON_BUILDER, ROWS } from './point-packs.mjs';
+import { CLIENT_CALL, HTTP_CLIENTS, INNER, ON_BUILDER } from './point-packs.mjs';
 import { pointKinds, RECEIVER_ROUTES, sends } from './points.mjs';
 import { controllerRoutes, endpointRoutes, extensionFinder } from './routes.mjs';
 import { withSchemas } from './schemas.mjs';
@@ -1222,7 +1223,7 @@ function spelled({ key, maybe, ...p }, { keys, several, wrapped, none }) {
   if (maybe && p.kind === 'http' && !keys.some(([url]) => [url].flat().some((c) => typeof c === 'string' && c.includes('/')))) return [];
   if (keys?.length > 1 && p.id) return spelled({ ...p, key }, {});
   if (!keys) return [{ ...p, ...(noPath(key) && { noPath: true }), parts: [...p.parts, { ref: 'expr', name: '?' }] }];
-  const inCell = p.parts[0]?.lit === CELL_SCOPE;
+  const inCell = p.compare === 'cells';
   const partOf = (c) => (typeof c === 'string' ? { lit: inCell ? c.replaceAll('/', INNER) : c } : c?.object ? { param: '{}' } : c?.id ? { param: 'id' } : c ?? { param: '?' });
   return keys.map((cells) => ({
     ...p, ...((several || wrapped) && { conf: 'inferred' }),
@@ -1254,7 +1255,7 @@ function globalNames(facts, filesOf, byClass, declared, extensions, origins) {
   const at = (file, name) => `${file}#${name}`;
   const values = new Map(facts.filter((f) => f.values).map((f) => [f.path, f.values]));
   const { wordOf, keyOf, actionOf, urlOf, methodOf, methodsOf } = keyReader(values, declared);
-  const readerOf = (p) => (NAMED_ONLY.has(p.kind) ? wordOf : p.kind !== 'state' ? urlOf : p.parts[0]?.lit === ACTION_SCOPE ? actionOf : keyOf);
+  const readerOf = (p) => (NAMED_ONLY.has(p.kind) ? wordOf : p.kind !== 'state' ? urlOf : p.compare === 'action' ? actionOf : (file, e) => keyOf(file, e, ROW_OF.get(p.rule)?.optionsKey));
   /** A point for every method its options may name. */
   const verbed = (file, { methodKey, ...p }) => {
     const methods = methodsOf(file, methodKey);
@@ -1302,23 +1303,25 @@ function globalNames(facts, filesOf, byClass, declared, extensions, origins) {
   const doubtful = [];
   /** The points of a key, as far as what is called is of the library of its rule. */
   const ofLibrary = (file, { origin, ...p }) => {
-    const row = LIBRARY_ROWS.get(p.rule);
+    const row = ROW_OF.get(p.rule);
     const read = p.key ? readerOf(p)(file, p.key) : null;
     const made = () => (read ? spelled(p, read) : [p]);
     const from = origins.of(file, origin.of);
-    const says = verdictOf(row.library, from);
+    const says = verdictOf(row.library, from, origin.call);
     const quiet = says === 'no' && Boolean(from.here);
     if (says === 'yes' || (says === 'unknown' && row.library.distinct) || (sends(row) && read?.made)) return made();
     if ((says === 'unknown' || (quiet && sends(row))) && !read?.none) doubtful.push({ quiet, call: origin.call, library: row.library, points: (read && !read.keys ? [] : made()).map((q) => ({ ...q, file })), file, line: p.line });
     return [];
   };
+  /** A point with how its key is compared, which its rule says: the cached facts hold the rule alone. */
+  const compared = (p) => { const compare = ROW_OF.get(p.rule)?.compare; return compare ? { ...p, compare } : p; };
   const points = facts.flatMap((f) => {
     const use = usedBy(f);
     const nameOf = (name) => use(name) ?? name;
     const sent = sentThrough(f);
     // `api.get('/x')` of a whole module is its function `get`, no verb of a client
     const followed = (p) => p.rule === CLIENT_CALL && sent.some((h) => h.line === p.line && h.to.startsWith(`${p.base}.`));
-    return [...sent.flatMap((h) => h.points), ...(f.points ?? []).filter((p) => !followed(p)).flatMap((p) => (p.methodKey ? verbed(f.path, p) : [p])).flatMap((p) => (p.origin ? ofLibrary(f.path, p) : p.key ? spelled(p, readerOf(p)(f.path, p.key)) : [p])).flatMap((p) => {
+    return [...sent.flatMap((h) => h.points), ...(f.points ?? []).filter((p) => !followed(p)).map(compared).flatMap((p) => (p.methodKey ? verbed(f.path, p) : [p])).flatMap((p) => (p.origin ? ofLibrary(f.path, p) : p.key ? spelled(p, readerOf(p)(f.path, p.key)) : [p])).flatMap((p) => {
       const whole = routed(f.path, p);
       if (whole) return whole;
       if (ON_BUILDER.has(p.rule)) {
@@ -1355,7 +1358,7 @@ function globalNames(facts, filesOf, byClass, declared, extensions, origins) {
   });
   const isKnown = knownKeys(points);
   // where nothing is of a library, a name it has as well says nothing
-  const known = new Set(points.map((p) => LIBRARY_ROWS.get(p.rule)?.library.name));
+  const known = new Set(points.map((p) => ROW_OF.get(p.rule)?.library.name));
   const isUsed = new Map();
   const used = (library) => { const { name } = library; if (!isUsed.has(name)) isUsed.set(name, known.has(name) || facts.some((f) => f.lang === 'js' && usesLibrary(library, f.imports))); return isUsed.get(name); };
   for (const { points: own, quiet, library, ...at } of doubtful) {
@@ -1366,7 +1369,7 @@ function globalNames(facts, filesOf, byClass, declared, extensions, origins) {
   return { points, unsure: unsure.list() };
 }
 
-const LIBRARY_ROWS = new Map(ROWS.filter((r) => r.library).map((r) => [r.rule, r]));
+const ROW_OF = new Map(LIBRARY_ROWS.map((r) => [r.rule, r]));
 
 /** Counts calls by what they may be of, each place once, with the first for an example. */
 function unsureCounter() {

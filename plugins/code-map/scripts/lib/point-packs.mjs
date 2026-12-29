@@ -1,7 +1,8 @@
 /**
  * Integration point patterns — framework knowledge as data, one row per way a library writes a
- * call, a route, a table mapping or a state key. points.mjs reads sites from the syntax tree and
- * turns the sites a row matches into points; link.mjs joins them.
+ * call, a route or a table mapping. points.mjs reads sites from the syntax tree and
+ * turns the sites a row matches into points; link.mjs joins them. The rows of state libraries are not here:
+ * they come from the packs under scripts/packs (pack-schema.mjs), in this same form.
  *
  * A row:
  * - `langs` the grammar families it reads (points.mjs FAMILIES)
@@ -25,21 +26,8 @@
  *     `$file` the URL the file's path spells, an `index` file naming its directory; any other
  *     `$`-text spells the key from the site's names `$name`, `$cls`, `$fn` (`$cls.$name`) and
  *     `$tail`, the receiver past its root with `/` between; a missing name drops the row.
- *   - `segments` the key is an array, one segment per element; a name past the first, an object or
- *     anything else is a parameter
- *   - `selector` the key is the path the function passed returns, past its parameter and without a
- *     method called at the end (`(s) => s.todos.items` → `todos/items`); anything but a function
- *     drops the row
- *   - `named` the key is what the name passed stands for (`A.load.fulfilled`), or the call, the class or the
- *     object with a `type` passed makes (`dispatch(A.load())`), wherever it is declared; anything else drops the row
  *   - `ref` the key is the name of a document passed by name, its last name only (`ops.GetTodos` →
  *     `GetTodos`); anything but a name drops the row
- *   - `each` a point for every element of an array key (or of the one a function returns); an object
- *     element is keyed by the fields named, in order
- *   - `options` where the key is not written, the first argument may be options made elsewhere: a call, an
- *     object they are spread into, or a name if the callee comes from a package this regex takes
- *   - `prefix` a state write reaches every key under its own: `true`, the name of an option that
- *     turns it off when `true` (`exact`), or `partial` — an `each` element naming fewer fields
  *   - `nest` regex on the names of the calls around this one whose first argument is a key it
  *     sits under (a nested route config)
  *   - `unsaid` the site gives a key it does not write out, so what is based on it has none either: a
@@ -70,19 +58,11 @@
  *   - `schema` the argument, named argument or list of either naming the schema a table is in
  *   - `entity` a table mapping's class: `$cls`, `$typeArg0` a member type's first type argument
  *     (`DbSet<User>`), `$recvType` the type argument on the receiver (`Entity<Order>()`)
- * - `library` whose call it is (LIBRARIES): its `name`, its `packages`, and `only` the ways from what they export to it where
- *   another thing of theirs has the name as well. A call of anything else is no point of the row. One whose origin no file says
- *   is, where the name is `distinct`; else only if its key turns out to be one of the library's (origins.mjs, graph.mjs)
- * - `apart` the call is read once for each argument, as if it were the only one: `all` of them, or `front`,
- *   all but the last — the function they are handled by. Every row that could take the call says the same
  * - `anyCase` a route that takes a URL in any case
- * - `also` the site is a point of this row besides the one it is of another
  * - `mounted` a prefix reached only through its mounts — a router
  * - `tokens` `aspnet`: route tokens and rooted templates, those of a class prefix left for routes.mjs; `sveltekit`: a rest parameter that also
  *   matches no segment; `snake`: Spring Boot's default table naming (`UserAccount` → `user_account`); `graphql`: an operation document keyed by its root type and first root field
  * - `conf` inferred when a convention, not the code, supplies the key
- * - `scope` the first segment of a state key, so one library's keys never meet another's; a point
- *   under a base takes its base's
  * - role `schema` is the default schema of the tables around it (schemas.mjs)
  * - role `escape` marks where a kind's keys leave the code (raw SQL, conventional routing, a mediator
  *   dispatch): it is keyed by the callee's name, makes
@@ -110,35 +90,10 @@ const ASPNET_VERB = '^Http(Get|Post|Put|Patch|Delete|Head|Options)$';
 export const CONTROLLER_BASE = /^(Controller|ControllerBase|ApiController|ODataController)$/;
 const TRPC_ROUTER = '^([\\w$]+\\.)?(router|createTRPCRouter)$';
 const GQL_ROOT = '^(Query|Mutation|Subscription)$';
-/** The first segment of a key that is an array, compared cell by cell. */
-export const CELL_SCOPE = 'query';
-/** A slash within a cell of such a key, which parts no cells. */
+/** A slash within a cell of a key compared cell by cell, which parts no cells. */
 export const INNER = '\u0004';
-const LIBRARIES = {
-  query: { name: 'tanstack-query', packages: ['@tanstack/react-query', '@tanstack/query-core', '@tanstack/vue-query', '@tanstack/solid-query', '@tanstack/svelte-query', '@tanstack/angular-query-experimental', 'react-query', '@lukemorales/query-key-factory'] },
-  swr: { name: 'swr', packages: ['swr'] },
-  redux: { name: 'redux', packages: ['@reduxjs/toolkit', 'react-redux', 'redux', 'redux-thunk', '@ngrx/store', '@ngrx/effects', '@ngrx/signals'] },
-  graphql: { name: 'graphql', packages: ['@apollo/client', '@apollo/react-hooks', 'apollo-angular', 'urql', '@urql/core'] },
-};
-const distinct = (library) => ({ library: { ...library, distinct: true } });
-/** Every package of the libraries above. */
-export const LIBRARY_PACKAGES = new Set(Object.values(LIBRARIES).flatMap((l) => l.packages));
 /** What a call on an object imported from a package is a request of; of another package it may be anything. */
 export const HTTP_CLIENTS = /^(axios|ky|ofetch|got|superagent|needle|undici|wretch|k6\/http|jquery|@angular\/common\/http)(\/|$)/;
-const QUERY = { langs: JS, kind: 'state', scope: CELL_SCOPE, ...distinct(LIBRARIES.query) };
-/** What another library calls `useQuery` takes a document by its name. */
-const OPTIONS = { key: 'queryKey', segments: true, options: '^(@tanstack/|react-query$)' };
-/** The first segment of an action's key. */
-export const ACTION_SCOPE = 'action';
-const ACTION = { langs: JS, kind: 'state', scope: ACTION_SCOPE, ...distinct(LIBRARIES.redux) };
-/** The first segment of a key SWR compares whole, its query string included. */
-export const WHOLE_SCOPE = 'swr';
-const SWR = { langs: JS, kind: 'state', scope: WHOLE_SCOPE };
-const STORE = { langs: JS, kind: 'state', scope: 'store', ...distinct(LIBRARIES.redux) };
-const DOCUMENT = { langs: JS, kind: 'state', scope: 'document', conf: 'inferred', ...distinct(LIBRARIES.graphql) };
-/** Names many other things have as well. */
-const SHARED = { library: LIBRARIES.redux };
-const DISPATCH = '(^|\\.)dispatch$';
 const EF_SOURCE = `^(?!.*${EF_GENERATED})`;
 const ESCAPE = { kind: 'table', role: 'escape', take: {} };
 
@@ -260,45 +215,6 @@ export const ROWS = [
   { rule: 'jpa-native-sql', ...ESCAPE, langs: JVM, match: { site: 'call', callee: '\\.createNative\\w*Query$' } },
   { rule: 'py-raw-sql', ...ESCAPE, langs: PY, match: { site: 'call', callee: '^(sa\\.|sqlalchemy\\.)?text$|(^|\\.)cur(sor)?\\.(execute|executemany)$|\\.objects\\.raw$' } },
   { rule: 'js-raw-sql', ...ESCAPE, langs: JS, match: { site: 'call', callee: '\\.\\$(queryRaw|executeRaw)(Unsafe)?$|^(?!String\\.)[\\w$.]*\\.raw$|(^|\\.)sequelize\\.query$|^sql(\\.raw|\\.unsafe)?$|(^|\\.)([dD]ataSource|[mM]anager|queryRunner)\\.query$' } },
-
-  // --- FE state: TanStack Query keys, read by hooks and filled or invalidated through the client ---
-  { rule: 'tanstack-read', ...QUERY, role: 'read', match: { site: 'call', callee: '^(useQuery|useSuspenseQuery|useInfiniteQuery|useSuspenseInfiniteQuery|queryOptions|infiniteQueryOptions)$' }, take: OPTIONS },
-  { rule: 'tanstack-get', ...QUERY, role: 'read', match: { site: 'call', callee: '(^|\\.)(getQueryData|getQueryState)$' }, take: { key: 0, segments: true } },
-  { rule: 'tanstack-set', ...QUERY, role: 'write', match: { site: 'call', callee: '(^|\\.)setQueryData$' }, take: { key: 0, segments: true } },
-  { rule: 'tanstack-fetch', ...QUERY, role: 'write', match: { site: 'call', callee: '(^|\\.)(fetchQuery|prefetchQuery|ensureQueryData|fetchInfiniteQuery|prefetchInfiniteQuery)$' }, take: { ...OPTIONS, options: '' } },
-  { rule: 'tanstack-filter', ...QUERY, role: 'write', match: { site: 'call', callee: '(^|\\.)(invalidateQueries|refetchQueries|resetQueries|removeQueries|setQueriesData)$' }, take: { key: ['queryKey', 0], segments: true, optional: true, prefix: 'exact' } },
-
-  // --- FE state: SWR keys, which are the URL asked for; the `mutate` a hook gives takes data and no key ---
-  { rule: 'swr-read', ...SWR, role: 'read', also: true, ...distinct(LIBRARIES.swr), match: { site: 'call', callee: '^(useSWR|useSWRImmutable)$' }, take: { key: 0, segments: true } },
-  { rule: 'swr-mutate', ...SWR, role: 'write', match: { site: 'call', callee: '^mutate$' }, take: { key: 0, segments: true }, library: { ...LIBRARIES.swr, only: ['mutate', 'useSWRConfig().mutate'] } },
-
-  // --- FE state: RTK Query cache tags, `type` then `id` ---
-  { rule: 'rtkq-provides', langs: JS, kind: 'state', scope: 'tag', role: 'read', match: { site: 'key', callee: '^providesTags$' }, take: { key: 0, each: ['type', 'id'] } },
-  { rule: 'rtkq-invalidates', langs: JS, kind: 'state', scope: 'tag', role: 'write', match: { site: 'key', callee: '^invalidatesTags$' }, take: { key: 0, each: ['type', 'id'], prefix: 'partial' } },
-
-  // --- FE state: Redux and NgRx action types, handled and sent by the creator, whose type value-packs.mjs tells ---
-  { rule: 'redux-thunk', ...ACTION, role: 'write', match: { site: 'call', callee: '^createAsyncThunk$' }, take: { key: 0, literal: true, follow: true, prefix: true } },
-  { rule: 'action-case-type', ...ACTION, role: 'read', apart: 'front', match: { site: 'call', callee: '(^|\\.)addCase$' }, take: { key: 0, literal: true } },
-  { rule: 'action-case', ...ACTION, role: 'read', apart: 'front', match: { site: 'call', callee: '(^|\\.)addCase$' }, take: { key: 0, named: true } },
-  { rule: 'action-on-type', ...ACTION, ...SHARED, role: 'read', apart: 'front', match: { site: 'call', callee: '^on$' }, take: { key: 0, literal: true } },
-  { rule: 'action-on', ...ACTION, ...SHARED, role: 'read', apart: 'front', match: { site: 'call', callee: '^on$' }, take: { key: 0, named: true } },
-  { rule: 'action-filter-type', ...ACTION, role: 'read', apart: 'all', match: { site: 'call', callee: '^ofType$' }, take: { key: 0, literal: true } },
-  { rule: 'action-filter', ...ACTION, role: 'read', apart: 'all', match: { site: 'call', callee: '^ofType$' }, take: { key: 0, named: true } },
-  { rule: 'action-any-of', ...ACTION, role: 'read', apart: 'all', match: { site: 'call', callee: '^isAnyOf$' }, take: { key: 0, named: true } },
-  { rule: 'dispatch-type', ...ACTION, ...SHARED, role: 'write', match: { site: 'call', callee: DISPATCH }, take: { key: 'type', literal: true } },
-  { rule: 'dispatch', ...ACTION, ...SHARED, role: 'write', match: { site: 'call', callee: DISPATCH }, take: { key: 0, named: true, prefix: true } },
-
-  // --- FE state: store paths, owned by a slice or feature name and read by selectors ---
-  { rule: 'store-slice', ...STORE, role: 'write', match: { site: 'call', callee: '^(createSlice|createFeature)$' }, take: { key: 'name', literal: true, follow: true, prefix: true } },
-  { rule: 'store-feature', ...STORE, role: 'write', match: { site: 'call', callee: '^(StoreModule\\.forFeature|provideState)$' }, take: { key: [0, 'name'], literal: true, follow: 'text', prefix: true } },
-  { rule: 'store-feature-selector', ...STORE, role: 'read', match: { site: 'call', callee: '^createFeatureSelector$' }, take: { key: 0, literal: true, follow: true } },
-  { rule: 'store-select', ...STORE, role: 'read', match: { site: 'call', callee: '^use\\w*Selector$' }, take: { key: 0, selector: true } },
-  { rule: 'store-select-on', ...STORE, ...SHARED, role: 'read', match: { site: 'call', callee: '^(.*\\.)?select$' }, take: { key: 0, selector: true } },
-  { rule: 'store-selector-var', ...STORE, role: 'read', conf: 'inferred', match: { site: 'var', callee: '^select[A-Z]' }, take: { key: 0, selector: true } },
-
-  // --- FE state: GraphQL client caches, keyed by the name of the document a query reads ---
-  { rule: 'gql-cache-read', ...DOCUMENT, role: 'read', match: { site: 'call', callee: '^(useQuery|useLazyQuery|useSuspenseQuery|useBackgroundQuery|useSubscription)$|(^|\\.)(readQuery|watchQuery)$' }, take: { key: [0, 'query'], ref: true } },
-  { rule: 'gql-cache-write', ...DOCUMENT, role: 'write', match: { site: 'call', callee: '(^|\\.)(writeQuery|updateQuery)$' }, take: { key: [0, 'query'], ref: true } },
 
   // --- FE HTTP clients ---
   { rule: 'fetch', langs: JS, kind: 'http', role: 'call', match: { site: 'call', callee: '^(fetch|\\$fetch|ofetch|useFetch|useLazyFetch)$' }, take: { key: 0, method: 'opt:method|GET', over: BASES } },

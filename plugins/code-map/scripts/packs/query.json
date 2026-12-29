@@ -1,0 +1,39 @@
+{
+  "format": 1,
+  "name": "query",
+  "packages": {
+    "@tanstack/react-query": "*", "@tanstack/query-core": "*", "@tanstack/vue-query": "*", "@tanstack/solid-query": "*",
+    "@tanstack/svelte-query": "*", "@tanstack/angular-query-experimental": "*", "react-query": "*", "@lukemorales/query-key-factory": "*"
+  },
+  "optionsKey": "queryKey",
+  "points": [
+    {
+      "call": ["useQuery", "useSuspenseQuery", "useInfiniteQuery", "useSuspenseInfiniteQuery", "queryOptions", "infiniteQueryOptions"],
+      "role": "read", "compare": "cells", "distinct": true, "key": "queryKey"
+    },
+    {
+      "method": ["getQueryData", "getQueryState"], "on": ["useQueryClient", "injectQueryClient", "QueryClient"],
+      "role": "read", "compare": "cells", "distinct": true, "key": 0
+    },
+    {
+      "method": "setQueryData", "on": ["useQueryClient", "injectQueryClient", "QueryClient"],
+      "role": "write", "compare": "cells", "distinct": true, "key": 0
+    },
+    {
+      "method": ["fetchQuery", "prefetchQuery", "ensureQueryData", "fetchInfiniteQuery", "prefetchInfiniteQuery"],
+      "on": ["useQueryClient", "injectQueryClient", "QueryClient"],
+      "role": "write", "compare": "cells", "distinct": true, "key": "queryKey"
+    },
+    {
+      "method": ["invalidateQueries", "refetchQueries", "resetQueries", "removeQueries", "setQueriesData"],
+      "on": ["useQueryClient", "injectQueryClient", "QueryClient"],
+      "role": "write", "compare": "cells", "distinct": true, "key": ["queryKey", 0], "optional": true, "prefix": "exact"
+    }
+  ],
+  "values": [
+    { "call": "queryOptions", "is": "argument" },
+    { "call": "infiniteQueryOptions", "is": "argument" },
+    { "call": "createQueryKeys", "is": "queryKeys" }
+  ],
+  "gaps": ["the keys in the array useQueries is given", "clear() of the client, which empties all of it"]
+}

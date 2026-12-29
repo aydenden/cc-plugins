@@ -1,0 +1,47 @@
+{
+  "format": 1,
+  "name": "redux",
+  "packages": {
+    "@reduxjs/toolkit": "*", "react-redux": "*", "redux": "*", "redux-thunk": "*",
+    "@ngrx/store": "*", "@ngrx/effects": "*", "@ngrx/signals": "*"
+  },
+  "points": [
+    { "call": "createAsyncThunk", "role": "write", "compare": "action", "distinct": true, "key": 0, "literal": true, "follow": true, "prefix": true },
+    { "method": "addCase", "on": "ActionReducerMapBuilder", "role": "read", "compare": "action", "distinct": true, "perArgument": "front", "key": 0, "literal": true },
+    { "method": "addCase", "on": "ActionReducerMapBuilder", "role": "read", "compare": "action", "distinct": true, "perArgument": "front", "key": 0, "named": true },
+    { "call": "on", "role": "read", "compare": "action", "perArgument": "front", "key": 0, "literal": true },
+    { "call": "on", "role": "read", "compare": "action", "perArgument": "front", "key": 0, "named": true },
+    { "call": "ofType", "role": "read", "compare": "action", "distinct": true, "perArgument": "all", "key": 0, "literal": true },
+    { "call": ["ofType", "isAnyOf"], "role": "read", "compare": "action", "distinct": true, "perArgument": "all", "key": 0, "named": true },
+    { "call": ["useDispatch()", "useDispatch.withTypes()()", "Dispatch#", "ThunkDispatch#", "ActionsSubject#.next"], "role": "write", "compare": "action", "key": "type", "literal": true },
+    {
+      "method": "dispatch",
+      "on": ["Store", "MockStore", "configureStore", "createStore", "legacy_createStore", "useStore", "useStore.withTypes()", "EnhancedStore", "MiddlewareAPI", "ReducerManagerDispatcher", "ActionsSubject", "Dispatcher"],
+      "role": "write", "compare": "action", "key": "type", "literal": true
+    },
+    { "call": ["useDispatch()", "useDispatch.withTypes()()", "Dispatch#", "ThunkDispatch#", "ActionsSubject#.next"], "role": "write", "compare": "action", "key": 0, "named": true, "prefix": true },
+    {
+      "method": "dispatch",
+      "on": ["Store", "MockStore", "configureStore", "createStore", "legacy_createStore", "useStore", "useStore.withTypes()", "EnhancedStore", "MiddlewareAPI", "ReducerManagerDispatcher", "ActionsSubject", "Dispatcher"],
+      "role": "write", "compare": "action", "key": 0, "named": true, "prefix": true
+    },
+    { "call": ["createSlice", "createFeature"], "role": "write", "compare": "path", "distinct": true, "key": "name", "prefix": true },
+    { "call": ["StoreModule.forFeature", "provideState"], "role": "write", "compare": "path", "distinct": true, "key": [0, "name"], "follow": "text", "prefix": true },
+    { "call": "createFeatureSelector", "role": "read", "compare": "path", "distinct": true, "key": 0 },
+    { "call": ["useSelector", "useSelector.withTypes()", "use*Selector"], "role": "read", "compare": "path", "distinct": true, "key": 0, "selector": true },
+    { "call": "select", "role": "read", "compare": "path", "key": 0, "selector": true },
+    { "method": "select", "on": ["Store", "MockStore"], "role": "read", "compare": "path", "key": 0, "selector": true },
+    { "variable": "select*", "role": "read", "compare": "path", "key": 0, "selector": true }
+  ],
+  "values": [
+    { "call": "createAction", "type": "$0" },
+    { "call": "createAsyncThunk", "type": "$0", "members": ["pending", "fulfilled", "rejected"] },
+    { "call": "createAsyncThunk.withTypes", "gives": "createAsyncThunk" },
+    { "call": "createSlice", "type": "$name/$member", "under": "actions", "members": ["pending", "fulfilled", "rejected"] },
+    { "call": "buildCreateSlice", "gives": "createSlice" },
+    { "call": "createActionGroup", "type": "[$source] $member", "each": "events" },
+    { "call": "eventGroup", "type": "[$source] $member" },
+    { "call": "@ngrx/signals/events#event", "type": "$0" }
+  ],
+  "gaps": ["a piece of state named by the key of a reducer map"]
+}

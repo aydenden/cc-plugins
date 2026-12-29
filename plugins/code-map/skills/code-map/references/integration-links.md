@@ -46,11 +46,15 @@ import 가 잇지 않는 파일 사이의 연결 — 프론트 호출과 그 요
 - 값을 모르는 칸은 `:param` 이다. 첫 칸을 모르면 `dynamic-key` 로 남는다.
 - 상태 키(`state`)는 한 앱 안에서만 잇는다. 가장 가까운 `package.json` 이 같거나, 두 패키지에 import 로 함께 닿는 패키지가 있으면 한 앱으로 본다. `package.json` 하나를 나눠 쓰는 Nx·Angular 작업 공간에서는 `project.json` 과 `angular.json` 에 application 으로 적힌 폴더가 앱의 경계다. 다른 앱만 읽는 키는 읽는 곳이 없는 키와 같아 `unresolved` 에 남지 않는다.
 - 테스트 파일(`*.test.*`, `*.spec.*`)의 상태는 그 파일 안에만 있다. 서로 다른 테스트 파일끼리는 잇지 않고, 테스트가 키 없이 부른 `refetchQueries()` 도 앱의 쿼리에 잇지 않는다. 테스트가 키를 적어 부른 것은 제품 코드에 잇는다.
-- TanStack Query 의 배열 키는 칸 단위로 견준다. `['/api/users']` 는 `['/api/users/roles']` 의 앞부분이 아니다. 객체로 적은 칸과 `id`·`userId`·`did`·`uuid` 처럼 이름이 id 인 값의 칸은 잇지 않는다. 이름으로 알 수 없는 값의 칸은 무엇과도 맞으므로, `['todos', filter]` 는 둘 다에 이어진다. `['todos', ...keys]` 의 `keys` 가 매개변수이고 타입에 `[id: string, …]` 처럼 튜플이 적혀 있으면 첫 칸이 글자인 것으로 본다. 이름 붙인 타입은 따라가지 않는다.
+- 상태 키를 견주는 방식은 라이브러리의 묶음(`scripts/packs/*.json`)이 정한다. 어떤 함수가 읽고 쓰는지, 읽지 않는 것(`gaps`)도 거기에 있다. 방식이 다른 키는 서로 이어지지 않는다.
+  - `cells`(TanStack Query, RTK Query 태그): 배열을 칸마다 견준다. 아래 항목이 그 규칙이다.
+  - `whole`(SWR): 키를 쿼리 문자열까지 통째로 견준다. `useSWR(키)` 는 HTTP 호출이기도 하다.
+  - `path`(Redux·NgRx 의 store): slice·feature 의 이름을 쓰는 곳은 그 아래를 읽는 셀렉터 전부에 닿는다.
+  - `action`(Redux·NgRx 의 액션): 만드는 함수, 클래스의 `type` 필드(`new Load()`), `{ type: 상수 }` 객체를 따라가 타입으로 견준다. 보낸 것이 함수(thunk)로 풀리면 액션이 아니므로 `unresolved` 에 남기지 않는다. 저장소가 만든 `dispatch` 도 라이브러리가 만든 액션이나 처리하는 곳이 있는 타입을 받으면 보내는 곳으로 친다.
+  - `declaration`(GraphQL 캐시): 문서의 이름으로 견준다.
+- 칸으로 견주는 키에서 `['/api/users']` 는 `['/api/users/roles']` 의 앞부분이 아니다. 객체로 적은 칸과 `id`·`userId`·`did`·`uuid` 처럼 이름이 id 인 값의 칸은 잇지 않는다. 이름으로 알 수 없는 값의 칸은 무엇과도 맞으므로, `['todos', filter]` 는 둘 다에 이어진다. `['todos', ...keys]` 의 `keys` 가 매개변수이고 타입에 `[id: string, …]` 처럼 튜플이 적혀 있으면 첫 칸이 글자인 것으로 본다. 이름 붙인 타입은 따라가지 않는다.
 - 상태 라이브러리의 호출은 이름이 아니라 출처로 알아본다. import, 변수에 담은 값, 타입, 클래스 필드, `inject(Store)`, 받은 것을 그대로 넘기는 함수를 다른 파일까지 따라간다. 다른 패키지나 저장소가 만든 것이면 뺀다. 출처를 알 수 없으면 `invalidateQueries` 처럼 그 라이브러리에만 있는 이름은 지점으로 치고, `dispatch`·`on`·`mutate`·`select` 처럼 흔한 이름은 출처를 아는 지점과 키가 같거나 라이브러리가 만든 액션을 받을 때만 친다. 나머지는 `unsure` 다. 저장소에 그 라이브러리가 없으면 세지 않는다.
 - `ComponentStore` 를 상속한 클래스의 `this.select` 는 자기 상태를 고르는 것이라 `state` 로 치지 않는다.
-- 액션은 만드는 함수(`createAction` 등), 클래스의 `type` 필드(`new Load()`), `{ type: 상수 }` 객체를 따라가 타입으로 잇는다. 보낸 것이 함수(thunk)로 풀리면 액션이 아니므로 `unresolved` 에 남기지 않는다. 저장소가 만든 `dispatch` 도 라이브러리가 만든 액션이나 처리하는 곳이 있는 타입을 받으면 보내는 곳으로 친다.
-- SWR 의 `useSWR(키)` 는 HTTP 호출이면서 상태를 읽는 곳이다. `mutate(키)` 와는 쿼리 문자열까지 통째로 같을 때만 잇는다. 훅이 돌려준 `mutate(데이터)` 와 `mutate` 를 감싼 저장소의 함수는 읽지 않는다.
 - `x.get(글자)` 처럼 아무 객체에나 있는 이름은 `x` 가 HTTP 클라이언트로 풀리거나 글자가 URL 꼴일 때만 HTTP 호출로 친다. `new Map()`·`new Headers()` 처럼 언어의 클래스로 만든 객체의 `get` 은 빼고, 적힌 글자에 `/` 가 없고 첫 값도 모르는 `x.get(prefix + '.name')` 은 URL 로 보지 않는다. 그래서 `cy.get('.btn')`, `redis.get('import:…')` 는 `unresolved` 에도 남지 않는다. HTTP 클라이언트로 알려지지 않은 패키지에서 가져온 객체(`msw` 의 `http.get('/api/…')`)는 `unsure` 로 센다.
 - `apiFetch('/api/…')` 처럼 저장소의 함수가 받은 경로를 `fetch`·`axios` 로 보내면 그 함수를 부르는 곳을 HTTP 호출로 친다. 감싼 함수를 다시 감싸도 따라가고, 앞에 붙는 base 와 메서드도 함께 푼다. 링크는 추정이다. `api.apiFetch(…)` 처럼 `import * as api` 로 불러도 된다. 파일의 최상위에 선언한 함수만 읽는다. 클래스의 메서드와, URL 이 그 자리에 적혀 있지 않은데 이름에 `fetch`·`request`·`http`·`api` 도 없는 함수의 호출은 읽지 않는다.
 - 경로의 글자 바로 뒤에 붙은 값은 쿼리 문자열일 수 있다. `/folders/count${query}` 는 `/folders/count` 라우트가 있으면 그쪽에 잇고, 없으면 칸 전체를 값으로 보아 `/folders/{id}` 에 잇는다.
@@ -72,4 +76,4 @@ import 가 잇지 않는 파일 사이의 연결 — 프론트 호출과 그 요
 
 무엇과도 맞아 버리는 것은 잇지 않는다: 경로가 매개변수뿐인 라우트(prefix 를 못 찾은 `/:id`, 루트 `/`)는 `no-literal` 로 unresolved 에 남고, 런타임이 모든 객체에 주는 이벤트(`close`·`error`·`data`·`exit` 등)는 이름이 같아도 잇지 않으며, 클라이언트를 모르는 `x.get('key')` 는 문자열에 `/` 가 있을 때만 HTTP 호출로 본다. EF 가 마이그레이션마다 쓰는 스냅샷 파일의 테이블 매핑은 읽지 않는다. 다른 서비스의 도메인이 적힌 URL(`https://api.example.dev/users`)은 경로가 같아도 저장소의 라우트에 잇지 않는다. `localhost`, 점이 없는 이름, IP, 예시용 도메인은 저장소의 서버일 수 있어 잇는다. 이름이 같아도 스키마가 다른 테이블은 잇지 않는다.
 
-지원하는 라이브러리·프레임워크 목록과 행 형식은 `scripts/lib/point-packs.mjs` 머리 주석이 정한다.
+프레임워크의 행과 그 형식은 `scripts/lib/point-packs.mjs` 가, 상태 라이브러리의 묶음과 그 형식은 `scripts/packs/*.json` 과 `scripts/lib/pack-schema.mjs` 의 머리 주석이 정한다.

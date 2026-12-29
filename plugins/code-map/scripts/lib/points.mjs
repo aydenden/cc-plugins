@@ -3,14 +3,15 @@
  * across files.
  *
  * Each grammar family has an adapter that reads the tree into sites of one shape — a call, an
- * annotation (decorator, attribute, annotation), a class member — and the rows of point-packs.mjs
- * turn the sites they match into points. Framework knowledge lives in the rows only.
+ * annotation (decorator, attribute, annotation), a class member — and the rows of point-packs.mjs and of the
+ * packs of state libraries (library-packs.mjs) turn the sites they match into points. Framework knowledge lives in the rows only.
  */
 
 import { IN_BODY, namesId, exprOf, keptAction, keptKey, keptOptions, leads, scopeAt } from './exprs.mjs';
 import { appPrefixOf, endpointGroupOf, endpointOf } from './fast-endpoints.mjs';
+import { LIBRARY_ROWS } from './library-packs.mjs';
 import { originOf, settledInFile, verdictOf } from './origins.mjs';
-import { ACTION_SCOPE, CELL_SCOPE, CLIENT_CALL, INNER, ROWS } from './point-packs.mjs';
+import { CLIENT_CALL, INNER, ROWS } from './point-packs.mjs';
 import { builderOf, extensionOf, groupOf, mountOf } from './route-groups.mjs';
 import { routeTokens } from './route-tokens.mjs';
 import { mayBeUrl, pathOnly, wrapsOf } from './urls.mjs';
@@ -608,7 +609,7 @@ const plans = new Map();
 function planOf(family) {
   if (!plans.has(family)) {
     const T = ADAPTERS[family];
-    const rows = ROWS.filter((r) => r.langs.includes(family));
+    const rows = [...ROWS, ...LIBRARY_ROWS].filter((r) => r.langs.includes(family));
     const kinds = new Set(rows.map((r) => r.match.site));
     const readers = [['call', T.calls, callSite], ['ann', T.anns, annSite], ['member', T.members, memberSite], ['var', T.vars, varSite], ['key', T.keys, keySite]]
       .filter(([kind, types]) => kinds.has(kind) && types?.length);
@@ -628,7 +629,7 @@ function planOf(family) {
       return [rule, limited ? new RegExp(rs.map((r) => `(?:${r.match.callee})`).join('|')) : null];
     }));
     plans.set(family, {
-      family, T, rows, kinds, readers, byType, keys, types, fromRows, binders, also: rows.filter((r) => r.also),
+      family, T, rows, kinds, readers, byType, keys, types, fromRows, binders,
       gates: gatesOf(family, rows), callTypes: new Set(kinds.has('call') ? T.calls : []),
     });
   }
@@ -832,13 +833,16 @@ function nested(parts, s, nest) {
   return keys.flatMap((k, i) => (i ? [lit('/'), ...k] : k));
 }
 
+/** The parts of one cell: a slash in its text parts no cells. */
+const inCell = (parts) => parts.map((p) => ('lit' in p ? lit(p.lit.replaceAll('/', INNER)) : p));
+
 /**
  * A key written as an array, one segment per element: a name past the first is a parameter, and
  * so is an object (`{ id }`) or anything else; a key that is not an array is spelled as written,
  * or stands as a reference when it cannot be.
  */
 function segmentParts(a, cells) {
-  const whole = (ps) => ps.map((p) => (cells && 'lit' in p ? lit(p.lit.replaceAll('/', INNER)) : p));
+  const whole = (ps) => (cells ? inCell(ps) : ps);
   if (!a?.arr) return a?.parts ? whole(a.parts) : [{ ref: 'expr', name: '?' }];
   return a.arr.flatMap((e, i) => {
     let ps;
@@ -848,12 +852,14 @@ function segmentParts(a, cells) {
   });
 }
 
-const GRAPHQL_TAG = /(^|\.)(gql|graphql)$/;
-
 /** The options made elsewhere that a call is given in place of a key, as an expression; undefined where it is given none. */
-function optionsOf(s, from) {
+function optionsOf(row, s) {
   const [a] = s.args;
-  if (!a?.node || GRAPHQL_TAG.test(a.call ?? '') || (nameIn(a) ? !re(from).test(s.origin?.imp ?? '') : !a.call && !(a.obj && a.node.namedChildren.some((c) => c.type === 'spread_element')))) return undefined;
+  // a tagged template is a text, whatever its tag makes of it
+  if (!a?.node || a.node.childForFieldName('arguments')?.type === 'template_string') return undefined;
+  // a name passed to a function many libraries have may be anything
+  if (nameIn(a)) { if (!s.recv && verdictOf(row.library, settledInFile(s.origin), s.name) !== 'yes') return undefined; }
+  else if (!a.call && !(a.obj && a.node.namedChildren.some((c) => c.type === 'spread_element'))) return undefined;
   return keptOptions(exprOf(a.node, scopeAt(a.node)));
 }
 
@@ -912,9 +918,10 @@ function eachPoint(row, s, path) {
   return (a.arr ?? [a]).flatMap((e) => {
     let parts = [{ ref: 'expr', name: '?' }];
     let partial = false;
-    if (e.parts) [parts, partial] = [e.parts, t.each.length > 1];
+    const cell = (ps) => (row.compare === 'cells' ? inCell(ps) : ps);
+    if (e.parts) [parts, partial] = [cell(e.parts), t.each.length > 1];
     else if (e.obj) {
-      const fields = t.each.map((f) => e.obj[f]?.parts);
+      const fields = t.each.map((f) => e.obj[f]?.parts && cell(e.obj[f].parts));
       partial = fields.some((f) => !f);
       parts = fields.filter(Boolean).flatMap((ps, i) => (i ? [lit('/'), ...ps.map((p) => (p.ref ? { param: p.name } : p))] : ps));
     }
@@ -986,9 +993,9 @@ function pointOf(row, s, path) {
     if (!key) parts = [{ ref: 'expr', name: nameIn(a) ?? a.call ?? '?' }];
   } else if (t.key !== undefined && t.segments) {
     const a = argOf(from, t.key);
-    const options = a || t.options === undefined ? undefined : optionsOf(s, t.options);
+    const options = a || !t.options ? undefined : optionsOf(row, s);
     if (!a && options === undefined && !t.optional) return null;
-    parts = a || options === null ? segmentParts(a, row.scope === CELL_SCOPE) : [];
+    parts = a || options === null ? segmentParts(a, row.compare === 'cells') : [];
     key = a?.node && row.langs.includes('js') ? followed(a, parts) : options ?? null;
     if (key) parts = [];
   } else if (t.key !== undefined) {
@@ -1070,7 +1077,7 @@ export const partsAt = (n, grammar) => partsOf(n, ADAPTERS[FAMILIES[grammar]], n
  */
 export function pointKinds(grammar) {
   const family = FAMILIES[grammar];
-  return family ? [...new Set(ROWS.filter((r) => r.langs.includes(family)).map((r) => r.kind))] : [];
+  return family ? [...new Set(planOf(family).rows.map((r) => r.kind))] : [];
 }
 
 /** The rules of routes registered on a receiver, which may hold a prefix: `group.MapGet("open", …)`. */
@@ -1100,9 +1107,10 @@ function gatesFor(plan, callees) {
 function byOrigin(row, s, points) {
   if (!points.length) return points;
   if (row.rule === CLIENT_CALL) return settledInFile(s.origin)?.builtin ? [] : points;
-  if (!row.library) return points;
+  // a property or a variable is taken by its name
+  if (!row.library || s.site !== 'call') return points;
   const got = settledInFile(s.origin);
-  const says = got === undefined ? 'elsewhere' : verdictOf(row.library, got);
+  const says = got === undefined ? 'elsewhere' : verdictOf(row.library, got, s.name);
   if (says === 'yes' || (says === 'unknown' && row.library.distinct)) return points;
   // what is sent may still be an action of the library, whoever sends it
   if (says === 'no' && !(sends(row) && got.here)) return [];
@@ -1110,7 +1118,7 @@ function byOrigin(row, s, points) {
   return points.map((p) => ({ ...p, origin }));
 }
 /** Whether a row is of sending an action, which a function of the repository may do for a store it reaches itself. */
-export const sends = (row) => row.scope === ACTION_SCOPE && row.role === 'write' && !row.library.distinct;
+export const sends = (row) => row.compare === 'action' && row.role === 'write' && !row.library.distinct;
 
 const gates = new Map();
 
@@ -1178,7 +1186,7 @@ export function pointsOf(root, grammar, path, walk) {
   };
   const first = (s, boundBy, usable) => {
     for (const row of s.rows ?? rows) {
-      if (row.also || !usable(row) || !matches(row, s, boundBy, path)) continue;
+      if (!usable(row) || !matches(row, s, boundBy, path)) continue;
       const ps = pointsBy(row, s);
       if (ps.length) return { row, ps };
     }
@@ -1187,9 +1195,9 @@ export function pointsOf(root, grammar, path, walk) {
   // which rule bound each name, read first, for rows that ask what their receiver is
   const boundBy = new Map();
   for (const s of sites) {
-    const got = first(s, boundBy, (row) => !row.match.from);
+    const got = first(s, boundBy, (row) => !row.library && !row.match.from);
     if (got?.ps[0].id) boundBy.set(got.ps[0].id, got.row.rule);
   }
-  const also = (s) => plan.also.filter((row) => matches(row, s, boundBy, path)).flatMap((row) => pointsBy(row, s));
-  return sites.flatMap((s) => [...first(s, boundBy, () => true)?.ps ?? [], ...also(s)]).sort((a, b) => a.line - b.line);
+  // the key of a state may be the URL of a request as well: a site is a point of a library beside the one it is of another row
+  return sites.flatMap((s) => [...first(s, boundBy, (row) => !row.library)?.ps ?? [], ...first(s, boundBy, (row) => row.library)?.ps ?? []]).sort((a, b) => a.line - b.line);
 }

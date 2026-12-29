@@ -16,6 +16,7 @@ import { cacheSettings, isInside, planEviction } from './cache-policy.mjs';
 const LOCK = '.evict.lock';
 const STALE_LOCK_MS = 10 * 60 * 1000;
 const LIB_DIR = fileURLToPath(new URL('./', import.meta.url));
+const PACKS_DIR = fileURLToPath(new URL('../packs/', import.meta.url));
 const NODE_MODULES = fileURLToPath(new URL('../../node_modules/', import.meta.url));
 
 /**
@@ -54,10 +55,12 @@ export function readJson(file) {
   return JSON.parse(fs.readFileSync(file, 'utf8'));
 }
 
-/** Names the extractor that writes facts: its own code and the parser packages it loads. */
+/** Names the extractor that writes facts: its own code, the packs it reads by and the parser packages it loads. */
 export function extractorSalt() {
   const h = createHash('sha256');
-  for (const f of fs.readdirSync(LIB_DIR).filter((n) => n.endsWith('.mjs')).sort()) h.update(f).update(fs.readFileSync(path.join(LIB_DIR, f)));
+  for (const [dir, ext] of [[LIB_DIR, '.mjs'], [PACKS_DIR, '.json']]) {
+    for (const f of fs.readdirSync(dir).filter((n) => n.endsWith(ext)).sort()) h.update(f).update(fs.readFileSync(path.join(dir, f)));
+  }
   for (const pkg of ['web-tree-sitter', 'tree-sitter-wasm']) {
     h.update(`${pkg}@${readJson(path.join(NODE_MODULES, pkg, 'package.json'))?.version ?? 'none'}`);
   }

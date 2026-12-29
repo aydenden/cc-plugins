@@ -2,7 +2,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { VALUE_FIELDS, VALUE_ROWS } from '../lib/value-packs.mjs';
 import { keyReader } from '../lib/values.mjs';
 
 const text = (s) => ({ text: s });
@@ -15,7 +14,7 @@ const call = (name, ...args) => ({ call: name, ...(args.length && { args }) });
 function reader(values) {
   const names = new Set(Object.keys(values).map((n) => n.split('.')[0]));
   const { keyOf } = keyReader(new Map([['a.ts', values]]), (file, name) => (name.startsWith('lib') ? { outside: true, name: name.slice('lib.'.length) } : names.has(name.split('.')[0]) ? { file: 'a.ts', name } : null));
-  return (e) => { const { made, ...key } = keyOf('a.ts', e); return key; };
+  return (e) => { const { made, ...key } = keyOf('a.ts', e, 'queryKey'); return key; };
 }
 const UNKNOWN = { why: 'dynamic-key' };
 
@@ -188,13 +187,4 @@ test('the keys of a query key factory are the group, the entry, then what the en
   const searched = { of: at(call('todos.list', text('f')), '_ctx'), at: 'search' };
   assert.deepEqual(key(at(searched, 'queryKey')), UNKNOWN, 'a function not called has no key');
   assert.deepEqual(key(ref('todos.gone.queryKey')), UNKNOWN);
-});
-
-test('a row of what a library makes stays a row', () => {
-  assert.ok(VALUE_FIELDS.length <= 7, 'more fields than this make a program of the rows');
-  for (const row of VALUE_ROWS) {
-    assert.deepEqual(Object.keys(row).filter((k) => !VALUE_FIELDS.includes(k)), [], row.call);
-    assert.equal(['type', 'gives', 'is'].filter((k) => row[k]).length, 1, `${row.call} says what it makes, one way`);
-  }
-  assert.equal(new Set(VALUE_ROWS.map((r) => r.call)).size, VALUE_ROWS.length);
 });

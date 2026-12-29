@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "name": "document",
+  "packages": { "@apollo/client": "*", "@apollo/react-hooks": "*", "apollo-angular": "*", "urql": "*", "@urql/core": "*" },
+  "points": [
+    {
+      "call": ["useQuery", "useLazyQuery", "useSuspenseQuery", "useBackgroundQuery", "useSubscription"],
+      "role": "read", "compare": "declaration", "distinct": true, "key": [0, "query"]
+    },
+    {
+      "method": ["readQuery", "watchQuery"], "on": ["useApolloClient", "ApolloClient", "ApolloCache", "InMemoryCache", "Apollo"],
+      "role": "read", "compare": "declaration", "distinct": true, "key": [0, "query"]
+    },
+    {
+      "method": ["writeQuery", "updateQuery"], "on": ["useApolloClient", "ApolloClient", "ApolloCache", "InMemoryCache", "Apollo"],
+      "role": "write", "compare": "declaration", "distinct": true, "key": [0, "query"]
+    }
+  ],
+  "gaps": ["refetchQueries, which names documents by text"]
+}

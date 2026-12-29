@@ -1,11 +1,12 @@
 /**
  * What an expression comes to as a key, followed through the constants and functions of the repository.
  * Pure, and knows no language: expressions are data (exprs.mjs), and the caller says where a name is
- * declared (names.mjs). What a library's function makes is a row of value-packs.mjs.
+ * declared (names.mjs). What a library's function makes is a row of its pack
+ * (pack-schema.mjs).
  */
 
 import { NAMES_ID } from './exprs.mjs';
-import { OPTIONS_KEY, VALUE_ROWS } from './value-packs.mjs';
+import { VALUE_ROWS } from './library-packs.mjs';
 
 /**
  * @typedef {import('./exprs.mjs').Expr} Expr
@@ -100,8 +101,8 @@ function combined(lists) {
 /**
  * @param {Map<string, Record<string, Expr>>} valuesOf file → what its names stand for
  * @param {(file: string, ref: string) => {file: string, name: string}|{outside: true, name: string, from: string}|null} declared
- * @returns {{wordOf: Reader, keyOf: Reader, actionOf: Reader, urlOf: Reader, methodOf: (file: string, expr: Expr|'given', call: Call) => string|undefined, methodsOf: (file: string, expr: Expr) => string[]}} wordOf: the texts a name may be; keyOf: every key an expression of a file may be, cell by
- *   cell; actionOf: the same for the type of an action, `none` where a function stands in its place — a thunk, which a
+ * @returns {{wordOf: Reader, keyOf: (file: string, expr: Expr|null, optionsKey?: string) => ReturnType<Reader>, actionOf: Reader, urlOf: Reader, methodOf: (file: string, expr: Expr|'given', call: Call) => string|undefined, methodsOf: (file: string, expr: Expr) => string[]}} wordOf: the texts a name may be; keyOf: every key an expression of a file may be, cell by
+ *   cell, `optionsKey` the option an object holds it in; actionOf: the same for the type of an action, `none` where a function stands in its place — a thunk, which a
  *   store runs; urlOf: the same for a URL, one cell up to its query string that may start at a base of the environment; methodOf: the first text a method may be, `given` for that among the options of a call,
  *   `*` where the call gives one that is not known; methodsOf: every method a request may be sent by, `*` where not all are known. `several` when it is one of
  *   them, or of these and others that could not be read; `wrapped` for an action a function around it sends; `made` for one a function of a library makes
@@ -154,7 +155,7 @@ export function keyReader(valuesOf, declared) {
     const own = named(file, e.call, depth).flatMap((v) => {
       if (v?.fn) return v.fn.fn.flatMap((x) => read(v.file, x, given, depth + 1));
       if (v?.action) return [args ? { ...v, wrapped: true } : v];
-      if (v?.entry?.fn) return v.entry.fn.fn.flatMap((x) => read(v.entry.file, x, given, depth + 1)).map((entry) => ({ entry: entry ?? { cells: [null] }, base: v.base }));
+      if (v?.entry?.fn) return v.entry.fn.fn.flatMap((x) => read(v.entry.file, x, given, depth + 1)).map((entry) => ({ ...v, entry: entry ?? { cells: [null] } }));
       return v?.row?.gives ? made(ROW_OF.get(v.row.gives), given, depth) : [null];
     });
     if (own.some(Boolean)) return own;
@@ -168,7 +169,7 @@ export function keyReader(valuesOf, declared) {
   /** What a call of a row's function makes, given these arguments. */
   function made(row, given, depth) {
     if (row.is === 'argument') return given[0]?.() ?? [null];
-    if (row.is === 'queryKeys') return combined([(given[0]?.() ?? [null]).map(cellOf), given[1]?.() ?? [null]]).map(([def, keys]) => ({ keys: keys ?? {}, base: [def] }));
+    if (row.is === 'queryKeys') return combined([(given[0]?.() ?? [null]).map(cellOf), given[1]?.() ?? [null]]).map(([def, keys]) => ({ keys: keys ?? {}, base: [def], optionsKey: row.optionsKey }));
     return row.gives || row.type.includes('$member') ? [{ row, given }] : typed(row, given, null, depth);
   }
 
@@ -201,21 +202,21 @@ export function keyReader(valuesOf, declared) {
   }
 
   /** A member of a query key factory, or of the queries under one of its entries. */
-  function memberOfKeys({ keys, base }, at, depth) {
+  function memberOfKeys({ keys, base, optionsKey }, at, depth) {
     if (at === '_def') return [{ cells: base.map(asCell) }];
     if (!Object.hasOwn(keys.obj?.obj ?? {}, at)) return [null];
-    return member(keys, at, depth + 1).map((entry) => ({ entry: entry ?? {}, base: [...base, at] }));
+    return member(keys, at, depth + 1).map((entry) => ({ entry: entry ?? {}, base: [...base, at], optionsKey }));
   }
 
   /** A member of an entry: its key is the names down to it, then what the entry gives. */
-  function memberOfEntry({ entry, base }, at, depth) {
+  function memberOfEntry({ entry, base, optionsKey }, at, depth) {
     if (at === '_def') return [{ cells: base.map(asCell) }];
     if (entry.fn) return [null];
-    const own = entry.obj ? member(entry, OPTIONS_KEY, depth + 1) : [entry];
+    const own = entry.obj ? member(entry, optionsKey, depth + 1) : [entry];
     const cells = own.map((v) => [...base.map(asCell), ...(v?.cells ?? (entry.obj ? [null] : []))]);
-    if (at === OPTIONS_KEY) return cells.map((c) => ({ cells: c }));
+    if (at === optionsKey) return cells.map((c) => ({ cells: c }));
     if (at !== '_ctx' || !entry.obj) return [null];
-    return combined([cells, member(entry, 'contextQueries', depth + 1)]).map(([c, keys]) => (keys ? { keys, base: c.map(cellOf) } : null));
+    return combined([cells, member(entry, 'contextQueries', depth + 1)]).map(([c, keys]) => (keys ? { keys, base: c.map(cellOf), optionsKey } : null));
   }
 
   function memberOfAction({ action, members }, at) {
@@ -302,7 +303,7 @@ export function keyReader(valuesOf, declared) {
   };
   return {
     wordOf: reader((v) => (v?.text ? [v.text] : null)),
-    keyOf: reader(spell, (v) => (v?.obj || v?.entry ? member(v, OPTIONS_KEY, 0) : [v])),
+    keyOf: (file, expr, optionsKey) => reader(spell, (v) => (v?.obj ? member(v, optionsKey, 0) : v?.entry ? member(v, v.optionsKey, 0) : [v]))(file, expr),
     actionOf: reader(spell, (v) => (v?.obj ? member(v, 'type', 0) : [v])),
     methodOf(file, expr, call) {
       steps = 0;

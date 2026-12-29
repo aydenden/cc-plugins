@@ -137,4 +137,4 @@ TLA+ 검사기(TLC)를 쓰려면 Java가 필요합니다. 여기서는 이벤트
 node --test "plugins/code-map/scripts/test/*.test.mjs"
 ```
 
-판단하는 코드(`scripts/lib/`)는 파일시스템을 만지지 않습니다. 파일 읽기·쓰기는 `scripts/code-map.mjs`와 어댑터(`cache.mjs`·`grammars.mjs`·`machine.mjs`·`channels.mjs`·`fact-pool.mjs`·`fact-worker.mjs`)가 맡고, npm 패키지는 어댑터에서만 가져다 씁니다. 패키지 버전은 lockfile로 정확히 고정하고, 판을 올릴 때는 `npm audit signatures`와 `gh attestation verify`를 돌립니다. import 말고 다른 연결을 찾는 규칙은 `skills/code-map/references/integration-links.md`에 있습니다.
+판단하는 코드(`scripts/lib/`)는 파일시스템을 만지지 않습니다. 파일 읽기·쓰기는 `scripts/code-map.mjs`와 어댑터(`cache.mjs`·`grammars.mjs`·`machine.mjs`·`channels.mjs`·`fact-pool.mjs`·`fact-worker.mjs`·`library-packs.mjs`)가 맡고, npm 패키지는 어댑터에서만 가져다 씁니다. 패키지 버전은 lockfile로 정확히 고정하고, 판을 올릴 때는 `npm audit signatures`와 `gh attestation verify`를 돌립니다. import 말고 다른 연결을 찾는 규칙은 `skills/code-map/references/integration-links.md`에 있습니다.

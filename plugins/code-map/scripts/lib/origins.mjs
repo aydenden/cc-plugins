@@ -4,8 +4,7 @@
  * settle is kept as an expression, and the graph follows it to the declaration (names.mjs).
  */
 
-import { LIBRARY_PACKAGES } from './point-packs.mjs';
-import { VALUE_ROWS } from './value-packs.mjs';
+import { LIBRARY_PACKAGES, VALUE_ROWS } from './library-packs.mjs';
 
 /**
  * @typedef {{imp: string, name: string} | {made: Origin} | {inst: Origin} | {of: Origin, at: string} | {alias: Origin|null}
@@ -14,7 +13,7 @@ import { VALUE_ROWS } from './value-packs.mjs';
  *   by another name; the first of several that says something; a function or a class of the repository, with what it gives,
  *   what it hands its first argument on to, and what it extends; a class of the language. null where the file does not say
  * @typedef {{spec: string, path: string} | {here: true, builtin?: true} | null} Found a package with the way from what it exports:
- *   `useSWRConfig().mutate`, `QueryClient#.clear`; or made by the repository, or `builtin` by the language; null not known
+ *   `useStore().dispatch`, `QueryClient#.clear`; or made by the repository, or `builtin` by the language; null not known
  */
 
 const FUNCTIONS = new Set(['arrow_function', 'function_expression', 'function_declaration', 'generator_function_declaration', 'method_definition']);
@@ -455,16 +454,18 @@ const OWN_STATE = /^(default\.)?use(Reducer|State|ActionState|Optimistic)\(\)/;
 
 /**
  * Whether what a row of a library names is what a call is of.
- * @param {{packages: string[], only?: string[]}} library `only` the ways to it from what the packages export, where another
- *   thing of theirs has the name as well
+ * @param {{packages: string[], ways: string[], defaults: string[]}} library of a row (pack-rows.mjs)
  * @param {Found} got
+ * @param {string} [called] the name it is called by, which is all a default export has
  * @returns {'yes'|'no'|'unknown'}
  */
-export function verdictOf(library, got) {
+export function verdictOf(library, got, called) {
   if (!got) return 'unknown';
   if (got.here) return 'no';
   const { spec, path } = got;
-  if (library.packages.includes(packageOf(spec))) return !library.only || library.only.includes(path) ? 'yes' : 'no';
+  if (library.packages.includes(packageOf(spec))) {
+    return library.ways.includes(path) || library.ways.includes(`${spec} ${path}`) || (path === 'default' && library.defaults.includes(called)) ? 'yes' : 'no';
+  }
   if (isLibrary(spec) || (packageOf(spec) === 'react' && OWN_STATE.test(path))) return 'no';
   // what another package exports or an object of its class is its own; what it hands back or holds may be anything
   return /^[\w$]+(#\.[\w$]+)?$/.test(path) ? 'no' : 'unknown';

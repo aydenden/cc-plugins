@@ -7,7 +7,7 @@
  */
 
 import { NAMES_ID } from './exprs.mjs';
-import { ANY_CASE, CELL_SCOPE, INNER, WHOLE_SCOPE } from './point-packs.mjs';
+import { ANY_CASE, INNER } from './point-packs.mjs';
 import { compareSchemas } from './schemas.mjs';
 
 /**
@@ -34,6 +34,7 @@ import { compareSchemas } from './schemas.mjs';
  * @property {true} [handed] what it is registered on is a group handed in, whose prefix the file does not say
  * @property {true} [ambiguous] a mount's: its name may mean another router as well
  * @property {true} [mounted] a prefix that is reached only through its mounts — a router
+ * @property {'cells'|'whole'|'path'|'action'|'declaration'} [compare] a state key's: how it is compared (pack-schema.mjs)
  * @property {'prefix'} [match] a state write that reaches every key under its own
  * @property {Part[]} [schema] the database schema a table mapping names or falls into
  * @property {string} [entity] a table mapping's class, whose explicit table name overrides a convention
@@ -149,10 +150,10 @@ function cellSegment(cell) {
 }
 
 /** The segments of a state key; of one compared whole, with the text around a value kept. */
-function keySegments(text) {
-  if (text.startsWith(`${CELL_SCOPE}/`)) return text.split('/').filter(Boolean).map(cellSegment);
+function keySegments(text, compare) {
+  if (compare === 'cells') return text.split('/').filter(Boolean).map(cellSegment);
   const plain = text.replace(KNOWN_HOLE, HOLE).replaceAll(INNER, '/');
-  return plain.startsWith(`${WHOLE_SCOPE}/`) ? plain.split('/').filter(Boolean).map((s) => s.replaceAll(HOLE, ':param')) : segmentsOf(plain);
+  return compare === 'whole' ? plain.split('/').filter(Boolean).map((s) => s.replaceAll(HOLE, ':param')) : segmentsOf(plain);
 }
 
 const isHole = (s) => s === ':param' || s === HOLE_OBJECT || s === HOLE_ID;
@@ -277,7 +278,7 @@ export function link(points, { env = {}, unread = [], unsure = [], sameApp = () 
       if (texts && !texts.length) return [];
       if (texts && local && texts.every((t) => local.has(t))) return [];
       const dynamic = match === 'name' && texts?.some((t) => t.includes(HOLE));
-      const ends = texts?.map((t) => [t, match === 'name' ? null : match === 'keys' ? keySegments(t) : segmentsOf(t)]).map(([t, segments]) => ({
+      const ends = texts?.map((t) => [t, match === 'name' ? null : match === 'keys' ? keySegments(t, p.compare) : segmentsOf(t)]).map(([t, segments]) => ({
         p, tie, conf: over ? over.conf : p.conf, schema: over ? over.schema : p.schema, method: methodOf(p),
         text: fold ? t.toLowerCase() : t,
         segments, anyCase: ANY_CASE.has(p.rule), ...(match === 'path' && TEST_ENTRY.test(p.file) && STARTED_HERE.test(t) && { own: true }), ...(match === 'path' && { short: role === source ? withoutTail(t) : null, ...(role === sink && { low: lower(segments) }) }),
