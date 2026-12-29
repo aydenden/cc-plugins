@@ -11,11 +11,11 @@ const list = (...cells) => ({ list: cells });
 const param = (i) => ({ param: i });
 const call = (name, ...args) => ({ call: name, ...(args.length && { args }) });
 
-/** `keyOf` of one file declaring these values; `lib.*` comes from a package, any other name from nowhere. */
+/** `keyOf` of one file declaring these values, without whether a library makes it; `lib.*` comes from a package, any other name from nowhere. */
 function reader(values) {
   const names = new Set(Object.keys(values).map((n) => n.split('.')[0]));
   const { keyOf } = keyReader(new Map([['a.ts', values]]), (file, name) => (name.startsWith('lib') ? { outside: true, name: name.slice('lib.'.length) } : names.has(name.split('.')[0]) ? { file: 'a.ts', name } : null));
-  return (e) => keyOf('a.ts', e);
+  return (e) => { const { made, ...key } = keyOf('a.ts', e); return key; };
 }
 const UNKNOWN = { why: 'dynamic-key' };
 
@@ -102,6 +102,11 @@ test('a definition that leads back to itself ends', () => {
 });
 
 // --- What libraries make ---
+
+test('an action a library makes is told from a type written out', () => {
+  const { actionOf } = keyReader(new Map([['a.ts', { load: call('createAction', text('todos/load')), own: { obj: { type: text('todos/load') } } }]]), (file, name) => (name.startsWith('create') ? null : { file, name }));
+  assert.deepEqual([actionOf('a.ts', call('load')).made, actionOf('a.ts', ref('own')).made], [true, undefined]);
+});
 
 test('an action is keyed by its type, called or not, and by the members of a thunk', () => {
   const key = reader({ PAGE: text('[Todo]'), load: call('createAction', { tmpl: [ref('PAGE'), ' Load'] }), fetch: call('createAsyncThunk', text('todos/fetch')) });

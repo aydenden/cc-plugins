@@ -56,7 +56,7 @@ async function extract(name, root) {
     const manifests = graph.allFiles.filter((f) => path.posix.basename(f) === 'package.json');
     return {
       totals: totalsOf(graph, fs.statSync(path.join(dir, 'facts.json')).size), crossings: crossingsOf(graph.links, manifests, isTest),
-      seconds, parsed: factCache.parsed, files: graph.files.length, links: graph.links, unresolved: graph.unresolved,
+      seconds, parsed: factCache.parsed, files: graph.files.length, links: graph.links, unresolved: graph.unresolved, unsure: graph.unsure,
     };
   } finally {
     fs.rmSync(cache, { recursive: true, force: true });
@@ -81,6 +81,7 @@ async function main() {
   const table = (pick) => console.table(Object.fromEntries(names.map((n) => [n, pick(all[n])])));
   console.log('links'); table((r) => r.totals.links);
   console.log('points left open'); table((r) => r.totals.unresolved);
+  console.log('calls of unknown origin'); table((r) => r.totals.unsure);
   console.log('links between two packages of the repo'); table((r) => r.crossings.packages);
   console.log('links between a test and other code'); table((r) => r.crossings.tests);
   console.log('cost'); table((r) => ({ files: r.files, 'facts.json': r.totals.factsBytes, parsed: r.parsed, seconds: r.seconds }));

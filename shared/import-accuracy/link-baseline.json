@@ -5,8 +5,14 @@
       "state inferred": 36
     },
     "unresolved": {
-      "http base-unknown": 99,
+      "http base-unknown": 48,
       "http dynamic-key": 4
+    },
+    "unsure": {
+      "http http.delete": 9,
+      "http http.get": 21,
+      "http http.patch": 6,
+      "http http.post": 15
     },
     "factsBytes": 335209
   },
@@ -23,7 +29,10 @@
       "http dynamic-key": 89,
       "http env-missing": 2,
       "http no-literal": 8,
-      "state dynamic-key": 5
+      "state dynamic-key": 1
+    },
+    "unsure": {
+      "redux dispatch": 109
     },
     "factsBytes": 2700162
   },
@@ -40,6 +49,7 @@
       "http no-literal": 4,
       "state dynamic-key": 28
     },
+    "unsure": {},
     "factsBytes": 3453501
   },
   "dub": {
@@ -52,8 +62,9 @@
       "http dynamic-key": 60,
       "http env-missing": 10,
       "http no-literal": 3,
-      "state dynamic-key": 11
+      "state dynamic-key": 13
     },
+    "unsure": {},
     "factsBytes": 1813526
   },
   "tensorboard": {
@@ -61,10 +72,11 @@
       "state fact": 217
     },
     "unresolved": {
-      "http dynamic-key": 9,
+      "http dynamic-key": 6,
       "http no-literal": 7,
       "state dynamic-key": 2
     },
+    "unsure": {},
     "factsBytes": 1802653
   },
   "ngrx-platform": {
@@ -72,7 +84,11 @@
       "state fact": 47
     },
     "unresolved": {
-      "state dynamic-key": 88
+      "state dynamic-key": 80
+    },
+    "unsure": {
+      "redux dispatch": 20,
+      "redux select": 33
     },
     "factsBytes": 1284296
   },
@@ -84,6 +100,7 @@
     "unresolved": {
       "http dynamic-key": 3
     },
+    "unsure": {},
     "factsBytes": 6221440
   },
   "fullstackhero": {
@@ -98,6 +115,7 @@
       "http no-literal": 2,
       "state dynamic-key": 16
     },
+    "unsure": {},
     "factsBytes": 4108556
   },
   "SimplCommerce": {
@@ -111,6 +129,7 @@
       "http no-literal": 6,
       "rpc dynamic-key": 2
     },
+    "unsure": {},
     "factsBytes": 1911385
   },
   "jasontaylordev-CleanArchitecture": {
@@ -119,6 +138,7 @@
       "http base-unknown": 9,
       "http dynamic-key": 5
     },
+    "unsure": {},
     "factsBytes": 185172
   },
   "mattermost": {
@@ -126,9 +146,13 @@
       "event fact": 44
     },
     "unresolved": {
-      "http dynamic-key": 94,
+      "http dynamic-key": 92,
       "http no-literal": 6,
-      "state dynamic-key": 1169
+      "state dynamic-key": 343
+    },
+    "unsure": {
+      "redux dispatch": 832,
+      "redux on": 4
     },
     "factsBytes": 11338721
   },
@@ -139,9 +163,12 @@
       "state inferred": 172
     },
     "unresolved": {
-      "http dynamic-key": 44,
+      "http dynamic-key": 41,
       "http no-literal": 9,
-      "state dynamic-key": 161
+      "state dynamic-key": 28
+    },
+    "unsure": {
+      "redux dispatch": 116
     },
     "factsBytes": 7239340
   },
@@ -152,6 +179,10 @@
     "unresolved": {
       "http dynamic-key": 1,
       "state dynamic-key": 6
+    },
+    "unsure": {
+      "redux dispatch": 27,
+      "redux on": 3
     },
     "factsBytes": 12038612
   },
@@ -164,6 +195,7 @@
       "http no-literal": 1,
       "state dynamic-key": 17
     },
+    "unsure": {},
     "factsBytes": 7329738
   },
   "Squidex": {
@@ -172,9 +204,10 @@
     },
     "unresolved": {
       "http base-unknown": 2,
-      "http dynamic-key": 9,
+      "http dynamic-key": 8,
       "http no-literal": 1
     },
+    "unsure": {},
     "factsBytes": 6912866
   },
   "Practical.CleanArchitecture": {
@@ -191,9 +224,10 @@
     "unresolved": {
       "event dynamic-key": 7,
       "http base-unknown": 86,
-      "http dynamic-key": 179,
+      "http dynamic-key": 177,
       "http no-literal": 46
     },
+    "unsure": {},
     "factsBytes": 4900114
   },
   "novu": {
@@ -209,7 +243,10 @@
       "http dynamic-key": 276,
       "http env-missing": 61,
       "http no-literal": 12,
-      "state dynamic-key": 52
+      "state dynamic-key": 44
+    },
+    "unsure": {
+      "redux dispatch": 22
     },
     "factsBytes": 15536024
   },
@@ -221,10 +258,18 @@
       "state inferred": 153
     },
     "unresolved": {
-      "http base-unknown": 1089,
+      "http base-unknown": 3,
       "http dynamic-key": 4,
       "http env-missing": 2,
-      "state dynamic-key": 59
+      "state dynamic-key": 54
+    },
+    "unsure": {
+      "http rest.delete": 47,
+      "http rest.get": 575,
+      "http rest.patch": 17,
+      "http rest.post": 365,
+      "http rest.put": 81,
+      "redux dispatch": 5
     },
     "factsBytes": 9856556
   },
@@ -234,8 +279,11 @@
     },
     "unresolved": {
       "http base-unknown": 1,
-      "http dynamic-key": 64,
+      "http dynamic-key": 5,
       "state dynamic-key": 11
+    },
+    "unsure": {
+      "redux on": 1
     },
     "factsBytes": 6145671
   },
@@ -246,6 +294,7 @@
     "unresolved": {
       "http dynamic-key": 26
     },
+    "unsure": {},
     "factsBytes": 414967
   },
   "bitwarden-server": {
@@ -254,6 +303,7 @@
       "http base-unknown": 36,
       "http dynamic-key": 6
     },
+    "unsure": {},
     "factsBytes": 17546735
   },
   "ErsatzTV": {
@@ -263,6 +313,7 @@
     "unresolved": {
       "event dynamic-key": 5
     },
+    "unsure": {},
     "factsBytes": 6692161
   }
 }

@@ -43,7 +43,7 @@ async function wrongAs({ path = (f) => f }, row, files) {
   const extracted = await extractFacts(sources, { grammars: await grammarsOnce(), forGraph: true });
   const graph = buildGraph(extracted, makeContext(sources.map((s) => s.path), Object.fromEntries(sources.filter((s) => isManifest(s.path)).map((s) => [s.path, s.text]))));
   return wrongIn({
-    files, links: row.links.map(at), unresolved: row.unresolved?.map(at),
+    files, links: row.links.map(at), unresolved: row.unresolved?.map(at), unsure: row.unsure?.map(at),
     excluded: Object.fromEntries(Object.entries(row.excluded ?? {}).map(([site, why]) => [at(site), why])),
   }, extracted.facts, graph);
 }

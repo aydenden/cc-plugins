@@ -17,7 +17,9 @@ import { compareSchemas } from './schemas.mjs';
  * @property {string} role which end of the join: a call or the route serving it, and so on (ROLES)
  * @property {Part[]} parts the key as written, in pieces
  * @property {import('./exprs.mjs').Expr} [key] what of the key is to be followed to other files; parts holds the rest
- * @property {true} [maybe] a call that is none of its kind unless its key turns out to be a URL, or an action
+ * @property {true} [maybe] a call that is none of its kind unless its key turns out to be a URL
+ * @property {{of: import('./origins.mjs').Origin, call: string}} [origin] what is called, by the name `call`, where other files are to
+ *   tell whether it is of the library of its rule, or nothing does
  * @property {import('./urls.mjs').Wraps} [wraps] a request's: what the function around it sends of what it is given
  * @property {string} [method] HTTP method; `*` for any
  * @property {import('./exprs.mjs').Expr} [methodKey] the method, to be followed to other files
@@ -249,13 +251,18 @@ function reach(call, route, i = 0, j = 0, filled = false) {
 }
 
 /**
+ * @typedef {{kind: string, library: string, call: string, count: number, file: string, line: number}} Unsure calls of one name that may be
+ *   of a library though nothing says so, with the first of them
+ */
+
+/**
  * Join points across files.
  * @param {Point[]} points
- * @param {{env?: Record<string, string>, unread?: Array<{file: string, kinds: string[]}>, sameApp?: (a: string, b: string) => boolean}} [opts]
+ * @param {{env?: Record<string, string>, unread?: Array<{file: string, kinds: string[]}>, unsure?: Unsure[], sameApp?: (a: string, b: string) => boolean}} [opts]
  *   sameApp: whether two files may run in one app
  * @returns {{links: Array<{from: Point, to: Point, kind: string, key: string, conf: string}>, unresolved: Array<{point: Point, why: string}>}}
  */
-export function link(points, { env = {}, unread = [], sameApp = () => true } = {}) {
+export function link(points, { env = {}, unread = [], unsure = [], sameApp = () => true } = {}) {
   const links = [];
   const unresolved = [];
   const spell = speller(points, env);
@@ -319,20 +326,21 @@ export function link(points, { env = {}, unread = [], sameApp = () => true } = {
     }
     for (const point of bare) unresolved.push({ point, why: 'no-literal' });
   }
-  return { links, unresolved, coverage: coverageOf(points, unresolved, unread) };
+  return { links, unresolved, coverage: coverageOf(points, unresolved, unread, unsure) };
 }
 
 /**
  * Whether each kind's absences can be trusted: a missing link is evidence only when every file
  * that could hold the kind was read, every key spelled out and no escape — raw SQL, reflection, a
- * dynamic dispatch — seen. A link's uncertainty does not stop the claim; a gap does.
+ * dynamic dispatch — or call of unknown origin seen. A link's uncertainty does not stop the claim; a gap does.
  */
-function coverageOf(points, unresolved, unread) {
+function coverageOf(points, unresolved, unread, unsure) {
   const coverage = {};
   for (const kind of Object.keys(KINDS)) {
     const gaps = [
       ...unread.filter((u) => u.kinds.includes(kind)).map((u) => ({ file: u.file, why: 'unread' })),
       ...unresolved.filter((u) => u.point.kind === kind).map((u) => ({ file: u.point.file, why: u.why })),
+      ...unsure.filter((u) => u.kind === kind).map((u) => ({ file: u.file, why: 'unknown-origin', what: u.call, count: u.count })),
       ...points.filter((p) => p.kind === kind && p.role === 'escape')
         .map((p) => ({ file: p.file, why: 'escape', what: p.parts.map((x) => x.lit ?? '').join('') })),
     ].sort((a, b) => a.file.localeCompare(b.file) || a.why.localeCompare(b.why));

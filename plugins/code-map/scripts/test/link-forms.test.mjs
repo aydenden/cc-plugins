@@ -38,11 +38,12 @@ test('a gap names a row, what is wrong, why, and the ticket that fixes it, or nu
 test('every end a row expects, and every site it excludes, is marked in its sources', () => {
   for (const [id, row] of Object.entries(FORMS)) {
     const sites = [...new Set(markedSites(row.files))];
-    const expected = { links: row.links ?? [], unresolved: row.unresolved ?? [] };
+    const expected = { links: row.links ?? [], unresolved: row.unresolved ?? [], unsure: row.unsure ?? [] };
     assert.deepEqual(vanished([markedSites(row.files)], expected, row.excluded), [], `${id}: a marked site has no expected outcome`);
     const named = [
       ...expected.links.flatMap((l) => { const [, from, to, kind] = /^(\S+) -> (\S+) (\S+) /.exec(l); return [`${from} ${kind}`, `${to} ${kind}`]; }),
       ...expected.unresolved.map((u) => u.slice(0, u.lastIndexOf(' '))),
+      ...expected.unsure.map((u) => u.split(' ').slice(0, 2).join(' ')),
       ...Object.keys(row.excluded ?? {}),
     ];
     assert.deepEqual(named.filter((s) => !sites.includes(s)), [], `${id}: an expected outcome is at no marked site`);

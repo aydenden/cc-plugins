@@ -102,6 +102,8 @@ test('an edit of one language\'s rules reads that language alone', async (t) => 
     ['point-packs.mjs', (s) => s.replace("rule: 'swr'", "rule: 'swr2'"), js],
     ['injections-nest.mjs', comment, js],
     ['exprs.mjs', comment, js],
+    ['origins.mjs', comment, js],
+    ['value-packs.mjs', comment, js],
     ['point-packs.mjs', (s) => s.replace("rule: 'fastapi-app'", "rule: 'fastapi-root'"), ['app/main.py']],
     ['di-packs.mjs', (s) => s.replace("factory: ['Bean']", "factory: ['Bean', 'Wumpus']"), ['src/A.java']],
   ]) {
@@ -130,7 +132,7 @@ console.log(JSON.stringify(seen));`);
 test('a reader counted as one language\'s own is not called for another', async (t) => {
   const dir = scratch(t);
   const broken = (text) => text.replaceAll(/^export function (\w+)\([^]*?\) \{$/gm, (head) => `${head} throw new Error('called');`);
-  for (const [file, own] of [['injections-csharp.mjs', 'cs'], ['injections-nest.mjs', 'js'], ['exprs.mjs', 'js']]) {
+  for (const [file, own] of [['injections-csharp.mjs', 'cs'], ['injections-nest.mjs', 'js'], ['exprs.mjs', 'js'], ['origins.mjs', 'js']]) {
     const { extractFacts: read } = await import(new URL('facts.mjs', edited(dir, file, broken)).href);
     for (const s of SOURCES) {
       const uses = familiesOf(s.path, s.text).includes(own);

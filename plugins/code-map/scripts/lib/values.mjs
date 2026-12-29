@@ -104,10 +104,10 @@ function combined(lists) {
  *   cell; actionOf: the same for the type of an action, `none` where a function stands in its place — a thunk, which a
  *   store runs; urlOf: the same for a URL, one cell up to its query string that may start at a base of the environment; methodOf: the first text a method may be, `given` for that among the options of a call,
  *   `*` where the call gives one that is not known; methodsOf: every method a request may be sent by, `*` where not all are known. `several` when it is one of
- *   them, or of these and others that could not be read; `wrapped` for an action a function around it sends
+ *   them, or of these and others that could not be read; `wrapped` for an action a function around it sends; `made` for one a function of a library makes
  * @typedef {{file: string, args: Array<Expr|null>, within?: Call}} Call what the function around an expression is called
  *   with, and where; within: what the function around that call was called with itself
- * @typedef {(file: string, expr: Expr|null, call?: Call) => {keys: Array<Array<Piece|Piece[]>>, several?: true, wrapped?: true}|{why: string, none?: true}} Reader
+ * @typedef {(file: string, expr: Expr|null, call?: Call) => {keys: Array<Array<Piece|Piece[]>>, several?: true, wrapped?: true, made?: true}|{why: string, none?: true}} Reader
  */
 export function keyReader(valuesOf, declared) {
   let steps = 0;
@@ -290,7 +290,7 @@ export function keyReader(valuesOf, declared) {
     if (!known.size && found.length && found.every((v) => v?.fn)) return { ...UNKNOWN, none: true };
     const several = got.unsure || !keys.every(Boolean) || got.all.some((vs) => new Set(vs.map((v) => JSON.stringify(spell(v)))).size > 1);
     if (!known.size || known.size > (got.all.length > 1 ? MOST_ELEMENTS : MOST_KEYS)) return UNKNOWN;
-    return { keys: [...known.values()], ...(several && { several: true }), ...(found.some((v) => v?.wrapped) && { wrapped: true }) };
+    return { keys: [...known.values()], ...(several && { several: true }), ...(found.some((v) => v?.wrapped) && { wrapped: true }), ...(found.some((v) => v?.action) && { made: true }) };
   };
   const urls = reader((v) => {
     const url = withoutQuery(cellOf(v));

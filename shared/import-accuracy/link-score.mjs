@@ -14,16 +14,17 @@ const tally = (labels) => {
 };
 
 /**
- * @typedef {{links: Record<string, number>, unresolved: Record<string, number>, factsBytes: number}} Totals
- *   links by `kind conf`, with ` ?` where several candidates tie; unresolved by `kind why`
- * @param {{links?: object[], unresolved?: object[]}} graph as `extract` caches it
+ * @typedef {{links: Record<string, number>, unresolved: Record<string, number>, unsure: Record<string, number>, factsBytes: number}} Totals
+ *   links by `kind conf`, with ` ?` where several candidates tie; unresolved by `kind why`; unsure by `library call`
+ * @param {{links?: object[], unresolved?: object[], unsure?: object[]}} graph as `extract` caches it
  * @param {number} factsBytes size of the facts cached beside it
  * @returns {Totals}
  */
-export function totalsOf({ links = [], unresolved = [] }, factsBytes) {
+export function totalsOf({ links = [], unresolved = [], unsure = [] }, factsBytes) {
   return {
     links: tally(links.filter((l) => l.kind !== 'di').map((l) => `${l.kind} ${l.conf}${l.ambiguous ? ' ?' : ''}`)),
     unresolved: tally(unresolved.filter((u) => u.kind !== 'di').map((u) => `${u.kind} ${u.why}`)),
+    unsure: Object.fromEntries(unsure.map((u) => [`${u.library} ${u.call}`, u.count]).sort(([a], [b]) => (a < b ? -1 : 1))),
     factsBytes,
   };
 }
@@ -35,7 +36,7 @@ export function totalsOf({ links = [], unresolved = [] }, factsBytes) {
  */
 export function changesOf(repo, was, now) {
   if (!was) return [`${repo}: not in the baseline`];
-  const out = ['links', 'unresolved'].flatMap((part) => [...new Set([...Object.keys(was[part]), ...Object.keys(now[part])])].sort()
+  const out = ['links', 'unresolved', 'unsure'].flatMap((part) => [...new Set([...Object.keys(was[part]), ...Object.keys(now[part])])].sort()
     .filter((k) => (was[part][k] ?? 0) !== (now[part][k] ?? 0)).map((k) => `${repo}: ${part}, ${k} ${was[part][k] ?? 0} → ${now[part][k] ?? 0}`));
   if (now.factsBytes > was.factsBytes * (1 + GROWTH)) out.push(`${repo}: facts.json ${was.factsBytes} → ${now.factsBytes} bytes, more than ${GROWTH * 100}% larger`);
   return out;

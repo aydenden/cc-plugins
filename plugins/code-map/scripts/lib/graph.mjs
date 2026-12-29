@@ -14,9 +14,10 @@ import { DI_KIND, link } from './link.mjs';
 import { grammarOf, narrowed, narrowOf, packOf } from './packs.mjs';
 import { declarationFinder } from './names.mjs';
 import { withConstants } from './constants-csharp.mjs';
-import { keyReader, valueFinder } from './values.mjs';
-import { ACTION_SCOPE, CELL_SCOPE, CLIENT_CALL, HOLDERS, INNER, ON_BUILDER } from './point-packs.mjs';
-import { pointKinds, RECEIVER_ROUTES } from './points.mjs';
+import { keyReader } from './values.mjs';
+import { isLibrary, originFinder, usesLibrary, verdictOf } from './origins.mjs';
+import { ACTION_SCOPE, CELL_SCOPE, CLIENT_CALL, HTTP_CLIENTS, INNER, ON_BUILDER, ROWS } from './point-packs.mjs';
+import { pointKinds, RECEIVER_ROUTES, sends } from './points.mjs';
 import { controllerRoutes, endpointRoutes, extensionFinder } from './routes.mjs';
 import { withSchemas } from './schemas.mjs';
 import { resolveByRule } from './resolve.mjs';
@@ -1040,12 +1041,18 @@ export function buildGraph({ facts, extractors }, ctx, { env = {} } = {}) {
   const barrelTargets = Object.fromEntries([...barrels.files].map((b) => [b, barrels.everything(b)]));
   return {
     files: facts.map((f) => f.path), edges: [...edges.values()], externals, langs, extractors, barrels: barrelTargets,
-    projects: ctx.projects?.refs ?? {}, ...integrationOf(facts, filesOf, env, typeFinder(facts, types, filesOf, unimported, { modules, sees }), declarationFinder(facts, filesOf), { packaged: packagedNames(facts, filesOf), together, projectOf: (file) => ctx.projects?.projectOf(file) ?? null, sameApp: appFinder(new Set([...ctx.packageFolders.keys(), ...ctx.applicationFolders]), targetsOf),
+    projects: ctx.projects?.refs ?? {}, ...integrationOf(facts, filesOf, env, typeFinder(facts, types, filesOf, unimported, { modules, sees }), declarationFinder(facts, filesOf), { packaged: packagedNames(facts, filesOf), together, projectOf: (file) => ctx.projects?.projectOf(file) ?? null, origins: originsOf(facts, filesOf, ctx.packages), sameApp: appFinder(new Set([...ctx.packageFolders.keys(), ...ctx.applicationFolders]), targetsOf),
       sees, extensions: extensionFinder(facts, { sees, usedBy: (f) => [...f.imports, ...enclosing(f.modules), ...globalsOf(f.path).filter((g) => !g.as).map((g) => g.spec)] }) }),
   };
 }
 
 // --- Integration links ---
+
+/** Where what is called comes from, across the files; a library's own source in the repository counts as the library. */
+function originsOf(facts, filesOf, packages) {
+  const own = [...packages ?? []].filter(([name]) => isLibrary(name)).map(([name, { dir }]) => ({ name, dir: `${dir}/` }));
+  return originFinder(facts, declarationFinder(facts, (fact, spec) => (isLibrary(spec) ? [] : filesOf(fact, spec))), (file) => own.find((p) => file.startsWith(p.dir))?.name ?? null);
+}
 
 /**
  * Whether two files may run in one app: their nearest package.json, or application of a workspace, is one, or some
@@ -1161,15 +1168,16 @@ function packagedNames(facts, filesOf) {
  * @returns {{links: Array<{from: string, to: string, kind: string, key: string, conf: string, lines: [number, number], ambiguous?: true}>,
  *   coverage: Record<string, {complete: boolean, gaps: object[]}>, unresolved: Array<{file: string, line: number, kind: string, why: string, key?: string, of?: string}>,
  *   unasked: Array<{file: string, line: number, name: string}>}} an injected type not found has its name in
- *   `key` and its file in `of`; unasked lists the registered classes no file was found to ask for
+ *   `key` and its file in `of`; unsure counts the calls that may be of a library; unasked lists the registered classes no file was found to ask for
  */
-function integrationOf(facts, filesOf, env, typeOf, declared, { packaged, together, projectOf, sameApp, sees, extensions }) {
+function integrationOf(facts, filesOf, env, typeOf, declared, { packaged, together, projectOf, origins, sameApp, sees, extensions }) {
   const read = withConstants(facts, typeOf);
-  const points = withSchemas(globalNames(read, filesOf, [controllerRoutes(read, typeOf), endpointRoutes(read, typeOf, sees)], declared, extensions), projectOf);
+  const { points: named, unsure } = globalNames(read, filesOf, [controllerRoutes(read, typeOf), endpointRoutes(read, typeOf, sees)], declared, extensions, origins);
+  const points = withSchemas(named, projectOf);
   const unread = facts.filter((f) => f.extractor === 'regex')
     .map((f) => ({ file: f.path, kinds: pointKinds(grammarOf(f.path)) }))
     .filter((u) => u.kinds.length);
-  const r = link(points, { env, unread, sameApp });
+  const r = link(points, { env, unread, unsure, sameApp });
   const diUnread = facts.filter((f) => f.extractor === 'regex' && diPackOf(grammarOf(f.path))).map((f) => f.path);
   const inTests = (file) => Boolean(diPackOf(grammarOf(file))?.tests?.test(file));
   const isJs = new Map(facts.map((f) => [f.path, f.lang === 'js']));
@@ -1186,6 +1194,7 @@ function integrationOf(facts, filesOf, env, typeOf, declared, { packaged, togeth
       ...r.unresolved.map((u) => ({ file: u.point.file, line: u.point.line, kind: u.point.kind, why: u.why })),
       ...di.unresolved.map(({ point, why }) => ({ ...point, why })),
     ],
+    unsure,
     unasked: di.unasked,
   };
 }
@@ -1200,6 +1209,9 @@ const urlLike = (parts) => {
   return /^[^\s/]*\//.test(text) && !/["'[\]<>]/.test(text);
 };
 
+/** Whether an expression not followed says some text and no slash in it: nothing of it looks like a path. */
+const noPath = (e) => { const text = (e?.tmpl ?? []).filter((x) => typeof x === 'string'); return text.length > 0 && !text.some((x) => x.includes('/')); };
+
 /** Kinds whose key is a name, no path. */
 const NAMED_ONLY = new Set(['event', 'rpc']);
 
@@ -1209,7 +1221,7 @@ function spelled({ key, maybe, ...p }, { keys, several, wrapped, none }) {
   // `x.get(KEY)` may be any map, and one prefix cannot be two
   if (maybe && p.kind === 'http' && !keys.some(([url]) => [url].flat().some((c) => typeof c === 'string' && c.includes('/')))) return [];
   if (keys?.length > 1 && p.id) return spelled({ ...p, key }, {});
-  if (!keys) return [{ ...p, parts: [...p.parts, { ref: 'expr', name: '?' }] }];
+  if (!keys) return [{ ...p, ...(noPath(key) && { noPath: true }), parts: [...p.parts, { ref: 'expr', name: '?' }] }];
   const inCell = p.parts[0]?.lit === CELL_SCOPE;
   const partOf = (c) => (typeof c === 'string' ? { lit: inCell ? c.replaceAll('/', INNER) : c } : c?.object ? { param: '{}' } : c?.id ? { param: 'id' } : c ?? { param: '?' });
   return keys.map((cells) => ({
@@ -1226,8 +1238,10 @@ function spelled({ key, maybe, ...p }, { keys, several, wrapped, none }) {
  *   a controller, and endpoints
  * @param {ReturnType<typeof declarationFinder>} declared
  * @param {ReturnType<typeof extensionFinder>} extensions
+ * @param {ReturnType<typeof originFinder>} origins
+ * @returns {{points: import('./link.mjs').Point[], unsure: import('./link.mjs').Unsure[]}}
  */
-function globalNames(facts, filesOf, byClass, declared, extensions) {
+function globalNames(facts, filesOf, byClass, declared, extensions, origins) {
   const routed = (file, p) => { for (const of of byClass) { const whole = of(file, p); if (whole) return whole; } return null; };
   const owners = new Map();
   for (const f of facts) {
@@ -1240,8 +1254,6 @@ function globalNames(facts, filesOf, byClass, declared, extensions) {
   const at = (file, name) => `${file}#${name}`;
   const values = new Map(facts.filter((f) => f.values).map((f) => [f.path, f.values]));
   const { wordOf, keyOf, actionOf, urlOf, methodOf, methodsOf } = keyReader(values, declared);
-  const valueOf = valueFinder(values);
-  const holds = (file, name) => { const to = declared(file, name); return Boolean(to && !('outside' in to)) && HOLDERS.has(valueOf(to)?.expr.new); };
   const readerOf = (p) => (NAMED_ONLY.has(p.kind) ? wordOf : p.kind !== 'state' ? urlOf : p.parts[0]?.lit === ACTION_SCOPE ? actionOf : keyOf);
   /** A point for every method its options may name. */
   const verbed = (file, { methodKey, ...p }) => {
@@ -1285,13 +1297,28 @@ function globalNames(facts, filesOf, byClass, declared, extensions) {
     const all = owners.get(meant);
     return all?.size === 1 ? at([...all][0], meant) : null;
   };
-  return facts.flatMap((f) => {
+  const unsure = unsureCounter();
+  /** Calls whose origin nothing says, each with the points it makes if its key is one of the library's; `quiet` a function of the repository that may send it on. */
+  const doubtful = [];
+  /** The points of a key, as far as what is called is of the library of its rule. */
+  const ofLibrary = (file, { origin, ...p }) => {
+    const row = LIBRARY_ROWS.get(p.rule);
+    const read = p.key ? readerOf(p)(file, p.key) : null;
+    const made = () => (read ? spelled(p, read) : [p]);
+    const from = origins.of(file, origin.of);
+    const says = verdictOf(row.library, from);
+    const quiet = says === 'no' && Boolean(from.here);
+    if (says === 'yes' || (says === 'unknown' && row.library.distinct) || (sends(row) && read?.made)) return made();
+    if ((says === 'unknown' || (quiet && sends(row))) && !read?.none) doubtful.push({ quiet, call: origin.call, library: row.library, points: (read && !read.keys ? [] : made()).map((q) => ({ ...q, file })), file, line: p.line });
+    return [];
+  };
+  const points = facts.flatMap((f) => {
     const use = usedBy(f);
     const nameOf = (name) => use(name) ?? name;
     const sent = sentThrough(f);
     // `api.get('/x')` of a whole module is its function `get`, no verb of a client
     const followed = (p) => p.rule === CLIENT_CALL && sent.some((h) => h.line === p.line && h.to.startsWith(`${p.base}.`));
-    return [...sent.flatMap((h) => h.points), ...(f.points ?? []).filter((p) => !followed(p)).flatMap((p) => (p.methodKey ? verbed(f.path, p) : [p])).flatMap((p) => (p.key ? spelled(p, readerOf(p)(f.path, p.key)) : [p])).flatMap((p) => {
+    return [...sent.flatMap((h) => h.points), ...(f.points ?? []).filter((p) => !followed(p)).flatMap((p) => (p.methodKey ? verbed(f.path, p) : [p])).flatMap((p) => (p.origin ? ofLibrary(f.path, p) : p.key ? spelled(p, readerOf(p)(f.path, p.key)) : [p])).flatMap((p) => {
       const whole = routed(f.path, p);
       if (whole) return whole;
       if (ON_BUILDER.has(p.rule)) {
@@ -1304,7 +1331,15 @@ function globalNames(facts, filesOf, byClass, declared, extensions) {
       const q = { ...p, file: f.path, ...(p.id && { id: at(f.path, p.id) }), ...(p.onto && { onto: nameOf(p.onto) }) };
       if (!p.base) return [q];
       const base = nameOf(p.base);
-      if (base === p.base && p.rule === CLIENT_CALL && (!urlLike(p.parts) || holds(f.path, p.base))) return [];
+      if (base === p.base && p.rule === CLIENT_CALL) {
+        if (!urlLike(p.parts) || p.noPath) return [];
+        const from = f.lang === 'js' ? origins.named(f.path, p.base) : null;
+        if (from?.builtin) return [];
+        if (from?.spec && !HTTP_CLIENTS.test(from.spec)) {
+          unsure.add({ kind: 'http', library: 'http', call: `${p.base}.${p.method.toLowerCase()}`, file: f.path, line: p.line });
+          return [];
+        }
+      }
       // a URL is whole without a client handed in from outside; any other key needs its base
       if (base === p.base && p.kind === 'http' && f.binds?.[p.base] === undefined) {
         // with no client in sight, `x.get('key')` may be any map: only a URL-shaped string counts
@@ -1318,6 +1353,57 @@ function globalNames(facts, filesOf, byClass, declared, extensions) {
       return [{ ...q, base }];
     })];
   });
+  const isKnown = knownKeys(points);
+  // where nothing is of a library, a name it has as well says nothing
+  const known = new Set(points.map((p) => LIBRARY_ROWS.get(p.rule)?.library.name));
+  const isUsed = new Map();
+  const used = (library) => { const { name } = library; if (!isUsed.has(name)) isUsed.set(name, known.has(name) || facts.some((f) => f.lang === 'js' && usesLibrary(library, f.imports))); return isUsed.get(name); };
+  for (const { points: own, quiet, library, ...at } of doubtful) {
+    const meant = own.filter(isKnown);
+    points.push(...meant);
+    if (!meant.length && !quiet && used(library)) unsure.add({ kind: 'state', library: library.name, ...at });
+  }
+  return { points, unsure: unsure.list() };
+}
+
+const LIBRARY_ROWS = new Map(ROWS.filter((r) => r.library).map((r) => [r.rule, r]));
+
+/** Counts calls by what they may be of, each place once, with the first for an example. */
+function unsureCounter() {
+  const groups = new Map();
+  return {
+    add({ kind, library, call, file, line }) {
+      const id = [kind, library, call].join('\0');
+      if (!groups.has(id)) groups.set(id, { kind, library, call, file, line, places: new Set() });
+      groups.get(id).places.add(`${file}:${line}`);
+    },
+    list: () => [...groups.values()].map(({ places, file, line, ...g }) => ({ ...g, count: places.size, file, line })),
+  };
+}
+
+/**
+ * Whether a state key is one that calls known to be of the library have as well: the same, or above or under it
+ * where one of the two reaches all that is under its own.
+ * @param {import('./link.mjs').Point[]} points
+ * @returns {(p: import('./link.mjs').Point) => boolean}
+ */
+function knownKeys(points) {
+  const textOf = (p) => (p.parts.every((x) => 'lit' in x || 'param' in x) ? p.parts.map((x) => x.lit ?? ':param').join('') : null);
+  const above = (text) => [...text.matchAll(/\//g)].slice(1).map((m) => text.slice(0, m.index));
+  const known = new Set();
+  const under = new Set();
+  const reaching = new Set();
+  for (const p of points) {
+    const text = p.kind === 'state' && !p.base && p.conf === 'fact' ? textOf(p) : null;
+    if (!text?.includes('/')) continue;
+    known.add(text);
+    if (p.match === 'prefix') reaching.add(text);
+    for (const t of above(text)) under.add(t);
+  }
+  return (p) => {
+    const text = textOf(p);
+    return Boolean(text?.includes('/')) && (known.has(text) || (p.match === 'prefix' && under.has(text)) || above(text).some((t) => reaching.has(t)));
+  };
 }
 
 // eslint-plugin-barrel-files' rule: more exports than declarations, and more than this many exports

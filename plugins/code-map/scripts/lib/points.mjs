@@ -9,7 +9,8 @@
 
 import { IN_BODY, namesId, exprOf, keptAction, keptKey, keptOptions, leads, scopeAt } from './exprs.mjs';
 import { appPrefixOf, endpointGroupOf, endpointOf } from './fast-endpoints.mjs';
-import { CELL_SCOPE, CLIENT_CALL, HOLDERS, INNER, ROWS } from './point-packs.mjs';
+import { originOf, settledInFile, verdictOf } from './origins.mjs';
+import { ACTION_SCOPE, CELL_SCOPE, CLIENT_CALL, INNER, ROWS } from './point-packs.mjs';
 import { builderOf, extensionOf, groupOf, mountOf } from './route-groups.mjs';
 import { routeTokens } from './route-tokens.mjs';
 import { mayBeUrl, pathOnly, wrapsOf } from './urls.mjs';
@@ -293,6 +294,7 @@ function callSite(c, T, consts, gate, around) {
   };
   let as;
   let cls;
+  let origin;
   // the arguments, the binding and the class around are read only when a row asks: a row that
   // takes any `a.b()` bound by another rule turns most calls away before their arguments
   return {
@@ -308,8 +310,7 @@ function callSite(c, T, consts, gate, around) {
     get endpoint() { return T.endpoint?.(c); },
     get endpointGroup() { return T.endpointGroup?.(c); },
     get appPrefix() { const n = T.appPrefix?.(c); return n && argOfNode(n, T, consts); },
-    get held() { return Boolean(around.keepers.has(who.recv)); },
-    get source() { return around.sourceOf((who.recv || who.name).split('.')[0]); },
+    get origin() { return (origin ??= [originOf(c.childForFieldName('function'))])[0]; },
   };
 }
 
@@ -338,16 +339,12 @@ function outerCalls(c, T, consts, around, want) {
 /**
  * What the sites of one file share about the calls around them: each call read once, and every
  * callee the file names — known only once its calls were read as sites.
- * @param {import('web-tree-sitter').Node} root
  * @param {boolean} readsCalls whether the file's calls are read as sites at all
  */
-function aroundOf(readsCalls, root) {
+function aroundOf(readsCalls) {
   const callees = new Set();
   const asked = new Map();
-  let sources;
   return {
-    /** The module a JS name is imported from; '' for any other name. */
-    sourceOf: (name) => (sources ??= sourcesOf(root)).get(name) ?? '',
     calls: new Map(),
     // per call node id, what it calls (callOf), read for every call before any site
     called: new Map(),
@@ -362,14 +359,6 @@ function aroundOf(readsCalls, root) {
       return asked.get(pattern);
     },
   };
-}
-
-/** Each word of a JS file's import clauses, by the module it is imported from. */
-function sourcesOf(root) {
-  return new Map(root.namedChildren.filter((n) => n.type === 'import_statement').flatMap((n) => {
-    const from = n.childForFieldName('source')?.text.slice(1, -1) ?? '';
-    return [...(n.namedChildren.find((c) => c.type === 'import_clause')?.text.matchAll(/[\w$]+/g) ?? [])].map(([word]) => [word, from]);
-  }));
 }
 
 /** A call as the calls inside its arguments see it; its own arguments are read on demand. */
@@ -543,25 +532,19 @@ function exportSites(root) {
   return sites;
 }
 
-/**
- * String constants a file names its keys with, `const BASE = '/api'`, and the names it binds to what holds
- * values by a key, `const seen = new Map()`.
- */
+/** String constants a file names its keys with, `const BASE = '/api'`. */
 function constsOf(declarators, T) {
   const consts = new Map();
-  const keepers = new Set();
   for (const d of declarators) {
     const v = d.childForFieldName('value') ?? d.namedChildren[d.namedChildCount - 1];
     const name = d.childForFieldName('name') ?? d.namedChildren[0];
     if (!v || v === name || name?.type !== 'identifier') continue;
-    const type = v.type;
-    if (type === 'new_expression' && HOLDERS.has(v.childForFieldName('constructor')?.text)) keepers.add(name.text);
-    else if (T.strings.includes(type)) {
+    if (T.strings.includes(v.type)) {
       const parts = partsOf(v, T, new Map());
       if (parts?.every((p) => 'lit' in p || 'env' in p)) consts.set(name.text, parts);
     }
   }
-  return { consts, keepers };
+  return consts;
 }
 
 /**
@@ -669,9 +652,8 @@ export function pointTypes(grammar) {
  */
 function sitesOf(root, plan, { nodes, types }) {
   const { T, kinds, readers, byType, keys, callTypes } = plan;
-  const { consts, keepers } = constsOf(nodes.filter((_, i) => types[i] === 'variable_declarator'), T);
-  const around = aroundOf(kinds.has('call'), root);
-  around.keepers = keepers;
+  const consts = constsOf(nodes.filter((_, i) => types[i] === 'variable_declarator'), T);
+  const around = aroundOf(kinds.has('call'));
   // every call first: which callees the file names decides which rows can take any site
   for (let at = 0; at < nodes.length; at++) {
     if (!callTypes.has(types[at])) continue;
@@ -809,7 +791,7 @@ const re = (src) => {
 
 function matches(row, s, boundBy, path) {
   const m = row.match;
-  if (m.site !== s.site || (row.rule === CLIENT_CALL && s.held)) return false;
+  if (m.site !== s.site) return false;
   if (m.file && !re(m.file).test(path)) return false;
   if (m.callee && !re(m.callee).test(callee(s))) return false;
   if (m.from && !m.from.includes(boundBy.get(s.recv))) return false;
@@ -871,7 +853,7 @@ const GRAPHQL_TAG = /(^|\.)(gql|graphql)$/;
 /** The options made elsewhere that a call is given in place of a key, as an expression; undefined where it is given none. */
 function optionsOf(s, from) {
   const [a] = s.args;
-  if (!a?.node || GRAPHQL_TAG.test(a.call ?? '') || (nameIn(a) ? !re(from).test(s.source) : !a.call && !(a.obj && a.node.namedChildren.some((c) => c.type === 'spread_element')))) return undefined;
+  if (!a?.node || GRAPHQL_TAG.test(a.call ?? '') || (nameIn(a) ? !re(from).test(s.origin?.imp ?? '') : !a.call && !(a.obj && a.node.namedChildren.some((c) => c.type === 'spread_element')))) return undefined;
   return keptOptions(exprOf(a.node, scopeAt(a.node)));
 }
 
@@ -969,7 +951,6 @@ function pointOf(row, s, path) {
   let key = null;
   let maybe = false;
   let wraps;
-  const unsure = t.sure && !((t.sure.callee && re(t.sure.callee).test(callee(s))) || (t.sure.from && re(t.sure.from).test(s.source)));
   if (row.role === 'escape') parts = [lit(s.name)];
   else if (t.appPrefix) parts = s.appPrefix ? s.appPrefix.parts ?? [{ ref: 'expr', name: '?' }] : [];
   else if (t.unsaid) parts = [{ ref: 'expr', name: s.name }];
@@ -998,11 +979,10 @@ function pointOf(row, s, path) {
     parts = [lit(lastName(name))];
   } else if (t.key !== undefined && t.named) {
     const a = argOf(from, t.key);
-    const type = a?.obj?.type;
+    // a function of the repository may be told where to send it first: `dispatch(page, { type })`
+    const type = a?.obj?.type ?? argOf(from, 'type');
     if (!nameIn(a) && !a?.call && !type && a?.node.type !== 'new_expression') return null;
     key = keptAction(exprOf((type ?? a).node, scopeAt(a.node)));
-    maybe = Boolean(unsure);
-    if (!key && maybe) return null;
     if (!key) parts = [{ ref: 'expr', name: nameIn(a) ?? a.call ?? '?' }];
   } else if (t.key !== undefined && t.segments) {
     const a = argOf(from, t.key);
@@ -1011,9 +991,6 @@ function pointOf(row, s, path) {
     parts = a || options === null ? segmentParts(a, row.scope === CELL_SCOPE) : [];
     key = a?.node && row.langs.includes('js') ? followed(a, parts) : options ?? null;
     if (key) parts = [];
-    // an object or a name that leads nowhere may be data for a function of the same name
-    if (unsure && (a?.obj || (!key && !parts[0]?.lit))) return null;
-    maybe = Boolean(unsure);
   } else if (t.key !== undefined) {
     const a = first(t.written ? writtenArg(from, t.key) : argOf(from, t.key));
     const found = a?.parts;
@@ -1116,6 +1093,25 @@ function gatesFor(plan, callees) {
   return gatesOf(`${plan.family}\0${dead.map((r) => r.rule).join('\0')}`, plan.rows.filter((r) => !dead.includes(r)));
 }
 
+/**
+ * The points a row makes of a call, as far as the file says where what is called comes from: none of what is
+ * something else, and with `origin` what other files are to tell.
+ */
+function byOrigin(row, s, points) {
+  if (!points.length) return points;
+  if (row.rule === CLIENT_CALL) return settledInFile(s.origin)?.builtin ? [] : points;
+  if (!row.library) return points;
+  const got = settledInFile(s.origin);
+  const says = got === undefined ? 'elsewhere' : verdictOf(row.library, got);
+  if (says === 'yes' || (says === 'unknown' && row.library.distinct)) return points;
+  // what is sent may still be an action of the library, whoever sends it
+  if (says === 'no' && !(sends(row) && got.here)) return [];
+  const origin = { of: says === 'elsewhere' ? s.origin : says === 'no' ? { here: true } : null, call: s.name };
+  return points.map((p) => ({ ...p, origin }));
+}
+/** Whether a row is of sending an action, which a function of the repository may do for a store it reaches itself. */
+export const sends = (row) => row.scope === ACTION_SCOPE && row.role === 'write' && !row.library.distinct;
+
 const gates = new Map();
 
 /**
@@ -1177,7 +1173,7 @@ export function pointsOf(root, grammar, path, walk) {
   const made = new Map(sites.map((s) => [s, new Map()]));
   const pointsBy = (row, s) => {
     const known = made.get(s);
-    if (!known.has(row)) known.set(row, [pointOf(row, s, path) ?? []].flat());
+    if (!known.has(row)) known.set(row, byOrigin(row, s, [pointOf(row, s, path) ?? []].flat()));
     return known.get(row);
   };
   const first = (s, boundBy, usable) => {
@@ -1194,6 +1190,6 @@ export function pointsOf(root, grammar, path, walk) {
     const got = first(s, boundBy, (row) => !row.match.from);
     if (got?.ps[0].id) boundBy.set(got.ps[0].id, got.row.rule);
   }
-  const also = (s) => plan.also.filter((row) => matches(row, s, boundBy, path)).flatMap((row) => pointOf(row, s, path) ?? []);
+  const also = (s) => plan.also.filter((row) => matches(row, s, boundBy, path)).flatMap((row) => pointsBy(row, s));
   return sites.flatMap((s) => [...first(s, boundBy, () => true)?.ps ?? [], ...also(s)]).sort((a, b) => a.line - b.line);
 }

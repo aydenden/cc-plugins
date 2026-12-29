@@ -11,6 +11,7 @@ import { withoutModel } from './ef-generated.mjs';
 import { shareWalk, valuesOf } from './exprs.mjs';
 import { injectionsOf } from './injections.mjs';
 import { injects } from './injections-nest.mjs';
+import { exportedOrigins } from './origins.mjs';
 import { fileTagOf, grammarOf, langOf, narrowOf, packOf, readsRefs } from './packs.mjs';
 import { FAMILIES, partsAt, pointsOf, pointTypes } from './points.mjs';
 import { specsOf as regexSpecs } from './regex-imports.mjs';
@@ -83,6 +84,8 @@ function injectionMatches(query, root) {
  *   a grammar di-packs.mjs has a row for
  * @property {Record<string, import('./link.mjs').Part[]>} [constants] the C# string constants a route or a table may be
  *   named with, by `Class.NAME` (constants-csharp.mjs)
+ * @property {Record<string, import('./origins.mjs').Origin>} [origins] where what a JavaScript or TypeScript file exports comes
+ *   from, for the names it says something of
  * @property {Record<string, import('./exprs.mjs').Expr>} [values] what the names a JavaScript or TypeScript
  *   file declares stand for, where a key or a token may come from it (exprs.mjs)
  */
@@ -134,6 +137,7 @@ export async function extractFacts(sources, { grammars = null, forGraph = false 
     const di = injectionsOf(grammar, { ...walk, root: tree.rootNode, text });
     read.di = di ? [di] : [];
     read.values = FAMILIES[grammar] === 'js' ? Object.entries(valuesOf(tree.rootNode, { every: injects(text) })) : [];
+    read.origins = FAMILIES[grammar] === 'js' ? Object.entries(exportedOrigins(tree.rootNode)) : [];
     let embeds = [];
     if (depth < MAX_EMBED_DEPTH) {
       const injections = await grammars.injections?.(grammar);
@@ -184,6 +188,7 @@ export async function extractFacts(sources, { grammars = null, forGraph = false 
       ...(read.handed?.length && { handed: read.handed }),
       ...(read.di?.length && { di: read.di[0] }),
       ...(read.constants?.length && { constants: Object.fromEntries(read.constants) }),
+      ...(read.origins?.length && { origins: Object.fromEntries(read.origins) }),
       ...(read.values?.length && { values: Object.fromEntries(read.values) }),
     });
   }

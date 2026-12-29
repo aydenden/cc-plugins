@@ -8,7 +8,9 @@
  * modules that pass it on. Members written after it are kept: `Tokens.Repo` is `Repo` of `Tokens`.
  * @param {import('./facts.mjs').Fact[]} facts
  * @param {(fact: import('./facts.mjs').Fact, spec: string) => string[]} filesOf the files a specifier written in a file reaches
- * @returns {(file: string, ref: string) => {file: string, name: string}|{outside: true, name: string, from: string}|null} outside for
+ * @returns {((file: string, ref: string) => Declared) & {from: (file: string, spec: string, names: string[]) => Declared}} from: of what a
+ *   module a file names exports, `*` for all of it, with the members after it
+ * @typedef {{file: string, name: string}|{outside: true, name: string, from: string}|null} Declared outside for
  *   a name of a package, `name` the package's own and `from` as it is imported; null when the file does not say
  */
 export function declarationFinder(facts, filesOf) {
@@ -26,11 +28,12 @@ export function declarationFinder(facts, filesOf) {
     if (!f || !name || seen.has(id)) return null;
     seen.add(id);
     const through = (spec, asked) => { for (const to of filesOf(f, spec)) { const at = exported(to, asked, seen); if (at) return at; } return null; };
+    const passedOn = (e) => { const asked = e.orig === '*' ? rest : [e.orig ?? name, ...rest]; return filesOf(f, e.from).length ? through(e.from, asked) : outside(e.from, asked); };
     const here = (ref) => local(file, [ref, ...rest].join('.'), seen);
     if (name === 'default' && f.values?.default?.ref) return here(f.values.default.ref);
     if (name === 'default' && f.values?.default) return { file, name: names.join('.') };
     const passed = f.exports.filter((e) => e.name === name);
-    for (const e of passed) if (e.from) { const at = through(e.from, e.orig === '*' ? rest : [e.orig ?? name, ...rest]); if (at) return at; }
+    for (const e of passed) if (e.from) { const at = passedOn(e); if (at) return at; }
     const own = passed.find((e) => !e.from);
     if (own || declares(f, name)) return here(own?.orig ?? name);
     for (const e of f.exports) if (e.name === '*' && e.from) { const at = through(e.from, names); if (at) return at; }
@@ -41,14 +44,18 @@ export function declarationFinder(facts, filesOf) {
     const [head, ...rest] = ref.split('.');
     const spec = f && Object.hasOwn(f.binds, head) ? f.binds[head] : undefined;
     if (spec === undefined) return f && declares(f, head) ? { file, name: ref } : null;
+    return imported(f, spec, [f.renames?.[head] ?? head, ...rest], seen);
+  };
+  const outside = (spec, names) => (spec.startsWith('.') ? null : { outside: true, name: names.join('.'), from: spec });
+  const imported = (f, spec, [orig, ...rest], seen = new Set()) => {
+    const names = orig === '*' ? rest : [orig, ...rest];
     const files = filesOf(f, spec);
-    const orig = f.renames?.[head] ?? head;
-    if (!files.length) return spec.startsWith('.') ? null : { outside: true, name: (orig === '*' ? rest : [orig, ...rest]).join('.'), from: spec };
+    if (!files.length) return outside(spec, names);
     for (const to of files) {
-      const at = exported(to, orig === '*' ? rest : [orig, ...rest], seen);
+      const at = exported(to, names, seen);
       if (at) return at;
     }
     return null;
   };
-  return (file, ref) => local(file, ref);
+  return Object.assign((file, ref) => local(file, ref), { from: (file, spec, names) => (byPath.has(file) ? imported(byPath.get(file), spec, names) : null) });
 }

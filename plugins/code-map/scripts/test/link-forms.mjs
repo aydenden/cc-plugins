@@ -9,6 +9,7 @@
  *   sees there, `// @kind x2` two of them, whether or not the extractor sees it
  * - `links` `from:line -> to:line kind key conf`
  * - `unresolved` `file:line kind why`
+ * - `unsure` `file:line kind library call xN`: N calls that may be of a library, the first of them at that line
  * - `excluded` `file:line kind` → why the site rightly ends in neither
  */
 
@@ -371,7 +372,7 @@ export const FORMS = {
       'write.ts': ["import { LOADED, failed } from './def';", 'export const ok = (dispatch, user) => dispatch({ type: LOADED, user }); // @state', 'export const no = (dispatch, e) => dispatch(failed(e)); // @state', 'export const any = (dispatch, kind) => dispatch({ type: kind }); // @state'],
     },
     links: ['write.ts:2 -> read.ts:2 state action/user/loaded fact', 'write.ts:3 -> read.ts:3 state action/user/failed fact'],
-    unresolved: ['write.ts:4 state dynamic-key'],
+    unsure: ['write.ts:4 state redux dispatch x1'],
   },
 
   // --- React: SWR ---
@@ -669,7 +670,7 @@ export const FORMS = {
       'write.ts': ["import { Store } from '@ngrx/store';", "import * as Actions from './def';", 'export const run = (store) => store.dispatch(new Actions.Load()); // @state', 'export const again = (store, id) => {', '  const action = new Actions.Load({ id });', '  store.dispatch(action); // @state', '};', 'export const bare = (store) => store.dispatch(new Actions.Untyped()); // @state'],
     },
     links: [...W_R('[Todo] Load'), 'write.ts:6 -> read.ts:3 state action/[Todo] Load fact'],
-    unresolved: ['write.ts:8 state dynamic-key'],
+    unsure: ['write.ts:8 state redux dispatch x1'],
   },
   'ngrx-signals-events': {
     lib: 'NgRx Signals', form: 'eventGroup, handled in withReducer and sent by a Dispatcher',
@@ -689,7 +690,7 @@ export const FORMS = {
       'write.ts': ["import { opened } from './def';", "import { closed } from './own';", 'export const run = (dispatcher) => dispatcher.dispatch(opened()); // @state', 'export const no = (dispatcher) => dispatcher.dispatch(closed()); // @state'],
     },
     links: W_R('[Todo Page] Opened'),
-    unresolved: ['write.ts:4 state dynamic-key'],
+    unsure: ['write.ts:4 state redux dispatch x1'],
   },
   'dispatch-not-action': {
     lib: 'DOM and editors', form: 'dispatch on an object that is no store',
@@ -698,8 +699,8 @@ export const FORMS = {
       'read.ts': [NGRX, "import { load } from './def';", 'export const reducer = createReducer(init, on(load, (s) => s)); // @state'],
       'write.ts': ['export const type = (view) => {', '  const change = view.state.tr;', '  view.dispatch(change); // @state', '};', "export const tell = (target) => target.dispatch(new Event('load')); // @state", 'export const go = (navigation) => navigation.dispatch(StackActions.pop()); // @state', 'export const send = (store, action) => store.dispatch(action); // @state'],
     },
-    excluded: { 'read.ts:3 state': 'nothing in the example sends it', 'write.ts:3 state': NOT_ACTION, 'write.ts:5 state': NOT_ACTION, 'write.ts:6 state': NOT_ACTION },
-    unresolved: ['write.ts:7 state dynamic-key'],
+    excluded: { 'read.ts:3 state': 'nothing in the example sends it', 'write.ts:5 state': NOT_ACTION, 'write.ts:6 state': NOT_ACTION, 'write.ts:7 state': 'counted with the first' },
+    unsure: ['write.ts:3 state redux dispatch x4'],
   },
   'component-store-select': {
     lib: 'NgRx', form: 'select of the global store, and of the component store a class is itself',
@@ -807,6 +808,72 @@ export const FORMS = {
     excluded: { 'own.js:2 state': 'a function of the file itself', 'solid.ts:2 state': 'it watches a value' },
   },
 
+  // --- Where a call comes from ---
+  'origin-followed': {
+    lib: 'Redux, TanStack Query', form: 'a store and a hook of another file, a type written for a parameter, and one injected',
+    files: {
+      'store.ts': ["import { configureStore, createAction } from '@reduxjs/toolkit';", "import { useDispatch, useSelector } from 'react-redux';", 'export const store = configureStore({ reducer });', 'export const useAppDispatch = () => useDispatch<AppDispatch>();', 'export type AppDispatch = typeof store.dispatch;', "export const load = createAction('todos/load');"],
+      'read.ts': ["import { load } from './store';", 'export const cases = (b) => b.addCase(load, (s) => s); // @state'],
+      'write.ts': [
+        "import { store, useAppDispatch, load } from './store';", "import type { AppDispatch } from './store';", 'export const a = (what) => store.dispatch(what); // @state',
+        'export const b = (what: string) => { const dispatch = useAppDispatch(); dispatch({ type: what }); }; // @state', 'export const c = (dispatch: AppDispatch, what) => dispatch(what); // @state',
+      ],
+      'effects.ts': ["import { Store } from '@ngrx/store';", 'export class Effects {', '  private store = inject(Store);', '  a(what) { this.store.dispatch(what); } // @state', '}', 'export class More { constructor(private readonly bus: Store<State>) {}', '  b(what) { this.bus.dispatch(what); } // @state', '}'],
+    },
+    unresolved: ['effects.ts:4 state dynamic-key', 'effects.ts:7 state dynamic-key', 'write.ts:3 state dynamic-key', 'write.ts:4 state dynamic-key', 'write.ts:5 state dynamic-key'],
+    excluded: { 'read.ts:2 state': 'nothing in the example sends it' },
+  },
+  'dispatch-own': {
+    lib: 'Redux', form: 'a dispatch the file makes itself: of its own, passing on to the store, and one of a test that sends an action',
+    files: {
+      'def.ts': ["import { createAction } from '@reduxjs/toolkit';", "export const load = createAction('todos/load');"],
+      'read.ts': ["import { load } from './def';", 'export const cases = (b) => b.addCase(load, (s) => s); // @state'],
+      'own.ts': ['const dispatch = (event) => listeners.forEach((l) => l(event));', "export const tell = () => dispatch({ type: 'resize' }); // @state", 'export const any = (what) => dispatch(what); // @state'],
+      'e2e.ts': ['const dispatch = async (page, action) => { await page.evaluate((a) => window.helpers.store.dispatch(a), action); }; // @state', "export const send = (page) => dispatch(page, { type: 'todos/load' }); // @state"],
+      'local.tsx': ["import { useReducer } from 'react';", 'export function useForm(what) { const [form, dispatch] = useReducer(reduce, {}); return () => dispatch(what); } // @state'],
+      'pass.ts': ["import { store } from './made';", 'const dispatch = (action) => store.dispatch(action); // @state', "export const tell = () => dispatch({ type: 'todos/load' }); // @state"],
+      'made.ts': ["import { configureStore } from '@reduxjs/toolkit';", 'export const store = configureStore({ reducer });'],
+      'one.test.ts': ["import { load } from './def';", 'const dispatch = (action) => harness.run(action);', "test('one', () => dispatch(load())); // @state"],
+    },
+    links: ['e2e.ts:2 -> read.ts:2 state action/todos/load fact', 'one.test.ts:3 -> read.ts:2 state action/todos/load fact', 'pass.ts:3 -> read.ts:2 state action/todos/load fact'],
+    unresolved: ['pass.ts:2 state dynamic-key'],
+    unsure: ['e2e.ts:1 state redux dispatch x1'],
+    excluded: { 'own.ts:2 state': 'a function of the file itself', 'own.ts:3 state': 'a function of the file itself', 'local.tsx:2 state': 'the state of one component' },
+  },
+  'origin-other': {
+    lib: 'TanStack Query, SWR', form: 'the names of a library on what is of another package, and on what no file says the origin of',
+    files: {
+      'read.tsx': ["import useSWR from 'swr';", "export const useTodos = () => useSWR(['todos', 1], load); // @http @state", "export const useOther = () => useSWR('other', load); // @http @state"],
+      'editor.ts': ["import { mutate } from 'made-up-editor';", "export const a = () => mutate('other'); // @state"],
+      'handed.ts': ["export const b = ({ mutate }) => mutate('other'); // @state", "export const c = ({ mutate }) => mutate('gone'); // @state", 'export const d = ({ mutate }, id) => mutate({ id }); // @state'],
+    },
+    links: ['handed.ts:1 -> read.tsx:3 state swr/other fact'],
+    unsure: ['handed.ts:2 state swr mutate x2'],
+    excluded: { 'read.tsx:2 state': 'nothing writes this key', 'read.tsx:2 http': 'the example has no server', 'read.tsx:3 http': 'the example has no server', 'editor.ts:2 state': 'it is of another package', 'handed.ts:3 state': 'counted with the first' },
+  },
+  'origin-not-used': {
+    lib: 'JavaScript', form: 'a name of a library in a repository that has nothing of it',
+    files: { 'own.ts': ['export const save = (mutate) => mutate({ id: 1 }); // @state', "export const run = (bus) => bus.dispatch('saved'); // @state"] },
+    excluded: { 'own.ts:1 state': 'no file has SWR', 'own.ts:2 state': 'no file has Redux' },
+  },
+  'http-mocked': {
+    lib: 'msw', form: 'the handlers of a mocked server, which look like the calls of a client',
+    files: {
+      'mocks.ts': ["import { http, HttpResponse } from 'msw';", "export const all = http.get('/api/todos', () => HttpResponse.json([])); // @http", "export const add = http.post('/api/todos', () => HttpResponse.json({})); // @http", 'export const one = http.get(`${API}/api/todos`, () => HttpResponse.json({})); // @http'],
+      'server.js': server('/api/todos'),
+    },
+    unsure: ['mocks.ts:2 http http http.get x2', 'mocks.ts:3 http http http.post x1'],
+    excluded: { 'mocks.ts:4 http': 'counted with the first', 'server.js:3 http': 'nothing in the example calls it' },
+  },
+  'get-of-state': {
+    lib: 'JavaScript', form: 'the get of a Map kept in a state or a field, with a key made of values',
+    files: {
+      'read.ts': ['export const a = (state, host, token) => state.tokens.get(`${host} ${token}`); // @http', 'export const b = (state, name) => state.values.get(name + ".value"); // @http', 'export class Seen {', '  private readonly seen = new Map<string, number>();', '  one(id) { return this.seen.get(`/todos/${id}`); } // @http', '}'],
+      'server.js': server('/todos/:id'),
+    },
+    excluded: { ...Object.fromEntries([1, 2, 5].map((n) => [`read.ts:${n} http`, NOT_HTTP])), 'server.js:3 http': 'nothing in the example calls it' },
+  },
+
   // --- Angular: HTTP ---
   'angular-http': {
     lib: 'HttpClient', form: 'a URL written in the call',
@@ -882,7 +949,8 @@ export const FORMS = {
       'server.js': server('/users/:id'),
     },
     links: ['call.ts:7 -> server.js:3 http GET /users/:param inferred', 'call.ts:10 -> server.js:3 http GET /users/:param inferred'],
-    unresolved: ['call.ts:8 http base-unknown', 'call.ts:9 http dynamic-key'],
+    unresolved: ['call.ts:9 http dynamic-key'],
+    unsure: ['call.ts:8 http http client.get x1'],
     excluded: { 'call.ts:4 http': NOT_HTTP, 'call.ts:5 http': NOT_HTTP, 'call.ts:6 http': NOT_HTTP },
   },
   'get-not-http': {
@@ -1299,6 +1367,7 @@ export function outcomeOf(graph) {
   return {
     links: graph.links.filter((l) => l.kind !== 'di').map((l) => `${l.from}:${l.lines[0]} -> ${l.to}:${l.lines[1]} ${l.kind} ${l.key} ${l.conf}${l.ambiguous ? ' ambiguous' : ''}`),
     unresolved: graph.unresolved.filter((u) => u.kind !== 'di').map((u) => `${u.file}:${u.line} ${u.kind} ${u.why}`),
+    unsure: (graph.unsure ?? []).map((u) => `${u.file}:${u.line} ${u.kind} ${u.library} ${u.call} x${u.count}`),
   };
 }
 
@@ -1309,17 +1378,17 @@ const without = (list, other) => {
 };
 
 /**
- * The sites that vanished: in no link, not unresolved and not excluded with a reason. A line with
+ * The sites that vanished: in no link, not unresolved, not the example of unsure calls and not excluded with a reason. A line with
  * several sites of a kind needs an outcome for each — a key of its own in a link, or an unresolved entry.
  * @param {string[][]} sites lists of sites, each complete by itself; a site counts as often as the fullest list has it
  * @returns {string[]}
  */
-export function vanished(sites, { links, unresolved }, excluded = {}) {
+export function vanished(sites, { links, unresolved, unsure = [] }, excluded = {}) {
   const ends = links.flatMap((l) => {
     const [, from, to, kind, key] = /^(\S+) -> (\S+) (\S+) (.*) \w+$/.exec(l.replace(/ ambiguous$/, ''));
     return [[`${from} ${kind}`, key], [`${to} ${kind}`, key]];
   });
-  const outcomes = (site) => new Set(ends.filter(([s]) => s === site).map(([, key]) => key)).size + unresolved.filter((u) => u.startsWith(`${site} `)).length;
+  const outcomes = (site) => new Set(ends.filter(([s]) => s === site).map(([, key]) => key)).size + [...unresolved, ...unsure].filter((u) => u.startsWith(`${site} `)).length;
   const need = new Map();
   for (const list of sites) for (const [site, n] of count(list)) need.set(site, Math.max(n, need.get(site) ?? 0));
   return [...need].filter(([site, n]) => !Object.hasOwn(excluded, site) && outcomes(site) < n).map(([site]) => site).sort();
@@ -1331,7 +1400,7 @@ export function vanished(sites, { links, unresolved }, excluded = {}) {
  */
 export function wrongIn(row, facts, graph) {
   const got = outcomeOf(graph);
-  const flat = ({ links = [], unresolved = [] }) => [...links, ...unresolved].sort();
+  const flat = ({ links = [], unresolved = [], unsure = [] }) => [...links, ...unresolved, ...unsure].sort();
   const all = {
     missing: without(flat(row), flat(got)),
     extra: without(flat(got), flat(row)),

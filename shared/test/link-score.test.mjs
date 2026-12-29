@@ -11,26 +11,27 @@ describe('the totals of a graph', () => {
     const graph = {
       links: [link('a.ts', 'b.ts', { kind: 'state' }), link('a.ts', 'c.cs'), link('a.ts', 'd.cs', { conf: 'inferred', ambiguous: true }), link('b.ts', 'c.cs')],
       unresolved: [{ kind: 'state', why: 'dynamic-key' }, { kind: 'http', why: 'no-literal' }, { kind: 'state', why: 'dynamic-key' }],
+      unsure: [{ kind: 'state', library: 'swr', call: 'mutate', count: 3 }, { kind: 'http', library: 'http', call: 'mock.get', count: 2 }],
     };
     const totals = totalsOf(graph, 1234);
-    assert.deepEqual(totals, { links: { 'http fact': 2, 'http inferred ?': 1, 'state fact': 1 }, unresolved: { 'http no-literal': 1, 'state dynamic-key': 2 }, factsBytes: 1234 });
+    assert.deepEqual(totals, { links: { 'http fact': 2, 'http inferred ?': 1, 'state fact': 1 }, unresolved: { 'http no-literal': 1, 'state dynamic-key': 2 }, unsure: { 'http mock.get': 2, 'swr mutate': 3 }, factsBytes: 1234 });
     assert.deepEqual(Object.keys(totals.links), ['http fact', 'http inferred ?', 'state fact']);
   });
 
   test('injected classes are left to the baseline that names them one by one', () => {
     const graph = { links: [link('a.cs', 'b.cs', { kind: 'di' })], unresolved: [{ kind: 'di', why: 'no-class' }] };
-    assert.deepEqual(totalsOf(graph, 1), { links: {}, unresolved: {}, factsBytes: 1 });
+    assert.deepEqual(totalsOf(graph, 1), { links: {}, unresolved: {}, unsure: {}, factsBytes: 1 });
   });
 });
 
 describe('a run against its baseline', () => {
-  const was = { links: { 'http fact': 2 }, unresolved: { 'http no-literal': 1 }, factsBytes: 1000 };
+  const was = { links: { 'http fact': 2 }, unresolved: { 'http no-literal': 1 }, unsure: { 'swr mutate': 1 }, factsBytes: 1000 };
 
   test('the same totals differ in nothing', () => assert.deepEqual(changesOf('glorp', was, structuredClone(was)), []));
 
   test('every total that moved is named, one gone or new included', () => {
-    const now = { links: { 'state fact': 3 }, unresolved: { 'http no-literal': 4 }, factsBytes: 1000 };
-    assert.deepEqual(changesOf('glorp', was, now), ['glorp: links, http fact 2 → 0', 'glorp: links, state fact 0 → 3', 'glorp: unresolved, http no-literal 1 → 4']);
+    const now = { links: { 'state fact': 3 }, unresolved: { 'http no-literal': 4 }, unsure: {}, factsBytes: 1000 };
+    assert.deepEqual(changesOf('glorp', was, now), ['glorp: links, http fact 2 → 0', 'glorp: links, state fact 0 → 3', 'glorp: unresolved, http no-literal 1 → 4', 'glorp: unsure, swr mutate 1 → 0']);
   });
 
   test('the cached facts may grow by 15 percent, and shrink', () => {

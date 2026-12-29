@@ -26,7 +26,7 @@ const TABLES = {
   'di-packs.mjs': { name: 'DI_PACKS', reads: (row, family, grammars) => row.grammars.some((g) => grammars.includes(g)) },
 };
 /** Modules called for the files of one language only (injections.mjs READERS, facts.mjs). */
-const READERS = { 'constants-csharp.mjs': 'cs', 'exprs.mjs': 'js', 'fast-endpoints.mjs': 'cs', 'injections-csharp.mjs': 'cs', 'injections-nest.mjs': 'js', 'route-groups.mjs': 'cs', 'urls.mjs': 'js' };
+const READERS = { 'constants-csharp.mjs': 'cs', 'exprs.mjs': 'js', 'fast-endpoints.mjs': 'cs', 'injections-csharp.mjs': 'cs', 'injections-nest.mjs': 'js', 'origins.mjs': 'js', 'route-groups.mjs': 'cs', 'urls.mjs': 'js', 'value-packs.mjs': 'js' };
 
 /** The text of every module read to make a fact, by name. An import named in a comment is only a type. */
 function modulesOf(lib) {

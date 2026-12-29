@@ -578,6 +578,7 @@ async function cmdExtract(args) {
     edges: graph.edges.length,
     links: graph.links?.length ?? 0,
     unresolved: graph.unresolved?.length ?? 0,
+    unsure: (graph.unsure ?? []).reduce((n, u) => n + u.count, 0),
     folders: Object.fromEntries(Object.entries(folders).sort((a, b) => b[1] - a[1]).slice(0, 30)),
     topExternals: externals,
     // .NET projects and what each references: where the model's containers usually lie

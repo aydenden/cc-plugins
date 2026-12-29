@@ -32,8 +32,6 @@
  *     drops the row
  *   - `named` the key is what the name passed stands for (`A.load.fulfilled`), or the call, the class or the
  *     object with a `type` passed makes (`dispatch(A.load())`), wherever it is declared; anything else drops the row
- *   - `sure` what tells that the call is of the library: a regex on the callee, one on the module it is imported
- *     from. A call neither takes is none of its kind unless its key turns out to be one
  *   - `ref` the key is the name of a document passed by name, its last name only (`ops.GetTodos` →
  *     `GetTodos`); anything but a name drops the row
  *   - `each` a point for every element of an array key (or of the one a function returns); an object
@@ -72,6 +70,9 @@
  *   - `schema` the argument, named argument or list of either naming the schema a table is in
  *   - `entity` a table mapping's class: `$cls`, `$typeArg0` a member type's first type argument
  *     (`DbSet<User>`), `$recvType` the type argument on the receiver (`Entity<Order>()`)
+ * - `library` whose call it is (LIBRARIES): its `name`, its `packages`, and `only` the ways from what they export to it where
+ *   another thing of theirs has the name as well. A call of anything else is no point of the row. One whose origin no file says
+ *   is, where the name is `distinct`; else only if its key turns out to be one of the library's (origins.mjs, graph.mjs)
  * - `apart` the call is read once for each argument, as if it were the only one: `all` of them, or `front`,
  *   all but the last — the function they are handled by. Every row that could take the call says the same
  * - `anyCase` a route that takes a URL in any case
@@ -113,30 +114,36 @@ const GQL_ROOT = '^(Query|Mutation|Subscription)$';
 export const CELL_SCOPE = 'query';
 /** A slash within a cell of such a key, which parts no cells. */
 export const INNER = '\u0004';
-const QUERY = { langs: JS, kind: 'state', scope: CELL_SCOPE };
+const LIBRARIES = {
+  query: { name: 'tanstack-query', packages: ['@tanstack/react-query', '@tanstack/query-core', '@tanstack/vue-query', '@tanstack/solid-query', '@tanstack/svelte-query', '@tanstack/angular-query-experimental', 'react-query', '@lukemorales/query-key-factory'] },
+  swr: { name: 'swr', packages: ['swr'] },
+  redux: { name: 'redux', packages: ['@reduxjs/toolkit', 'react-redux', 'redux', 'redux-thunk', '@ngrx/store', '@ngrx/effects', '@ngrx/signals'] },
+  graphql: { name: 'graphql', packages: ['@apollo/client', '@apollo/react-hooks', 'apollo-angular', 'urql', '@urql/core'] },
+};
+const distinct = (library) => ({ library: { ...library, distinct: true } });
+/** Every package of the libraries above. */
+export const LIBRARY_PACKAGES = new Set(Object.values(LIBRARIES).flatMap((l) => l.packages));
+/** What a call on an object imported from a package is a request of; of another package it may be anything. */
+export const HTTP_CLIENTS = /^(axios|ky|ofetch|got|superagent|needle|undici|wretch|k6\/http|jquery|@angular\/common\/http)(\/|$)/;
+const QUERY = { langs: JS, kind: 'state', scope: CELL_SCOPE, ...distinct(LIBRARIES.query) };
 /** What another library calls `useQuery` takes a document by its name. */
 const OPTIONS = { key: 'queryKey', segments: true, options: '^(@tanstack/|react-query$)' };
 /** The first segment of an action's key. */
 export const ACTION_SCOPE = 'action';
-const ACTION = { langs: JS, kind: 'state', scope: ACTION_SCOPE };
+const ACTION = { langs: JS, kind: 'state', scope: ACTION_SCOPE, ...distinct(LIBRARIES.redux) };
 /** The first segment of a key SWR compares whole, its query string included. */
 export const WHOLE_SCOPE = 'swr';
 const SWR = { langs: JS, kind: 'state', scope: WHOLE_SCOPE };
-const STORE = { langs: JS, kind: 'state', scope: 'store' };
-const DOCUMENT = { langs: JS, kind: 'state', scope: 'document', conf: 'inferred' };
-const ACTION_CASE = '^on$|\\.addCase$';
-/** Many a function is called `on`; what is called on a builder is no such name. */
-const CASE_SURE = { callee: '\\.', from: '^@ngrx/' };
+const STORE = { langs: JS, kind: 'state', scope: 'store', ...distinct(LIBRARIES.redux) };
+const DOCUMENT = { langs: JS, kind: 'state', scope: 'document', conf: 'inferred', ...distinct(LIBRARIES.graphql) };
+/** Names many other things have as well. */
+const SHARED = { library: LIBRARIES.redux };
 const DISPATCH = '(^|\\.)dispatch$';
-/** Editors, navigators and event targets dispatch as well: a store is told by its name. */
-const DISPATCH_SURE = { callee: '^dispatch$|([sS]tore[\\w$)]*|[pP]rops|[aA][pP][iI]|[dD]ispatcher)\\.dispatch$' };
 const EF_SOURCE = `^(?!.*${EF_GENERATED})`;
 const ESCAPE = { kind: 'table', role: 'escape', take: {} };
 
 /** The rule of a verb called on any object. */
 export const CLIENT_CALL = 'client-call';
-/** Classes of the language that hold values by a key: a `get` on one asks no server. */
-export const HOLDERS = new Set(['Map', 'WeakMap', 'Set', 'WeakSet', 'Headers', 'FormData', 'URLSearchParams']);
 
 /** The rule of a call that may be of an extension method registering routes. */
 export const ROUTES_CALL = 'aspnet-routes-call';
@@ -262,8 +269,8 @@ export const ROWS = [
   { rule: 'tanstack-filter', ...QUERY, role: 'write', match: { site: 'call', callee: '\\.(invalidateQueries|refetchQueries|resetQueries|removeQueries|setQueriesData)$' }, take: { key: ['queryKey', 0], segments: true, optional: true, prefix: 'exact' } },
 
   // --- FE state: SWR keys, which are the URL asked for; the `mutate` a hook gives takes data and no key ---
-  { rule: 'swr-read', ...SWR, role: 'read', also: true, match: { site: 'call', callee: '^(useSWR|useSWRImmutable)$' }, take: { key: 0, segments: true, sure: { from: '^swr(/|$)' } } },
-  { rule: 'swr-mutate', ...SWR, role: 'write', match: { site: 'call', callee: '^mutate$' }, take: { key: 0, segments: true, sure: { from: '^swr(/|$)' } } },
+  { rule: 'swr-read', ...SWR, role: 'read', also: true, ...distinct(LIBRARIES.swr), match: { site: 'call', callee: '^(useSWR|useSWRImmutable)$' }, take: { key: 0, segments: true } },
+  { rule: 'swr-mutate', ...SWR, role: 'write', match: { site: 'call', callee: '^mutate$' }, take: { key: 0, segments: true }, library: { ...LIBRARIES.swr, only: ['mutate', 'useSWRConfig().mutate'] } },
 
   // --- FE state: RTK Query cache tags, `type` then `id` ---
   { rule: 'rtkq-provides', langs: JS, kind: 'state', scope: 'tag', role: 'read', match: { site: 'key', callee: '^providesTags$' }, take: { key: 0, each: ['type', 'id'] } },
@@ -271,20 +278,22 @@ export const ROWS = [
 
   // --- FE state: Redux and NgRx action types, handled and sent by the creator, whose type value-packs.mjs tells ---
   { rule: 'redux-thunk', ...ACTION, role: 'write', match: { site: 'call', callee: '^createAsyncThunk$' }, take: { key: 0, literal: true, follow: true, prefix: true } },
-  { rule: 'action-case-type', ...ACTION, role: 'read', apart: 'front', match: { site: 'call', callee: ACTION_CASE }, take: { key: 0, literal: true } },
-  { rule: 'action-case', ...ACTION, role: 'read', apart: 'front', match: { site: 'call', callee: ACTION_CASE }, take: { key: 0, named: true, sure: CASE_SURE } },
+  { rule: 'action-case-type', ...ACTION, role: 'read', apart: 'front', match: { site: 'call', callee: '\\.addCase$' }, take: { key: 0, literal: true } },
+  { rule: 'action-case', ...ACTION, role: 'read', apart: 'front', match: { site: 'call', callee: '\\.addCase$' }, take: { key: 0, named: true } },
+  { rule: 'action-on-type', ...ACTION, ...SHARED, role: 'read', apart: 'front', match: { site: 'call', callee: '^on$' }, take: { key: 0, literal: true } },
+  { rule: 'action-on', ...ACTION, ...SHARED, role: 'read', apart: 'front', match: { site: 'call', callee: '^on$' }, take: { key: 0, named: true } },
   { rule: 'action-filter-type', ...ACTION, role: 'read', apart: 'all', match: { site: 'call', callee: '^ofType$' }, take: { key: 0, literal: true } },
   { rule: 'action-filter', ...ACTION, role: 'read', apart: 'all', match: { site: 'call', callee: '^ofType$' }, take: { key: 0, named: true } },
   { rule: 'action-any-of', ...ACTION, role: 'read', apart: 'all', match: { site: 'call', callee: '^isAnyOf$' }, take: { key: 0, named: true } },
-  { rule: 'dispatch-type', ...ACTION, role: 'write', match: { site: 'call', callee: DISPATCH }, take: { key: 'type', literal: true } },
-  { rule: 'dispatch', ...ACTION, role: 'write', match: { site: 'call', callee: DISPATCH }, take: { key: 0, named: true, prefix: true, sure: DISPATCH_SURE } },
+  { rule: 'dispatch-type', ...ACTION, ...SHARED, role: 'write', match: { site: 'call', callee: DISPATCH }, take: { key: 'type', literal: true } },
+  { rule: 'dispatch', ...ACTION, ...SHARED, role: 'write', match: { site: 'call', callee: DISPATCH }, take: { key: 0, named: true, prefix: true } },
 
   // --- FE state: store paths, owned by a slice or feature name and read by selectors ---
   { rule: 'store-slice', ...STORE, role: 'write', match: { site: 'call', callee: '^(createSlice|createFeature)$' }, take: { key: 'name', literal: true, follow: true, prefix: true } },
   { rule: 'store-feature', ...STORE, role: 'write', match: { site: 'call', callee: '^(StoreModule\\.forFeature|provideState)$' }, take: { key: [0, 'name'], literal: true, follow: 'text', prefix: true } },
   { rule: 'store-feature-selector', ...STORE, role: 'read', match: { site: 'call', callee: '^createFeatureSelector$' }, take: { key: 0, literal: true, follow: true } },
-  // a component store selects from itself: `this.select(…)` is no read of the global one
-  { rule: 'store-select', ...STORE, role: 'read', match: { site: 'call', callee: '^use\\w*Selector$|^(?!this\\.select$)(.*\\.)?select$' }, take: { key: 0, selector: true } },
+  { rule: 'store-select', ...STORE, role: 'read', match: { site: 'call', callee: '^use\\w*Selector$' }, take: { key: 0, selector: true } },
+  { rule: 'store-select-on', ...STORE, ...SHARED, role: 'read', match: { site: 'call', callee: '^(.*\\.)?select$' }, take: { key: 0, selector: true } },
   { rule: 'store-selector-var', ...STORE, role: 'read', conf: 'inferred', match: { site: 'var', callee: '^select[A-Z]' }, take: { key: 0, selector: true } },
 
   // --- FE state: GraphQL client caches, keyed by the name of the document a query reads ---
