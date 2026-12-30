@@ -32,7 +32,8 @@ CLI 는 `${CLAUDE_PLUGIN_ROOT}/scripts/code-map.mjs` 하나다. 아래에서는 
 | A 는 어떻게 B 에 닿나, 어디가 중심인가 | focus | `CM path --from A --to B` / `CM hubs [--top N]` |
 | 화면의 호출이 어느 라우트·테이블·상태로 가나 | focus | `CM path --from 화면 --to 테이블파일` / `CM focus --file 서버파일` (`--kinds http,state`) |
 | 순환 의존이 있나, 어디를 끊나 | cycles | `CM cycles` / `CM cycles --groups` |
-| 흐름이 규칙을 깨는 경로가 있나 | states | `CM check flow.model.mjs` (모듈을 건너면 `CM skeleton --from 파일` 로 뼈대부터, 메시지로만 아는 구성요소는 `machines`) |
+| 한 화면·창 안의 상태가 규칙을 깨는 경로가 있나(열기·닫기, 진행 중 취소, 늦은 응답) | states | 코드를 읽어 바로 모델을 쓰고 `CM check flow.model.mjs`. `skeleton` 은 건너뛴다 |
+| 모듈을 건너는 흐름이 규칙을 깨는 경로가 있나 | states | `CM skeleton --from 파일` 로 뼈대부터, 그다음 `CM check` (메시지로만 아는 구성요소는 `machines`) |
 
 **한 번에 렌즈 하나만 쓴다.** 그림은 "어디를 봐야 하나"를 줄일 때 값을 한다. 여러 그림을 한꺼번에 붙이거나 그래프를 통째로 넘기면 독자와 에이전트 모두 더 헤맨다. 근거는 볼트의 `code-graph-context-effect-on-coding-agents`에 있다.
 
@@ -113,7 +114,7 @@ node "$CM" cycles --groups [--open server]                   # model.json 의 �
 **states**: `references/states-model.md` 를 읽고 모델을 XState v5 머신 설정으로 쓴다.
 
 1. 대상 흐름을 정하고, 독자(그 흐름의 동작이 맞는지 판단하는 사람)가 동의하는 규칙을 문장으로 받는다. 규칙은 코드에서 읽지 않는다 — 코드를 옮긴 모델에 코드에서 읽은 규칙을 걸면 반례는 코드를 다시 말할 뿐이다(`references/states-model.md` "모델이 증거가 되려면").
-2. 흐름이 모듈을 건너면(화면 → 서버 → 테이블, 응답 → 화면 상태) `node "$CM" skeleton --from <시작 파일> --out <이름>.model.mjs` 로 영역·이벤트 뼈대부터 만든다. 이벤트 옆 주석이 코드 위치라 6단계 재생 때 어디를 부를지 알려 준다(`references/states-model.md` "통합 지점에서 시작하기").
+2. 상태가 한 화면·창 안에 있으면(`useState`, `this.x`, 컴포넌트 store) 이 단계를 건너뛰고 3으로 간다. 그런 상태는 통합 링크에 나오지 않아 `skeleton` 을 돌려도 뼈대에 없다. 흐름이 모듈을 건너면(화면 → 서버 → 테이블, 응답 → 화면 상태) `node "$CM" skeleton --from <시작 파일> --out <이름>.model.mjs` 로 영역·이벤트 뼈대부터 만든다. 이벤트 옆 주석이 코드 위치라 6단계 재생 때 어디를 부를지 알려 준다(`references/states-model.md` "통합 지점에서 시작하기").
 3. 구성요소가 서로의 상태를 볼 수 없고 메시지로만 아는 흐름이면 머신을 나눠 `machines` 로 쓰고 `sendTo('<상대 이름>', …)` 로 주고받는다. 배달·유실이 따로 탐색되므로 발사와 도착을 손으로 나누지 않는다(`references/states-model.md` "모듈 사이의 메시지"). 전이가 코드에 명시돼 있으면(enum+switch, reducer, XState 정의) 그것을 그대로 옮긴다. 아니면 코드를 읽고 쓴다. **네가 추론한 전이는 검사 전에 독자에게 보여 확인받는다.** LLM 추출은 시작 상태 누락과 지어낸 전이가 보고돼 있다.
 4. 모델은 캐시의 `states/` 나 스크래치 폴더에 `<이름>.model.mjs` 로 쓴다. 대상 저장소에는 쓰지 않는다.
 5. `node "$CM" check <이름>.model.mjs [--out DIR]` 를 돌린다. 종료코드 1 은 규칙이 깨졌다는 뜻이다. holds 는 "이 모델·이 상수에서 반례 없음"이지 안전 증명이 아니다. `vacuously` 가 붙은 holds 는 규칙이 말하는 일이 모델에서 일어나지 않은 것이고, `not proven` 은 상한에서 멈춘 것이다 — 둘 다 "성립"으로 답하지 않는다. 한 영역이 멈춰도 다른 영역이 움직이면 교착 검사는 통과하므로, "언제든 끝낼 수 있다"·"언제든 처음으로 돌아올 수 있다" 같은 문장은 `alwaysReachable` 로 적는다. 갈 길이 있다는 뜻이지 반드시 간다는 뜻은 아니다. 교착의 `stuck:` 줄은 빠진 전이인지 가드 조합인지 오지 않는 메시지인지를 가른다. `timer:` 줄이 붙은 반례는 실제 시간으로 가능한 순서인지 독자에게 묻는다. 영역(머신)을 건너는 반례는 `sequence-<규칙>.mmd` 를 보여 주고, 상태도가 크면 `--region <이름>` 으로 한 영역만 그린다.
