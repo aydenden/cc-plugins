@@ -135,6 +135,13 @@ const HELP = {
       KINDS_OPTION, ...FILTER_OPTIONS, ...GRAPH_SOURCE,
     ],
   },
+  orphans: {
+    does: 'keys of shared state that are written, invalidated or removed and that no read was found for: a misspelt key, or a write left over; the filters pick the writes, reads are looked for everywhere; actions and store paths are not looked at',
+    options: [
+      ['--format text|json', 'text by default'],
+      ...FILTER_OPTIONS, ...GRAPH_SOURCE,
+    ],
+  },
   hubs: { does: 'files with the most incoming and outgoing edges', options: [['--top N', `how many of each (default ${DEFAULT_TOP})`], ...FILTER_OPTIONS, COLLAPSE_OPTION, ...OUTPUT_OPTIONS, ...GRAPH_SOURCE] },
   cycles: {
     does: `files that depend on each other in a circle, and up to ${CUTS_SHOWN} dependencies to cut to end each circle`,
@@ -540,7 +547,7 @@ function packsOf({ packs, replaced, skipped }) {
   const own = ownPacks();
   return {
     key: packsKey(own),
-    held: packs.map((p) => ({ name: p.name, hash: hashOfPack(p), ...(p.local && { local: true, gaps: p.gaps }), packages: Object.keys(p.packages) })),
+    held: packs.map((p) => ({ name: p.name, hash: hashOfPack(p), ...(p.local && { local: true }), ...(p.gaps && { gaps: p.gaps }), packages: Object.keys(p.packages) })),
     replaced: replaced.map((r) => `${r.name}: ${r.by} takes its place for ${r.packages.join(', ')}`),
     skipped: skipped.map(skippedText),
     broken: own.broken,
@@ -549,6 +556,8 @@ function packsOf({ packs, replaced, skipped }) {
 
 const packId = ({ name, hash }) => `${name}@${hash}`;
 
+const gapNotes = (packs) => packs.filter((p) => p.gaps?.length).map((p) => `  ${p.name} does not see: ${p.gaps.join('; ')}`);
+
 /** What a reader of links must know of the packs: which are of this machine, what those cannot say, and which were not used. */
 function packNotes({ packs }, edges) {
   if (!packs) return [];
@@ -556,7 +565,7 @@ function packNotes({ packs }, edges) {
   const local = packs.held.filter((p) => found.has(p.name));
   return [
     ...(local.length ? [`* found by a pack of this machine: ${local.map(packId).join(', ')}`] : []),
-    ...local.filter((p) => p.gaps?.length).map((p) => `  ${p.name} does not see: ${p.gaps.join('; ')}`),
+    ...gapNotes(local),
     ...[...packs.skipped, ...packs.broken].map((s) => `pack not used — ${s}`),
   ];
 }
@@ -1112,6 +1121,33 @@ async function cmdSkeleton(args) {
   return { text, notes: [...packNotes(graph, [...crossed].map((by) => ({ by }))), events ? `${regions.length} region(s), ${events} event(s)` : `no integration link within ${depth} hop(s) of ${args.from} — try a larger --depth`] };
 }
 
+async function cmdOrphans(args) {
+  const format = args.format ?? 'text';
+  if (!['text', 'json'].includes(format)) throw new UsageError(`--format: orphans takes text or json, got "${format}"`);
+  const { graph } = await extract(args.repo ?? process.cwd(), envArg(args));
+  const kept = new Set(filtered(graph, args).files);
+  const found = graph.unheard.filter((u) => kept.has(u.file));
+  const keys = [...Map.groupBy(found, (u) => u.key)].map(([key, us]) => ({ key, places: [...new Set(us.map((u) => `${u.file}:${u.line}`))] }));
+  const unread = [...new Set(graph.unresolved.filter((u) => u.kind === 'state' && u.role === 'read').map((u) => `${u.file}:${u.line}`))];
+  const some = `${unread.slice(0, UNREAD_SHOWN).join(', ')}${unread.length > UNREAD_SHOWN ? ' …' : ''}`;
+  const all = new Set(graph.unheard.map((u) => u.key)).size;
+  // a hook handed the key of every query hides them all at once
+  const doubt = unread.length && all * 2 > graph.written
+    ? `WARNING ${all} of the ${countOf(graph.written, 'key')} written ${all === 1 ? 'is' : 'are'} without a read found, so the reads are likely made where their key is not written; look there before trusting this list: ${some}` : null;
+  const used = graph.packs.held.filter((p) => p.packages.some((n) => Object.hasOwn(graph.externals, n)));
+  const provenance = provenanceLine(provenanceOf(args, graph));
+  const notes = [
+    'no read found is not proof that none is: read the code before calling it a mistake',
+    ...(unread.length ? [`${unread.length} read(s) whose key could not be read, any of which may be of a key listed here: ${some}`] : []),
+    ...gapNotes(used),
+    ...[...graph.packs.skipped, ...graph.packs.broken].map((s) => `pack not used — ${s}`),
+  ];
+  if (format === 'json') return { text: JSON.stringify({ provenance, ...(doubt && { doubt }), keys, unread }, null, 2), notes };
+  const places = keys.reduce((n, k) => n + k.places.length, 0);
+  const title = keys.length ? `${countOf(keys.length, 'key')} written that no read was found for, in ${countOf(places, 'place')}` : 'no key written that no read was found for';
+  return { text: [`# ${provenance}`, ...(doubt ? [doubt] : []), title, ...keys.flatMap((k) => ['', k.key, ...k.places.map((p) => `  ${p}`)])].join('\n'), notes };
+}
+
 async function cmdHubs(args) {
   const { graph } = await extract(args.repo ?? process.cwd(), envArg(args));
   const top = hubs(filtered(graph, args, { withCollapse: true }), intArg(args.top, 'top'));
@@ -1482,6 +1518,7 @@ async function main(argv) {
     case 'focus': print(await cmdFocus(args)); return 0;
     case 'related': print(await cmdRelated(args)); return 0;
     case 'path': print(await cmdPath(args)); return 0;
+    case 'orphans': print(await cmdOrphans(args)); return 0;
     case 'hubs': print(await cmdHubs(args)); return 0;
     case 'cycles': print(await cmdCycles(args)); return 0;
     case 'skeleton': print(await cmdSkeleton(args)); return 0;

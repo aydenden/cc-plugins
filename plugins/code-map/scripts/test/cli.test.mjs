@@ -647,7 +647,8 @@ test('the commands the overview names for a shared option are the commands whose
   const commands = [...overview.matchAll(/^ {2}([a-z]+) {2,}/gm)].map((m) => m[1]).filter((c) => !c.startsWith('-'));
   const taking = (flag) => commands.filter((c) => new RegExp(`^ {2}${flag} `, 'm').test(cm([c, '--help'], cache).stdout));
   const named = (section) => overview.match(new RegExp(`^${section} \\(([^)]*)\\):`, 'm'))?.[1];
-  assert.equal(named('output options'), taking('--format').join(', '));
+  // orphans has a --format of its own: a list has no chart
+  assert.equal(named('output options'), taking('--format mermaid\\|text\\|json').join(', '));
   assert.equal(named('graph filters'), taking('--prefix').join(', '));
   assert.equal(named('--collapse'), taking('--collapse').join(', '));
 });
@@ -971,6 +972,50 @@ test('skeleton looks past files that only re-export unless told to keep them or 
   assert.deepEqual(sends('--from', 'web/page.ts', '--fold-barrels'), ['SEND_HTTP_GET_API_USERS']);
   assert.deepEqual(sends('--from', 'web/page.ts', '--keep-barrels'), ['SEND_HTTP_GET_API_ORDERS', 'SEND_HTTP_GET_API_USERS']);
   assert.deepEqual(sends('--from', 'web/lib/index.ts'), ['SEND_HTTP_GET_API_ORDERS', 'SEND_HTTP_GET_API_USERS']);
+});
+
+test('orphans lists the state writes no read was found for, and says what it could not see', needsInstall, (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const client = "import { useQueryClient } from '@tanstack/react-query';\n";
+  const { repo } = committedRepo(tmp, {
+    'package.json': '{"name":"wumpus","dependencies":{"@tanstack/react-query":"5.0.0"}}',
+    'web/list.ts': "import { useQuery } from '@tanstack/react-query';\nexport const useTodos = () => useQuery({ queryKey: ['todos', 'list'] });\nexport const useAny = (key) => useQuery({ queryKey: key });\n",
+    'web/add.ts': `${client}export const useAdd = () => {\n  const qc = useQueryClient();\n  qc.invalidateQueries({ queryKey: ['todos'] });\n  qc.invalidateQueries({ queryKey: ['todo', 'list'] });\n};\n`,
+    'web/drop.ts': `${client}export const useDrop = () => {\n  const qc = useQueryClient();\n  qc.removeQueries({ queryKey: ['todo', 'list'] });\n};\n`,
+    // a value handed back is read where it is fetched
+    'web/check.ts': `${client}export const useCheck = () => {\n  const qc = useQueryClient();\n  return () => qc.fetchQuery({ queryKey: ['check'] });\n};\n`,
+    'web/recheck.ts': `${client}export const useRecheck = () => {\n  const qc = useQueryClient();\n  qc.invalidateQueries({ queryKey: ['check'] });\n};\n`,
+  });
+  const cache = path.join(tmp, 'cache');
+  const run = (...argv) => cm(['orphans', '--repo', repo, ...argv], cache);
+  const all = run();
+  assert.equal(all.status, 0, all.stderr);
+  assert.match(all.stdout, /^# code-map@\S+ orphans/);
+  assert.deepEqual(all.stdout.trim().split('\n').slice(1), ['1 key written that no read was found for, in 2 places', '', 'query/todo/list', '  web/add.ts:5', '  web/drop.ts:4']);
+  assert.match(all.stderr, /1 read\(s\) whose key could not be read, any of which may be of a key listed here: web\/list\.ts:3$/m);
+  assert.doesNotMatch(all.stdout, /WARNING/);
+  assert.match(all.stderr, /query does not see: the keys in the array useQueries is given/);
+  assert.match(all.stderr, /not proof/);
+
+  assert.match(run('--exclude', 'add').stdout, /in 1 place\n\nquery\/todo\/list\n {2}web\/drop\.ts:4\n$/);
+  assert.match(run('--prefix', 'web/list').stdout, /no key written that no read was found for/);
+  const { provenance, keys, unread } = JSON.parse(run('--format', 'json').stdout);
+  assert.match(provenance, /orphans/);
+  assert.deepEqual([keys, unread], [[{ key: 'query/todo/list', places: ['web/add.ts:5', 'web/drop.ts:4'] }], ['web/list.ts:3']]);
+  assert.equal(run('--format', 'mermaid').status, 2);
+});
+
+test('🚨 orphans warns that its list says little where the reads go through a hook that is handed their key', needsInstall, (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const { repo } = committedRepo(tmp, {
+    'package.json': '{"name":"wumpus","dependencies":{"@tanstack/react-query":"5.0.0"}}',
+    'web/hook.ts': "import { useQuery } from '@tanstack/react-query';\nexport const useApi = ({ path }) => useQuery({ queryKey: [path] });\n",
+    'web/todos.ts': "import { useQueryClient } from '@tanstack/react-query';\nimport { useApi } from './hook';\nexport const useTodos = () => useApi({ path: '/todos' });\nexport const useAdd = () => {\n  const qc = useQueryClient();\n  qc.invalidateQueries({ queryKey: ['/todos'] });\n};\n",
+  });
+  const { stdout } = cm(['orphans', '--repo', repo], path.join(tmp, 'cache'));
+  assert.match(stdout, /^WARNING 1 of the 1 key written .*web\/hook\.ts:2$/m);
 });
 
 test('outside git, an unchanged file is recognised by its content', (t) => {

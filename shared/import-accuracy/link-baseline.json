@@ -1,8 +1,8 @@
 {
   "bulletproof-react": {
     "links": {
-      "state fact": 83,
-      "state inferred": 36
+      "state fact": 89,
+      "state inferred": 42
     },
     "unresolved": {
       "http base-unknown": 48,
@@ -21,8 +21,8 @@
       "event fact": 104,
       "http fact": 1,
       "http inferred": 1,
-      "state fact": 387,
-      "state inferred": 40
+      "state fact": 420,
+      "state inferred": 45
     },
     "unresolved": {
       "http base-unknown": 10,
@@ -40,7 +40,7 @@
     "links": {
       "event fact": 28,
       "http fact": 1,
-      "state fact": 865,
+      "state fact": 889,
       "state inferred": 20
     },
     "unresolved": {
@@ -107,7 +107,7 @@
     "links": {
       "http inferred": 176,
       "rpc inferred": 1,
-      "state fact": 340,
+      "state fact": 343,
       "table inferred": 31
     },
     "unresolved": {
@@ -236,7 +236,7 @@
       "http fact": 33,
       "http inferred": 13,
       "http inferred ?": 32,
-      "state fact": 892
+      "state fact": 900
     },
     "unresolved": {
       "http base-unknown": 1,
@@ -254,8 +254,8 @@
     "links": {
       "event fact": 1,
       "http inferred": 5,
-      "state fact": 193,
-      "state inferred": 393
+      "state fact": 201,
+      "state inferred": 400
     },
     "unresolved": {
       "http base-unknown": 3,

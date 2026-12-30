@@ -23,10 +23,12 @@ const TANSTACK = /^@tanstack\/[\w-]*query/;
 const REDUX = /^(@ngrx\/(store|effects)|@reduxjs\/toolkit)$/;
 const OPTIONS = new Set(['queryOptions', 'infiniteQueryOptions']);
 const HOOKS = new Set([...OPTIONS, 'useQuery', 'useSuspenseQuery', 'useInfiniteQuery', 'useSuspenseInfiniteQuery']);
-// client method → its role, how its key reaches others, and whether the key is the first argument or an option
+// client method → its role (`both`: a read and a write), how its key reaches others, and whether the key is the first argument or an option
 const CLIENT = {
   getQueryData: ['read', 'exact', 'key'], getQueryState: ['read', 'exact', 'key'], setQueryData: ['write', 'exact', 'key'],
-  ...Object.fromEntries(['fetchQuery', 'prefetchQuery', 'ensureQueryData', 'fetchInfiniteQuery', 'prefetchInfiniteQuery'].map((n) => [n, ['write', 'exact', 'option']])),
+  ...Object.fromEntries(['prefetchQuery', 'prefetchInfiniteQuery'].map((n) => [n, ['write', 'exact', 'option']])),
+  // hands back what it fetched, so it reads the key as well
+  ...Object.fromEntries(['fetchQuery', 'ensureQueryData', 'fetchInfiniteQuery'].map((n) => [n, ['both', 'exact', 'option']])),
   ...Object.fromEntries(['invalidateQueries', 'refetchQueries', 'resetQueries', 'removeQueries', 'setQueriesData'].map((n) => [n, ['write', 'prefix', 'option']])),
 };
 const CHANGES = new Set(['push', 'unshift', 'splice', 'pop', 'shift']);
@@ -366,5 +368,5 @@ function sitesOf({ api, program, modules, root, files, sources }) {
     }
     return null;
   }
-  return settle(calls, read).filter(Boolean);
+  return settle(calls, read).filter(Boolean).flatMap((s) => (s.role === 'both' ? ['read', 'write'].map((role) => ({ ...s, role })) : [s]));
 }

@@ -140,6 +140,7 @@ export const FORMS = {
     },
     links: [
       ...['def.ts:4', 'read.tsx:3', 'write.ts:3'].flatMap((to) => [`write.ts:4 -> ${to} state query/todo/list/:param fact`, `write.ts:6 -> ${to} state query/todo/list/:param fact`]),
+      'write.ts:6 -> write.ts:4 state query/todo/list/:param fact',
     ].sort(),
   },
   'tanstack-options-unknown': {
@@ -1389,9 +1390,13 @@ export function markedSites(files) {
   }));
 }
 
+/** Whether a point is the write of a call that reads the same key: the two are one site. */
+const isTwin = (p, points) => p.kind === 'state' && p.role === 'write'
+  && points.some((q) => q.role === 'read' && q.line === p.line && q.rule === p.rule && JSON.stringify([q.parts, q.key]) === JSON.stringify([p.parts, p.key]));
+
 /** The sites the extractor itself saw, one entry per point that is an end of a link. */
 export function seenSites(facts) {
-  return facts.flatMap((f) => (f.points ?? []).filter((p) => !NOT_AN_END.has(p.role)).map((p) => `${f.path}:${p.line} ${p.kind}`));
+  return facts.flatMap((f) => (f.points ?? []).filter((p, _, all) => !NOT_AN_END.has(p.role) && !isTwin(p, all)).map((p) => `${f.path}:${p.line} ${p.kind}`));
 }
 
 /** A graph's links and unresolved points as a row writes them; injected classes are another table's. */

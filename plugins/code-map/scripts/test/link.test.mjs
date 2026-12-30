@@ -204,3 +204,37 @@ test('two ways one line writes a URL, to one route, are one link, as sure as the
   ]);
   assert.deepEqual(r.links.map((l) => [l.from.line, l.to.line, l.key, l.conf]), [[1, 1, 'GET /users/count', 'fact'], [9, 1, 'GET /users/count', 'fact']]);
 });
+
+const HOLE = { param: 'value' };
+const cells = (role, file, ...parts) => point({ kind: 'state', role, compare: 'cells', parts: parts.map((p) => (typeof p === 'string' ? lit(p) : p)), file });
+const unheard = (points, opts) => link(points, opts).unheard.map((u) => `${u.point.file} ${u.key}`);
+
+test('a state key written that no read has is unheard; one whose read may be the same but for a value not known is not', () => {
+  const reads = [cells('read', 'web/item.ts', 'q/todos/', HOLE, '/', HOLE), cells('read', 'web/any.ts', 'q/lists/', HOLE, '/all')];
+  assert.deepEqual(unheard([
+    ...reads,
+    cells('write', 'web/typo.ts', 'q/todo'),
+    cells('write', 'web/short.ts', 'q/todos/', HOLE),
+    { ...cells('write', 'web/under.ts', 'q/todos/', HOLE), match: 'prefix' },
+    { ...cells('write', 'web/open.ts', 'q/lists/open'), match: 'prefix' },
+  ]), ['web/typo.ts q/todo', 'web/short.ts q/todos/:param']);
+});
+
+test('a key compared whole is unheard only where the text around its values differs: a query string made elsewhere may be the one written', () => {
+  const whole = (role, file, ...parts) => ({ ...cells(role, file, ...parts), compare: 'whole' });
+  assert.deepEqual(unheard([
+    whole('read', 'web/folders.ts', 'swr//api/folders', HOLE),
+    whole('read', 'web/may.ts', 'swr//api/folders/permissions?ws=', HOLE),
+    whole('write', 'web/add.ts', 'swr//api/folders?ws=', HOLE),
+    whole('write', 'web/del.ts', 'swr//api/folder/permissions?ws=', HOLE),
+  ]), ['web/del.ts swr/api/folder/permissions?ws=:param']);
+});
+
+test('what a test or another app reads does not hear a write, a test\'s own writes are not asked about, and nor are actions and store paths', () => {
+  const apps = { sameApp: (a, b) => a.split('/')[0] === b.split('/')[0] };
+  assert.deepEqual(unheard([
+    cells('read', 'web/a.test.ts', 'q/a'), cells('read', 'admin/a.ts', 'q/a'), cells('write', 'web/a.ts', 'q/a'),
+    cells('write', 'web/b.test.ts', 'q/b'),
+    { ...cells('write', 'web/c.ts', 'action/c'), compare: 'action' }, { ...cells('write', 'web/d.ts', 'store/d'), compare: 'path' },
+  ], apps), ['web/a.ts q/a']);
+});

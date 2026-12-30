@@ -20,7 +20,12 @@
       "role": "write", "compare": "cells", "distinct": true, "key": 0
     },
     {
-      "method": ["fetchQuery", "prefetchQuery", "ensureQueryData", "fetchInfiniteQuery", "prefetchInfiniteQuery"],
+      "method": ["fetchQuery", "ensureQueryData", "fetchInfiniteQuery"],
+      "on": ["useQueryClient", "injectQueryClient", "QueryClient"],
+      "role": "both", "compare": "cells", "distinct": true, "key": "queryKey"
+    },
+    {
+      "method": ["prefetchQuery", "prefetchInfiniteQuery"],
       "on": ["useQueryClient", "injectQueryClient", "QueryClient"],
       "role": "write", "compare": "cells", "distinct": true, "key": "queryKey"
     },

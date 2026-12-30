@@ -474,7 +474,7 @@ test('an HTTP base no file defines â€” an injected client, a router passed in â€
   ];
   assert.deepEqual(linksOf(facts), ['web/user.service.ts:3 -> srv/r.ts:1 http GET /api/x inferred']);
   const g = buildGraph({ facts, extractors: { js: 'tree-sitter' } }, ctxOf(facts.map((f) => f.path)));
-  assert.deepEqual(g.unresolved, [{ file: 'web/a.ts', line: 7, kind: 'state', why: 'base-unknown' }]);
+  assert.deepEqual(g.unresolved, [{ file: 'web/a.ts', line: 7, kind: 'state', why: 'base-unknown', role: 'write' }]);
 });
 
 test('through an unknown receiver, only a URL-shaped string is an HTTP call: a map read with a plain key is no point at all', () => {

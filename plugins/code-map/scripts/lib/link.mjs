@@ -162,6 +162,52 @@ const isHole = (s) => s === ':param' || s === HOLE_OBJECT || s === HOLE_ID;
 const sameCell = (a, b) => a === b || (isHole(a) && isHole(b) && (a === ':param' || b === ':param'));
 const spelledKey = (segments) => segments.map((s) => (isHole(s) ? ':param' : s)).join('/').replaceAll(INNER, '/').replace(/\/{2,}/g, '/');
 
+// --- Writes nothing reads ---
+
+/** The comparisons whose keys are written where they are used: an action or a store path is also handled in ways not read here. */
+const WRITTEN_KEYS = new Set(['cells', 'whole']);
+
+const PIECES = /:param|\u0002|\u0003|[^]/g;
+/** Whether two segments may be one text, any value not known standing for any text. */
+function mayEqual(a, b) {
+  if (a === b || isHole(a) || isHole(b)) return true;
+  const [x, y] = [a.match(PIECES) ?? [], b.match(PIECES) ?? []];
+  if (!x.some(isHole) && !y.some(isHole)) return false;
+  // row[j]: whether what is left of x from i on may be what is left of y from j on
+  let row = Array.from({ length: y.length + 1 }, (_, j) => y.slice(j).every(isHole));
+  for (let i = x.length - 1; i >= 0; i--) {
+    const next = Array(y.length + 1);
+    for (let j = y.length; j >= 0; j--) {
+      if (isHole(x[i])) next[j] = row[j] || (j < y.length && next[j + 1]);
+      else if (j < y.length && isHole(y[j])) next[j] = next[j + 1] || row[j];
+      else next[j] = j < y.length && x[i] === y[j] && row[j + 1];
+    }
+    row = next;
+  }
+  return row[0];
+}
+
+/**
+ * The state writes whose key no read of the app has, whatever the values not known are. A looser comparison than the
+ * links': a read that only may have the key makes no link, and yet the write is not said to be unheard. A read
+ * whose key could not be read is in `unresolved`, and may be the one missing.
+ */
+function unheardOf(writes, reads, sameApp) {
+  const heard = reads.filter((r) => !TEST_ENTRY.test(r.p.file));
+  const unheard = new Map();
+  const known = new Set();
+  // the first segment is the library's own: a write with no more reaches all there is
+  const asked = writes.filter(({ p, segments }) => !TEST_ENTRY.test(p.file) && WRITTEN_KEYS.has(p.compare) && segments.length > 1);
+  for (const { p, segments } of asked) {
+    if (known.has(p)) continue;
+    const n = segments.length;
+    const hears = ({ p: r, segments: key }) => r.compare === p.compare && (p.match === 'prefix' ? key.length >= n : key.length === n)
+      && segments.every((s, i) => mayEqual(s, key[i])) && sameApp(p.file, r.file);
+    if (heard.some(hears)) { known.add(p); unheard.delete(p); } else unheard.set(p, { point: p, key: spelledKey(segments) });
+  }
+  return { unheard: [...unheard.values()], written: new Set(asked.map((e) => spelledKey(e.segments))).size };
+}
+
 /**
  * Spell keys out: every prefix a point sits under — an instance base, a class route, a router and
  * each place it is mounted — joined to its own parts.
@@ -262,11 +308,13 @@ function reach(call, route, i = 0, j = 0, filled = false) {
  * @param {Point[]} points
  * @param {{env?: Record<string, string>, unread?: Array<{file: string, kinds: string[]}>, unsure?: Unsure[], sameApp?: (a: string, b: string) => boolean}} [opts]
  *   sameApp: whether two files may run in one app
- * @returns {{links: Array<{from: Point, to: Point, kind: string, key: string, conf: string}>, unresolved: Array<{point: Point, why: string}>}}
+ * @returns {{links: Array<{from: Point, to: Point, kind: string, key: string, conf: string}>, unresolved: Array<{point: Point, why: string}>,
+ *   unheard: Array<{point: Point, key: string}>, written: number}} unheard: state writes no read was found for, of so many keys written
  */
 export function link(points, { env = {}, unread = [], unsure = [], sameApp = () => true } = {}) {
   const links = [];
   const unresolved = [];
+  let ears = {};
   const spell = speller(points, env);
   const named = explicitTables(points, spell);
   for (const [kind, { roles: [source, sink], match, fold, single, local, inApp }] of Object.entries(KINDS)) {
@@ -329,9 +377,10 @@ export function link(points, { env = {}, unread = [], unsure = [], sameApp = () 
       }
     }
     for (const point of bare) unresolved.push({ point, why: 'no-literal' });
+    if (inApp) ears = unheardOf(starts, goals, sameApp);
   }
   for (const point of points) if (point.role === 'noted') unresolved.push({ point, why: 'noted' });
-  return { links, unresolved, coverage: coverageOf(points, unresolved, unread, unsure) };
+  return { links, unresolved, ...ears, coverage: coverageOf(points, unresolved, unread, unsure) };
 }
 
 /**

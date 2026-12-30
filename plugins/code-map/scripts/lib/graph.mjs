@@ -1173,8 +1173,8 @@ function packagedNames(facts, filesOf) {
  * class it is handed, and so on — kept apart from `edges`, which every view reads as dependencies.
  * @returns {{links: Array<{from: string, to: string, kind: string, key: string, conf: string, lines: [number, number], ambiguous?: true, by?: string}>,
  *   coverage: Record<string, {complete: boolean, gaps: object[]}>, unresolved: Array<{file: string, line: number, kind: string, why: string, key?: string, of?: string}>,
- *   unasked: Array<{file: string, line: number, name: string}>}} an injected type not found has its name in
- *   `key` and its file in `of`; by: the pack of this machine that found a link; unsure counts the calls that may be of a library; unasked lists the registered classes no file was found to ask for
+ *   unheard: Array<{file: string, line: number, key: string}>, written: number, unasked: Array<{file: string, line: number, name: string}>}} an injected type not found has its name in
+ *   `key` and its file in `of`; by: the pack of this machine that found a link; unsure counts the calls that may be of a library; unheard lists the state writes no read was found for, of `written` keys asked about; unasked lists the registered classes no file was found to ask for
  */
 function integrationOf(facts, filesOf, env, typeOf, declared, { rules, detail, packaged, together, projectOf, origins, sameApp, sees, extensions }) {
   const read = withConstants(facts, typeOf);
@@ -1202,9 +1202,11 @@ function integrationOf(facts, filesOf, env, typeOf, declared, { rules, detail, p
     })),
     coverage: { ...r.coverage, [DI_KIND]: di.coverage },
     unresolved: [
-      ...r.unresolved.map((u) => ({ file: u.point.file, line: u.point.line, kind: u.point.kind, why: u.why })),
+      ...r.unresolved.map((u) => ({ file: u.point.file, line: u.point.line, kind: u.point.kind, why: u.why, ...(u.point.kind === 'state' && { role: u.point.role }) })),
       ...di.unresolved.map(({ point, why }) => ({ ...point, why })),
     ],
+    unheard: r.unheard.map(({ point: { file, line }, key }) => ({ file, line, key })),
+    written: r.written,
     unsure,
     unasked: di.unasked,
     ...(detail && {

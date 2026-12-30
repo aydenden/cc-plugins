@@ -1,6 +1,6 @@
 ---
 name: code-map
-description: 코드 분석 — 저장소를 tree-sitter 로 결정적으로 뽑은 import 그래프 위에 의미 단위 그룹을 붙이고, 질문에 맞는 렌즈 하나로 Mermaid 그림을 낸다. 렌즈는 구조도(C4 식 축척, 그룹을 열어 들어감), 변경 겹쳐 보기(PR·커밋 범위·작업 트리, git 또는 gh), 영향 범위(파일 의존자·심볼 선언과 사용처·두 파일 사이 경로·허브·다음에 볼 파일), 순환 의존(파일·그룹 사이 순환과 끊을 후보), 상태 흐름 검사(XState 머신을 Java 없이 node BFS 로, 메시지를 주고받는 여러 머신도, 불변식·최단 반례·statechart·sequenceDiagram). "이 저장소 구조 보여줘", "아키텍처 그려줘", "이 PR 이 어디를 건드려?", "이 파일 바꾸면 어디가 영향받아?", "이 함수 누가 써?", "이 파일 고치려면 또 뭘 봐야 해?", "순환 의존 있어?", "어디를 끊어야 해?", "결제 흐름에 막다른 상태 있어?", "상태 머신 검사해줘", "statechart 그려줘", "/code-map" 에 사용한다.
+description: 코드 분석 — 저장소를 tree-sitter 로 결정적으로 뽑은 import 그래프 위에 의미 단위 그룹을 붙이고, 질문에 맞는 렌즈 하나로 Mermaid 그림을 낸다. 렌즈는 구조도(C4 식 축척, 그룹을 열어 들어감), 변경 겹쳐 보기(PR·커밋 범위·작업 트리, git 또는 gh), 영향 범위(파일 의존자·심볼 선언과 사용처·두 파일 사이 경로·허브·다음에 볼 파일), 순환 의존(파일·그룹 사이 순환과 끊을 후보), 상태 흐름 검사(XState 머신을 Java 없이 node BFS 로, 메시지를 주고받는 여러 머신도, 불변식·최단 반례·statechart·sequenceDiagram). "이 저장소 구조 보여줘", "아키텍처 그려줘", "이 PR 이 어디를 건드려?", "이 파일 바꾸면 어디가 영향받아?", "이 함수 누가 써?", "이 파일 고치려면 또 뭘 봐야 해?", "순환 의존 있어?", "어디를 끊어야 해?", "읽는 데 없는 무효화 있어?", "캐시 키 어긋난 데 찾아줘", "결제 흐름에 막다른 상태 있어?", "상태 머신 검사해줘", "statechart 그려줘", "/code-map" 에 사용한다.
 argument-hint: "[경로] [--pr N | --range A..B | --working | --focus 파일·심볼 | --states 대상]"
 ---
 
@@ -31,6 +31,7 @@ CLI 는 `${CLAUDE_PLUGIN_ROOT}/scripts/code-map.mjs` 하나다. 아래에서는 
 | 이 파일을 고치려면 또 어떤 파일을 읽나 | focus | `CM related --file P [--top N]` |
 | A 는 어떻게 B 에 닿나, 어디가 중심인가 | focus | `CM path --from A --to B` / `CM hubs [--top N]` |
 | 화면의 호출이 어느 라우트·테이블·상태로 가나 | focus | `CM path --from 화면 --to 테이블파일` / `CM focus --file 서버파일` (`--kinds http,state`) |
+| 갱신하는데 읽는 곳이 없는 캐시 키가 있나(오타, 남은 무효화) | focus | `CM orphans [--prefix src/]` |
 | 순환 의존이 있나, 어디를 끊나 | cycles | `CM cycles` / `CM cycles --groups` |
 | 한 화면·창 안의 상태가 규칙을 깨는 경로가 있나(열기·닫기, 진행 중 취소, 늦은 응답) | states | 코드를 읽어 바로 모델을 쓰고 `CM check flow.model.mjs`. `skeleton` 은 건너뛴다 |
 | 모듈을 건너는 흐름이 규칙을 깨는 경로가 있나 | states | `CM skeleton --from 파일` 로 뼈대부터, 그다음 `CM check` (메시지로만 아는 구성요소는 `machines`) |
@@ -93,6 +94,7 @@ node "$CM" hubs --top 10                                    # 가장 많이 의�
 `focus --file` 은 "누가 의존하나"에, `related` 는 "또 무엇을 읽나"에 답한다. "바꾸면 어디가 깨지나"를 `related` 로 답하지 않는다 — 개수에서 자른 추천이라 의존자가 빠질 수 있다. 역할은 `dependency`(시작 파일이 쓴다)·`user`(시작 파일을 쓴다)·`both`·`nearby`(두 홉 이상)이고, `between` 은 목록에 들지 못했지만 길을 잇는 파일이다. 과거 커밋에서 함께 고친 파일의 절반쯤만 앞 10개에 들었으니 답에 추천이라고 적고, 목록에 없다는 이유로 "볼 필요 없다"고 하지 않는다. import 만 따라가므로 통합 링크로 이어진 파일은 `focus --file` 로 따로 본다. 테스트가 목록을 채우면 `--exclude` 로 뺀다.
 path 와 focus --file 은 import 간선과 함께 **통합 링크**(호출 ↔ 라우트, RPC·이벤트, 같은 테이블, 프론트 상태 키, 주입받는 쪽 → 구현)를 건너간다. 그림에서 확인된 링크는 굵은 선(`==>`), 규약으로 추정한 링크는 점선(`-.->`)이고 라벨은 `종류 키`다. 라벨 끝 `?` 는 받는 쪽 후보가 둘 이상이라는 뜻이니 답에 그렇게 적는다. 질문이 한 종류의 연결에 있으면 `--kinds` 로 좁힌다. URL 이 환경 변수로 만들어져 링크가 비면 `extract --env NAME=value` 로 값을 준다. `graph.json` 의 `unresolved` 는 짝을 못 찾은 지점, `unsure` 는 어느 라이브러리의 것인지 코드가 말하지 않아 뺀 호출의 개수와 예, `coverage` 의 gaps 는 문법이 못 읽어 지점을 놓쳤을 수 있는 파일이다 — "링크 없음"을 "연결 없음"으로 답하기 전에 셋을 본다. focus --file 은 시작 파일의 주입 가운데 구현이나 요청하는 쪽을 못 찾은 것을 stderr 에 적는다(`implementation not found`, `no file asking for it found`). 이 줄이 나오면 "의존자 없음"이 아니라 "찾지 못함"으로 답하고 코드를 읽는다. 잇지 않는 경우는 `references/integration-links.md`.
 **상태 링크가 비면 라이브러리의 묶음부터 본다.** 상태(`state`) 링크는 code-map 이 규칙 묶음을 가진 라이브러리(TanStack Query, SWR, Redux·NgRx, Apollo·urql)에서만 나온다. 질문이 화면 사이의 공유 상태나 브라우저 저장소의 흐름에 관한 것인데 답할 링크가 없으면 `node "$CM" packs todo` 를 돌린다. 그 흐름에 걸린 패키지가 목록에 있으면 `references/library-packs.md` 를 읽고 그 순서대로 묶음을 만든 뒤 답한다. 걸린 패키지가 없으면 묶음을 만들지 않는다. `localStorage` 같은 브라우저 API 를 직접 부르는 코드는 묶음으로도 이어지지 않으니 검색으로 찾는다. 라벨 끝의 `*` 는 이 컴퓨터에 둔 묶음이 찾은 링크라는 뜻이다. stderr 의 `does not see:`(그 묶음이 못 보는 것)와 `pack not used —`(버전이 달라 쓰지 않은 묶음)는 답에 옮긴다.
+**orphans 는 볼 곳의 목록이지 버그 목록이 아니다.** 쓰거나 무효화하거나 지우는 키 가운데 읽는 곳을 찾지 못한 것만 낸다. 키마다 그 줄을 열고 비슷한 이름의 읽기를 검색해, 키가 어긋난 것인지(칸이 빠짐, 철자가 다름), 읽는 화면이 없어진 것인지, 스크립트가 못 읽은 것인지 가려서 답한다. `WARNING` 이 나오면 저장소가 만든 훅이 키를 넘겨받아 읽고 있을 가능성이 크다. 그 훅부터 읽고, 목록을 그대로 옮기지 않는다. stderr 의 키를 못 읽은 읽기와 `does not see:` 도 답에 옮긴다. 액션과 store 경로, 갱신하는 곳이 없는 조회는 보지 않는다. 생성된 SDK 는 `--exclude` 로 뺀다.
 **그래프 필터** — 그래프를 읽는 명령은 같은 필터(dependency-cruiser 옵션 이름)를 받는다. 무엇이 있고 어느 명령이 받는지는 `CM --help` 가 정한다. 큰 저장소는 그리기 전에 필터로 좁힌다.
 ```bash
 node "$CM" hubs --prefix src/ --exclude '\.(spec|test)\.'    # 테스트를 빼고 src/ 안에서만 센다
