@@ -70,7 +70,7 @@ import 가 잇지 않는 파일 사이의 연결 — 프론트 호출과 그 요
 
 - path 와 focus --file 은 import 간선과 통합 링크를 함께 건너간다. Mermaid 에서 import 는 `-->`, 확인된 링크는 `==>`, 추정 링크는 `-.->` 이고 라벨은 `종류 키`(동점이면 끝에 `?`, 이 컴퓨터의 묶음이 찾았으면 `*`)다. 따라갈 종류는 `--kinds` 로 고른다. map·hubs·cycles 는 의존 간선만 본다.
 - `extract --env VITE_API=/api,…` 는 URL·키를 만드는 환경 변수 값을 준다. `.env` 파일은 읽지 않는다. 준 값은 `graph.json` 에 남아 다음 실행이 그대로 쓰고, 값이 바뀌면 그래프를 다시 만든다.
-- `skeleton --from <파일> --out flow.model.mjs` 는 그 파일에서 `--depth` 홉 안에 건너는 링크마다 `SEND_…`·`RECEIVE_…` 이벤트를 model.json 그룹별 병렬 영역에 넣은 states 모델을 쓴다. `di` 링크는 따라가기만 하고 이벤트로 만들지 않는다. 규칙은 비워 둔다 — 쓰는 법은 `states-model.md` "통합 지점에서 시작하기".
+- `skeleton --from <파일> --out flow.model.mjs` 는 그 파일에서 `--depth` 홉 안에 건너는 키마다 `SEND_…`·`RECEIVE_…` 이벤트를 model.json 그룹별 병렬 영역에 넣은 states 모델을 쓴다. `di` 링크는 따라가기만 하고 이벤트로 만들지 않는다. 규칙은 비워 둔다 — 쓰는 법은 `states-model.md` "통합 지점에서 시작하기".
 
 ## 잇지 않는 것
 

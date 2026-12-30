@@ -818,8 +818,8 @@ test('a re-export-only file is a barrel; --fold-barrels sends each importer to t
   assert.equal(json(['path', '--from', 'src/app/page.ts', '--to', 'src/ui/button.ts']).out.edges.length, 2);
   // a flow may end at a barrel only for want of folding it
   const skeleton = (...more) => cm(['skeleton', '--from', 'src/app/page.ts', '--repo', repo, ...more], cache).stderr;
-  assert.match(skeleton(), /no integration link.*--fold-barrels/);
-  assert.doesNotMatch(skeleton('--fold-barrels'), /or --fold-barrels/);
+  // folded already: nothing is left to suggest but more hops
+  assert.match(skeleton(), /no integration link.*try a larger --depth$/m);
 });
 
 test('a graph extracted by another build of code-map is extracted again even at the same commit', (t) => {
@@ -949,6 +949,28 @@ test('skeleton writes a state model of the integration points a flow from a file
   const missing = cm(['skeleton', '--repo', repo], cache);
   assert.equal(missing.status, 2);
   assert.match(missing.stderr, /skeleton needs --from PATH/);
+});
+
+test('skeleton looks past files that only re-export unless told to keep them or started in one', needsInstall, (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'code-map-cli-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const { repo } = committedRepo(tmp, {
+    'web/page.ts': "import { load } from './lib';\nload();\n",
+    'web/lib/index.ts': "export { load } from './users';\nexport { orders, first, last } from './orders';\n",
+    'web/lib/users.ts': "export const load = () => fetch('/api/users');\n",
+    'web/lib/orders.ts': "export const orders = () => fetch('/api/orders');\nexport const first = 1;\nexport const last = 9;\n",
+    'srv/app.ts': "const app = express();\napp.get('/api/users', list);\napp.get('/api/orders', list);\n",
+  });
+  const cache = path.join(tmp, 'cache');
+  const sends = (...argv) => {
+    const { stdout, stderr, status } = cm(['skeleton', '--repo', repo, ...argv], cache);
+    assert.equal(status, 0, stderr);
+    return [...stdout.matchAll(/^ *(SEND_\w+): /gm)].map((m) => m[1]).sort();
+  };
+  assert.deepEqual(sends('--from', 'web/page.ts'), ['SEND_HTTP_GET_API_USERS']);
+  assert.deepEqual(sends('--from', 'web/page.ts', '--fold-barrels'), ['SEND_HTTP_GET_API_USERS']);
+  assert.deepEqual(sends('--from', 'web/page.ts', '--keep-barrels'), ['SEND_HTTP_GET_API_ORDERS', 'SEND_HTTP_GET_API_USERS']);
+  assert.deepEqual(sends('--from', 'web/lib/index.ts'), ['SEND_HTTP_GET_API_ORDERS', 'SEND_HTTP_GET_API_USERS']);
 });
 
 test('outside git, an unchanged file is recognised by its content', (t) => {

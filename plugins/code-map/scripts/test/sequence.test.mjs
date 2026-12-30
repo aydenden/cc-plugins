@@ -91,6 +91,32 @@ test('a parallel statechart draws a lane per region and pairs each RECEIVE_ with
   ].join('\n'));
 });
 
+test('one send of a key is heard by each region that listens, whichever region its event is named for', needsInstall, async () => {
+  const hears = (event) => ({ initial: 'idle', states: { idle: { on: { [event]: { guard: ({ context }) => context.sent === 1, target: 'done' } } }, done: {} } });
+  const flow = ({ assign }) => ({
+    machine: {
+      type: 'parallel',
+      context: { sent: 0 },
+      states: {
+        web: { initial: 'idle', states: { idle: { on: { SEND_STATE_TODOS: { target: 'sent', actions: assign({ sent: 1 }) } } }, sent: {} } },
+        list: hears('RECEIVE_STATE_TODOS__LIST'),
+        badge: hears('RECEIVE_STATE_TODOS__BADGE'),
+      },
+    },
+    checkDeadlock: false,
+    invariants: { NotBoth: (s) => !(s.matches({ list: 'done' }) && s.matches({ badge: 'done' })) },
+  });
+  assert.equal(counterexample(fromMachine(await loadXstate(installed), flow), 'NotBoth'), [
+    'sequenceDiagram',
+    '  participant L0 as web',
+    '  participant L1 as list',
+    '  participant L2 as badge',
+    '  Note over L0: 1. SEND_STATE_TODOS',
+    '  L0->>L1: 2. RECEIVE_STATE_TODOS__LIST',
+    '  L0->>L2: 3. RECEIVE_STATE_TODOS__BADGE',
+  ].join('\n'));
+});
+
 test('🚨 a RECEIVE_ with no SEND_ before it on the path is a note, not an arrow from nowhere', needsInstall, async () => {
   const orphan = {
     machine: { type: 'parallel', states: { api: { initial: 'idle', states: { idle: { on: { RECEIVE_HTTP_USERS: 'done' } }, done: {} } } } },

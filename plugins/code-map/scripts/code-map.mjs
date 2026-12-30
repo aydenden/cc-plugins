@@ -125,12 +125,13 @@ const HELP = {
   },
   path: { does: 'the shortest chain of edges between two files, across integration links too', options: [['--from PATH', ''], ['--to PATH', ''], KINDS_OPTION, ...FILTER_OPTIONS, ...OUTPUT_OPTIONS, ...GRAPH_SOURCE] },
   skeleton: {
-    does: 'a state model to start from: a region per group and the events of the integration links a flow from a file crosses; no rules',
+    does: 'a state model to start from: a region per group and an event at each end of every key whose integration links a flow from a file crosses; no rules',
     options: [
       ['--from PATH', 'the file the flow starts in'],
       ['--depth N', `hops of edges and links to follow (default ${DEFAULT_SKELETON_DEPTH})`],
       ['--out FILE', 'also write the model to FILE'],
       ['--model FILE', 'a model.json other than the cached one; its groups are the regions (top folders without one)'],
+      ['--keep-barrels', 'walk through re-export-only files to everything they pass on; without it they are folded, as by --fold-barrels, unless --from is one'],
       KINDS_OPTION, ...FILTER_OPTIONS, ...GRAPH_SOURCE,
     ],
   },
@@ -1092,7 +1093,8 @@ async function cmdSkeleton(args) {
   if (typeof args.from !== 'string') throw new UsageError('skeleton needs --from PATH');
   const { cache, graph } = await extract(args.repo ?? process.cwd(), envArg(args));
   if (!graph.files.includes(args.from)) throw new UsageError(`${args.from} is not a source file in the graph (paths are repo-relative)`);
-  const view = filtered(graph, args, { joinLinks: true });
+  const barrels = Object.keys(graph.barrels ?? {});
+  const view = filtered(graph, { ...args, 'fold-barrels': !args['keep-barrels'] && !barrels.includes(args.from) }, { joinLinks: true });
   requireFile(view, args.from);
   const { groupOf } = modelGroups(cache, args, graph.files);
   // without a model, a file's top folder is its region
@@ -1107,7 +1109,7 @@ async function cmdSkeleton(args) {
   if (typeof args.out === 'string') writeAtomic(path.resolve(args.out), `${text}\n`);
   const events = regions.reduce((n, r) => n + r.events.length, 0);
   const crossed = new Set(regions.flatMap((r) => r.events.map((e) => e.by)));
-  return { text, notes: [...packNotes(graph, [...crossed].map((by) => ({ by }))), events ? `${regions.length} region(s), ${events} event(s)` : `no integration link within ${depth} hop(s) of ${args.from} — try a larger --depth${Object.keys(graph.barrels ?? {}).length && !args['fold-barrels'] ? ', or --fold-barrels to look past files that only re-export' : ''}`] };
+  return { text, notes: [...packNotes(graph, [...crossed].map((by) => ({ by }))), events ? `${regions.length} region(s), ${events} event(s)` : `no integration link within ${depth} hop(s) of ${args.from} — try a larger --depth`] };
 }
 
 async function cmdHubs(args) {

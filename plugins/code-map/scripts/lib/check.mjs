@@ -256,7 +256,7 @@ export function replay(model, trace) {
  *
  * The adapter says what each step was through `view.sequence(action, from, to)`:
  * `{lane, text, sends?: [{key, text?}], receive?: {key, from?, text}, lost?: {from, to, text}}`.
- * A receive that names no sender lands from the lane of the earliest unmatched send with its key.
+ * A receive that names no sender lands from the lane of the earliest send with its key that its own lane has not heard.
  * @param {object} model
  * @param {Array<{action: string|null, state: object}>} steps from pathTo or replay
  * @returns {{title?: string, lanes: string[], rows: Array<{kind: 'note', lane: string, text: string}
@@ -266,7 +266,15 @@ export function replay(model, trace) {
 export function sequenceOf(model, steps) {
   const view = model.view ?? {};
   if (typeof view.sequence !== 'function' || !view.lanes?.length) return null;
-  const pending = new Map();
+  const sent = new Map();
+  const heard = new Map();
+  const nextFor = (key, lane) => {
+    const id = `${key}\0${lane}`;
+    const n = heard.get(id) ?? 0;
+    const from = sent.get(key)?.[n];
+    if (from) heard.set(id, n + 1);
+    return from;
+  };
   const rows = [];
   steps.forEach((st, i) => {
     if (i === 0) return;
@@ -274,12 +282,12 @@ export function sequenceOf(model, steps) {
     let row;
     if (r.lost) row = { kind: 'arrow', from: r.lost.from, to: r.lost.to, text: `${i}. ${r.lost.text} lost`, lost: true };
     else if (r.receive) {
-      const from = r.receive.from ?? pending.get(r.receive.key)?.shift();
+      const from = r.receive.from ?? nextFor(r.receive.key, r.lane);
       row = from ? { kind: 'arrow', from, to: r.lane, text: `${i}. ${r.receive.text}` } : { kind: 'note', lane: r.lane, text: `${i}. ${r.receive.text} (no send on this path)` };
     } else row = { kind: 'note', lane: r.lane, text: `${i}. ${r.text}` };
     rows.push(row);
     const sends = r.sends ?? [];
-    for (const s of sends) (pending.get(s.key) ?? pending.set(s.key, []).get(s.key)).push(r.lane);
+    for (const s of sends) (sent.get(s.key) ?? sent.set(s.key, []).get(s.key)).push(r.lane);
     const said = sends.filter((s) => s.text).map((s) => s.text);
     if (!said.length) return;
     if (row.kind === 'note' && row.lane === r.lane) row.text += ` — sends ${said.join(', ')}`;

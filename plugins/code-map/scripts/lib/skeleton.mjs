@@ -11,12 +11,12 @@ import { DI_KIND } from './link.mjs';
 
 /**
  * @typedef {object} SkeletonEvent
- * @property {string} type event name, `SEND_` at the end a link starts from, `RECEIVE_` where it lands
- * @property {string} at `file:line` of that end
+ * @property {string} type event name, `SEND_` at the end links of a key start from, `RECEIVE_` where they land; `__` and
+ *   the region follow where several regions have that end, since one name in two regions is one event that both take at once
  * @property {string} kind
  * @property {string} key
- * @property {string} conf
- * @property {string} [by] the pack of this machine that found the link, marked `*`
+ * @property {Array<{at: string, conf: string}>} places `file:line` of every such end in the region
+ * @property {string} [by] the pack of this machine that found one of the links, marked `*`
  */
 
 /** Hops of edges and links skeletonOf follows when none is given. */
@@ -39,22 +39,44 @@ export function skeletonOf(view, from, { groupOf, depth = DEFAULT_SKELETON_DEPTH
   const { reached, crossed } = walk(view.edges, from, depth);
   const regions = new Map();
   const taken = new Map();
-  const add = (file, event) => {
-    const g = groupOf(file);
-    if (!regions.has(g.id)) regions.set(g.id, { id: g.id, name: g.name, events: [] });
-    regions.get(g.id).events.push(event);
-  };
-  for (const l of crossed) {
-    const base = `${l.kind}_${l.key}`.toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_|_$/g, '');
+  for (const links of Map.groupBy(crossed, (l) => `${l.kind}\0${l.key}`).values()) {
+    const base = nameOf(`${links[0].kind}_${links[0].key}`);
     const n = (taken.get(base) ?? 0) + 1;
     taken.set(base, n);
     const name = n === 1 ? base : `${base}_${n}`;
-    const end = { kind: l.kind, key: l.key, conf: l.conf, ...(l.by && { by: l.by }) };
-    add(l.from, { type: `SEND_${name}`, at: `${l.from}:${l.lines[0]}`, ...end });
-    add(l.to, { type: `RECEIVE_${name}`, at: `${l.to}:${l.lines[1]}`, ...end });
+    for (const [verb, file, line] of [['SEND', 'from', 0], ['RECEIVE', 'to', 1]]) {
+      const groups = new Map(links.map((l) => groupOf(l[file])).map((g) => [g.id, g]));
+      const suffixes = suffixesOf([...groups.keys()]);
+      for (const g of groups.values()) {
+        const mine = links.filter((l) => groupOf(l[file]).id === g.id);
+        if (!regions.has(g.id)) regions.set(g.id, { id: g.id, name: g.name, events: [] });
+        const by = mine.find((l) => l.by)?.by;
+        regions.get(g.id).events.push({
+          type: `${verb}_${name}${suffixes.get(g.id)}`, kind: links[0].kind, key: links[0].key,
+          places: placesOf(mine.map((l) => ({ at: `${l[file]}:${l.lines[line]}`, conf: l.conf }))), ...(by && { by }),
+        });
+      }
+    }
   }
   const list = [...regions.values()];
   return { regions: list, text: textOf(list, { header, missed: unresolved.filter((u) => reached.has(u.file)) }) };
+}
+
+const nameOf = (text) => text.toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_|_$/g, '');
+
+/** What tells the events of several regions apart: their names, or numbers where those are not all different words. */
+function suffixesOf(ids) {
+  if (ids.length === 1) return new Map([[ids[0], '']]);
+  const names = ids.map(nameOf);
+  const apart = names.every(Boolean) && new Set(names).size === ids.length;
+  return new Map(ids.map((id, i) => [id, `__${apart ? names[i] : i + 1}`]));
+}
+
+/** Each place once: a fact when any link to it is one. */
+function placesOf(ends) {
+  const places = new Map();
+  for (const e of ends) if (!places.has(e.at) || e.conf === 'fact') places.set(e.at, e);
+  return [...places.values()];
 }
 
 /** Files reached from `from` along edges, and the links crossed on the way, in edge order. */
@@ -93,7 +115,11 @@ function textOf(regions, { header, missed }) {
   out.push('', 'export default ({ assign }) => ({', '  machine: {', "    type: 'parallel',", '    context: {},', '    states: {');
   for (const r of regions) {
     out.push(`      ${idOf(r.id)}: { // ${r.name}`, "        initial: 'idle',", '        states: { idle: {} },', '        on: {');
-    for (const e of r.events) out.push(`          ${e.type}: {}, // ${e.at} ${e.kind} ${e.key}${e.by ? ' *' : ''}${e.conf === 'inferred' ? ' (inferred)' : ''}`);
+    for (const e of r.events) {
+      const [first, ...others] = e.places.map((p) => [p.at, p.conf === 'inferred' ? ' (inferred)' : '']);
+      out.push(`          ${e.type}: {}, // ${first[0]} ${e.kind} ${e.key}${e.by ? ' *' : ''}${first[1]}`);
+      for (const [at, unsure] of others) out.push(`          // also ${at}${unsure}`);
+    }
     out.push('        },', '      },');
   }
   out.push(

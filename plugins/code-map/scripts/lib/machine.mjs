@@ -152,12 +152,12 @@ export function fromMachine(xstate, spec) {
     return text === undefined ? eventLabel(event) : text;
   };
   const lanes = one.regions.length ? one.regions : [def.machine.id ?? 'machine'];
-  // a skeleton's SEND_<key> and RECEIVE_<key> are the two ends of one crossing
+  // a skeleton's SEND_<key> and RECEIVE_<key> are the two ends of one crossing, `__<region>` after a key aside
   const sequence = (event, from, to) => {
     const lane = one.regionOf(from, event) ?? lanes[0];
     const text = words(event, from, to) ?? eventLabel(event);
-    const send = /^SEND_(.+)$/.exec(event)?.[1];
-    const receive = /^RECEIVE_(.+)$/.exec(event)?.[1];
+    const send = /^SEND_(.+?)(?:__.*)?$/.exec(event)?.[1];
+    const receive = /^RECEIVE_(.+?)(?:__.*)?$/.exec(event)?.[1];
     if (receive) return { lane, text, receive: { key: receive, text } };
     return { lane, text, sends: send ? [{ key: send }] : [] };
   };

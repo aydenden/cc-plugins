@@ -17,13 +17,13 @@ const view = {
 };
 const groupOf = (f) => ({ id: f.split('/')[0], name: f.startsWith('web/') ? 'Web app' : 'Server' });
 
-test('a skeleton has one region per group the walk from a file reaches, and a send and a receive event per link it crosses', () => {
+test('a skeleton has one region per group the walk from a file reaches, and a send and a receive event per key that crosses', () => {
   const s = skeletonOf(view, 'web/page.ts', { groupOf, depth: 4 });
   assert.deepEqual(s.regions.map((r) => [r.id, r.name, r.events.map((e) => e.type)]), [
     ['web', 'Web app', ['SEND_HTTP_GET_API_USERS']],
     ['srv', 'Server', ['RECEIVE_HTTP_GET_API_USERS', 'SEND_TABLE_USERS', 'RECEIVE_TABLE_USERS']],
   ]);
-  assert.deepEqual(s.regions[1].events[0], { type: 'RECEIVE_HTTP_GET_API_USERS', at: 'srv/app.ts:3', kind: 'http', key: 'GET /api/users', conf: 'fact' });
+  assert.deepEqual(s.regions[1].events[0], { type: 'RECEIVE_HTTP_GET_API_USERS', kind: 'http', key: 'GET /api/users', places: [{ at: 'srv/app.ts:3', conf: 'fact' }] });
 });
 
 test('the walk follows edge direction and stops after --depth hops, 3 by default', () => {
@@ -50,14 +50,42 @@ test('the text is a model file: parallel regions, each event beside where the co
   assert.doesNotMatch(text, /other\/x\.ts:1/);
 });
 
-test('two links that would share an event name keep apart by a number', () => {
-  const twice = { files: ['a.ts', 'b.ts', 'c.ts'], edges: [
-    { from: 'a.ts', to: 'b.ts', kind: 'http', key: 'GET /x', conf: 'fact', lines: [1, 1], ambiguous: true },
-    { from: 'a.ts', to: 'c.ts', kind: 'http', key: 'GET /x', conf: 'fact', lines: [1, 1], ambiguous: true },
-  ] };
-  const one = () => ({ id: 'app', name: 'App' });
-  assert.deepEqual(skeletonOf(twice, 'a.ts', { groupOf: one }).regions[0].events.map((e) => e.type),
-    ['SEND_HTTP_GET_X', 'RECEIVE_HTTP_GET_X', 'SEND_HTTP_GET_X_2', 'RECEIVE_HTTP_GET_X_2']);
+const state = (from, to, key = 'query/todos', more = {}) => ({ from, to, kind: 'state', key, conf: 'fact', lines: [1, 2], ...more });
+const typesOf = (s) => s.regions.map((r) => [r.id, r.events.map((e) => e.type)]);
+
+test('a key several files write and several read is one event at each end, beside every place it stands for', () => {
+  const links = ['a', 'b'].flatMap((w) => ['x', 'y', 'z'].map((r) => state(`web/${w}.ts`, `web/${r}.ts`)));
+  const edges = [{ from: 'web/p.ts', to: 'web/a.ts', kind: 'import' }, { from: 'web/p.ts', to: 'web/b.ts', kind: 'import' }, ...links];
+  const s = skeletonOf({ edges }, 'web/p.ts', { groupOf });
+  assert.deepEqual(typesOf(s), [['web', ['SEND_STATE_QUERY_TODOS', 'RECEIVE_STATE_QUERY_TODOS']]]);
+  assert.match(s.text, /SEND_STATE_QUERY_TODOS: \{\}, \/\/ web\/a\.ts:1 state query\/todos\n +\/\/ also web\/b\.ts:1\n/);
+  assert.match(s.text, /RECEIVE_STATE_QUERY_TODOS: \{\}, \/\/ web\/x\.ts:2 state query\/todos\n +\/\/ also web\/y\.ts:2\n +\/\/ also web\/z\.ts:2\n/);
+});
+
+test('🚨 regions that hear one key do so by events of their own: one name in two regions would arrive in both at once', () => {
+  const edges = [state('web/a.ts', 'srv/x.ts'), state('web/a.ts', 'jobs/y.ts')];
+  const s = skeletonOf({ edges }, 'web/a.ts', { groupOf: (f) => ({ id: f.split('/')[0], name: f }) });
+  assert.deepEqual(typesOf(s), [['web', ['SEND_STATE_QUERY_TODOS']], ['srv', ['RECEIVE_STATE_QUERY_TODOS__SRV']], ['jobs', ['RECEIVE_STATE_QUERY_TODOS__JOBS']]]);
+});
+
+test('regions whose names have no letter an event can take are told apart by a number', () => {
+  const edges = [state('web/a.ts', '화면/x.ts'), state('web/a.ts', '서버/y.ts')];
+  const s = skeletonOf({ edges }, 'web/a.ts', { groupOf: (f) => ({ id: f.split('/')[0], name: f }) });
+  assert.deepEqual(typesOf(s).slice(1).map(([, e]) => e), [['RECEIVE_STATE_QUERY_TODOS__1'], ['RECEIVE_STATE_QUERY_TODOS__2']]);
+});
+
+test('two keys an event name cannot tell apart are numbered, the same at both ends', () => {
+  const edges = [state('web/a.ts', 'srv/x.ts', 'query/to-do'), state('web/a.ts', 'srv/y.ts', 'query/to_do')];
+  assert.deepEqual(typesOf(skeletonOf({ edges }, 'web/a.ts', { groupOf })), [
+    ['web', ['SEND_STATE_QUERY_TO_DO', 'SEND_STATE_QUERY_TO_DO_2']], ['srv', ['RECEIVE_STATE_QUERY_TO_DO', 'RECEIVE_STATE_QUERY_TO_DO_2']],
+  ]);
+});
+
+test('a place is inferred only while no link to it is a fact, and a pack of this machine is marked', () => {
+  const edges = [state('web/a.ts', 'srv/x.ts', 'query/todos', { conf: 'inferred', by: 'mine' }), state('web/a.ts', 'srv/y.ts')];
+  const { text } = skeletonOf({ edges }, 'web/a.ts', { groupOf });
+  assert.match(text, /SEND_STATE_QUERY_TODOS: \{\}, \/\/ web\/a\.ts:1 state query\/todos \*\n/);
+  assert.match(text, /\/\/ srv\/x\.ts:2 state query\/todos \* \(inferred\)\n +\/\/ also srv\/y\.ts:2\n/);
 });
 
 test('an injected class is walked through, and is no message of the flow', () => {
